@@ -73,9 +73,13 @@ final class PluginSecurityTests: XCTestCase {
     func testRegexWorkBudgetNeverReturnsACutOffMatch() {
         let input = String(repeating: "a", count: 3000)
         let pattern = String(repeating: "a*", count: 8)
-        XCTAssertNil(LoomRegex.extract(input, pattern: pattern))
-        XCTAssertEqual(LoomRegex.findAll(input, pattern: pattern), [])
+        XCTAssertEqual(LoomRegex.extract(input, pattern: pattern), input)
+        XCTAssertEqual(LoomRegex.findAll(input, pattern: pattern), [input, ""])
         XCTAssertEqual(LoomRegex.extract("aaaa", pattern: pattern), "aaaa")
+
+        let found = LoomRegex.findAll(String(repeating: "x<", count: 1500), pattern: "<.*>|x", limit: 64)
+        XCTAssertEqual(found.map(Set.init), ["x"])
+        XCTAssertLessThan(found?.count ?? 64, 64)
     }
 
     func testRegexWorstCasesAreLinear() {

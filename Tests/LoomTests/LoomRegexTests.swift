@@ -100,6 +100,21 @@ final class LoomRegexTests: XCTestCase {
         XCTAssertEqual(LoomRegex.findAll("hello world", pattern: "world$", limit: 10), ["world"])
     }
 
+    func testExtractionFindsEveryMatchThatFitsTheDocumentedLimits() {
+        let cases = [
+            ("(a|b|c|d)+!", String(repeating: "abcd", count: 1_000) + "!"),
+            ("a?a?a?a?a?a?a?b$", String(repeating: "a", count: 3_800) + "b"),
+            ("((.|\\n)*)z", String(repeating: "y", count: 4_000) + "z"),
+            (String(repeating: "(a|b)*", count: 21), String(repeating: "ab", count: 250)),
+        ]
+        for (pattern, input) in cases {
+            XCTAssertEqual(LoomRegex.matches(input, pattern: pattern), true, pattern)
+            let found = LoomRegex.extract(input, pattern: pattern)
+            XCTAssertEqual(found.map(input.hasSuffix), true, pattern)
+            XCTAssertEqual(LoomRegex.findAll(input, pattern: pattern, limit: 1), found.map { [$0] }, pattern)
+        }
+    }
+
     func testAnchoredMatchesKeepLiveAlternativesAndEndChecks() {
         let suffix = String(repeating: "📦", count: 512)
         XCTAssertEqual(LoomRegex.matches("x" + suffix + "ok", pattern: "^ok"), false)
