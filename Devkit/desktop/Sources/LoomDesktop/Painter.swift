@@ -443,6 +443,12 @@ final class Painter {
                 for shade in shades.reversed() where shade.finish(e, in: self) { again(1.0 / 60) }
             }
         }
+        if let mask = shown?.revealMask {
+            mask.draw(c, visible: visible) { clipped, region in
+                paint(e, look, shown, clipped, bounds, radii, resting: resting, region)
+            }
+            return
+        }
         let hasMask = usesMask && look.hasMask
         if hasMask, let strips = maskStrips(e, c, bounds) {
             if c.t.area(bounds).touches(visible) { again(1.0 / 60) }
@@ -985,7 +991,6 @@ final class Painter {
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)
         case .fireTimer: fireTimer(e, c, bounds)
-        case .waveform: waveform(e, c, inner)
         case .storyRing: stories(e, look, c, bounds)
         case .textField, .searchField: input(e, c, bounds)
         case .tokenField:
@@ -1425,18 +1430,6 @@ final class Painter {
         let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
         c.arc(CGPoint(x: rect.midX, y: rect.midY), radius, from, from + sweep, width: width, ink)
         if sweep < 2 * .pi { again(1.0 / 60) }
-    }
-
-    private func waveform(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        guard let peaks = e.style.peaks.asList, !peaks.isEmpty else { return }
-        let count = max(1, min(peaks.count, Int(rect.width / 4)))
-        let played = Double(Self.fraction(e)) * Double(count)
-        let on = palette.ink(e.style.tint, "accent"), off = palette.ink(e.style.offTint, "track")
-        for i in 0..<count {
-            let peak = max(0, min(1, peaks[i * peaks.count / count].asDouble ?? 0))
-            let height = max(2, CGFloat(peak) * rect.height)
-            c.fill(CGRect(x: rect.minX + CGFloat(i) * 4, y: rect.maxY - height, width: 2, height: height), Radii(1), Double(i) < played ? on : off)
-        }
     }
 
     private func stories(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect) {

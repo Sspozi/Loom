@@ -282,6 +282,9 @@ fn is_mark(c: char) -> bool {
 }
 
 fn right_to_left(text: &str) -> bool {
+    if text.is_ascii() {
+        return false;
+    }
     text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefc))
 }
 
@@ -369,6 +372,15 @@ impl<'a> Shaper<'a> {
     }
 
     fn shape(&self, range: Range<usize>) -> Line {
+        if self.bidi.is_none() {
+            let mut pieces = self.pieces(range.clone(), false);
+            let mut x = 0.;
+            for piece in &mut pieces {
+                piece.x = x;
+                x += piece.width;
+            }
+            return Line::new(Row { range, cut: None }, x, pieces);
+        }
         let mut segments = Vec::<Segment>::new();
         let mut x = 0.;
         for (run, rtl) in self.visual_runs(&range) {
@@ -612,6 +624,24 @@ impl<'a> Shaper<'a> {
     fn clusters(&self, clusters: &mut Vec<LoomTextCluster>) {
         clusters.clear();
         let advances = self.shape(0..self.text.len()).glyphs();
+        if self.text.is_ascii() && !self.text.as_bytes().contains(&b'\r') {
+            clusters.reserve(self.text.len());
+            let mut at = 0;
+            for (index, to) in (1..=self.text.len()).enumerate() {
+                let mut glyphs = 0usize;
+                let mut advance = 0.0f32;
+                while at < advances.len() && advances[at].0 < to {
+                    advance += advances[at].1;
+                    glyphs += 1;
+                    at += 1;
+                }
+                match clusters.last_mut().filter(|_| glyphs == 0) {
+                    Some(last) => last.length += 1,
+                    None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false }),
+                }
+            }
+            return;
+        }
         let mut graphemes = GraphemeClusterSegmenter::new().segment_str(self.text).peekable();
         let (mut at, mut units) = (0, 0);
         while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
@@ -2898,5 +2928,14 @@ mod painted_emoji_tests {
         assert_eq!(all_via_block, visible_direct);
         assert_eq!(offscreen_only, blank);
         assert_ne!(visible_red, blank);
+    }
+
+    #[test]
+    fn right_to_left_fast_path_matches_ascii_and_rtl_scripts() {
+        assert!(!right_to_left(""));
+        assert!(!right_to_left("Hello, Loom 123!"));
+        assert!(!right_to_left("Привет мир 🙂"));
+        assert!(right_to_left("שלום"));
+        assert!(right_to_left("hello مرحبا"));
     }
 }

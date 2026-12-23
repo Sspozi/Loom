@@ -74,8 +74,6 @@ public struct ElementStyle {
     public var rowSpacing: CGFloat? { element.storedStyle.rowSpacing }
     public var minCellWidth: CGFloat { element.storedStyle.minCellWidth }
     public var cellHeight: CGFloat { element.storedStyle.cellHeight }
-    public var peaks: Value { element.storedStyle.peaks }
-    public var bars: Value { element.storedStyle.bars }
     public var storyRing: Value { element.storedStyle.storyRing }
     public var glassWave: Value { element.storedStyle.glassWave }
     public var glassGroup: CGFloat { element.storedStyle.glassGroup }

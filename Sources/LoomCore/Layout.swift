@@ -1057,8 +1057,6 @@ public final class LayoutEngine {
             return CGSize(width: 20, height: 20)
         case .radialProgress, .infiniteProgress, .voiceBlob:
             return CGSize(width: 40, height: 40)
-        case .waveform:
-            return CGSize(width: inner.width.isFinite ? inner.width : 200, height: 34)
         case .storyRing:
             return CGSize(width: 40, height: 40)
         case .glassWave:

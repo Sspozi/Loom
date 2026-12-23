@@ -20,7 +20,7 @@ Each view takes modifiers (`.padding(12)`, `.background(.card)`) or the same pro
 | `Media`, `Particles` | `views` | Content the host draws; a particle emitter |
 | `Button`, `Toggle`, `Slider`, `StepSlider`, `Segments`, `Progress`, `Spinner` | `controls` | Buttons, switches and values |
 | `TextField`, `SearchField`, `TokenField`, `CodeField`, `KeyEntry`, `TimePicker`, `ColorPicker` | `controls` | Native text input, a document-drawn entry and pickers |
-| `RadialProgress`, `InfiniteProgress`, `VoiceBlob`, `GlassWave`, `Waveform`, `StoryRing`, `FireTimer`, `PieChart`, `Chart`, `ChartPreview`, `ChartLegend` | `specialised` | Product views: progress rings, audio, stories, charts |
+| `RadialProgress`, `InfiniteProgress`, `VoiceBlob`, `GlassWave`, `StoryRing`, `FireTimer`, `PieChart`, `Chart`, `ChartPreview`, `ChartLegend` | `specialised` | Product views: progress rings, audio, stories, charts |
 | `Physics` | `physics` | 2D rigid and deformable bodies |
 | `Scene3D`, `Mesh`, `Light`, `Voxels`, `Terrain`, `Model`, `Panel3D` | `scene3d` | 3D scenes |
 

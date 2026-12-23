@@ -12,7 +12,7 @@ ZStack(alignment: .top) {
             Rect().fill(.accent).frame(width: 3, height: 34).cornerRadius(2)
             VStack(spacing: 1, alignment: .leading) { Text("Pinned message").font(size: 12, weight: "semibold").color(.accent); Text("Meet at the station at nine, bring the tickets").font(size: 13).lineLimit(1) }
             Spacer()
-            Waveform([0.2, 0.5, 0.9, 0.4, 0.7, 0.3, 0.8, 0.6, 0.2, 0.5], progress: listening * 30, color: "secondary", played: "accent").frame(width: 30, height: 14)
+            Waveform([0.2, 0.5, 0.9, 0.4, 0.7, 0.3, 0.8, 0.6, 0.2, 0.5], width: 30, height: 14, progress: listening * 30, color: "secondary", played: "accent").frame(width: 30, height: 14)
         }.padding(h: 14).frame(height: 50).fillWidth().backdrop(blur: 24, saturation: 1.8).cornerRadius(18).border("#ffffff40", 1)
         Spacer()
         HStack(spacing: 8) {

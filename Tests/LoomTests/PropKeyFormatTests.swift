@@ -97,7 +97,8 @@ final class PropKeyFormatTests: XCTestCase {
     func testTheKeySpaceFitsTheEncodingAndTheCompilerSet() {
         XCTAssertLessThanOrEqual(PropKey.allCases.count, PropKey.encodableCount)
         XCTAssertLessThanOrEqual(PropKey.allCases.count, SIMD8<UInt64>.scalarCount * 64)
-        for (index, key) in PropKey.allCases.enumerated() { XCTAssertEqual(Int(key.rawValue), index) }
+        XCTAssertEqual(Set(PropKey.allCases.map(\.rawValue)).count, PropKey.allCases.count)
+        for key in PropKey.allCases { XCTAssertLessThan(Int(key.rawValue), min(PropKey.encodableCount, SIMD8<UInt64>.scalarCount * 64)) }
     }
 
     func testTheCompilerKeepsTheLastOfARepeatedPropertyAbove255() throws {

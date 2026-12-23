@@ -822,9 +822,9 @@ final class ExtremeNumberTests: XCTestCase {
         let handled: Set<PropKey> = [.onTap, .onChange, .binding, .condition, .items, .key, .onMenu, .onLink, .onDrag, .onMove, .onLongPress, .onAccessibilityAction, .onReveal, .onSwipe, .onHover, .onRemove, .onScrub, .onDrop, .onDropHover, .onPage]
         let numbers: [Double] = [.nan, .infinity, -1e300, 1e300]
         for key in PropKey.allCases where !handled.contains(key) {
-            for kind in [NodeKind.vstack, .text, .rect, .slider, .waveform] {
+            for kind in [NodeKind.vstack, .text, .rect, .slider] {
                 autoreleasepool {
-                    let fixed: [Prop] = [Prop(.width, .constant(80)), Prop(.height, .constant(40)), Prop(.background, .constant("accent")), Prop(.text, .constant("abc")), Prop(.peaks, .constant([0.2, 1, 0.5]))]
+                    let fixed: [Prop] = [Prop(.width, .constant(80)), Prop(.height, .constant(40)), Prop(.background, .constant("accent")), Prop(.text, .constant("abc"))]
                     let node = Node(kind: kind, props: fixed.filter { $0.key != key } + [Prop(key, .expr(0))], children: [1])
                     let child = Node(kind: .rect, props: [Prop(.background, .constant("red"))])
                     let document = Document(state: [StateSlot(name: "v", initial: .null)], exprs: [Expr(code: [.slot(0)])], nodes: [node, child])

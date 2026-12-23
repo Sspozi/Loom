@@ -46,7 +46,7 @@ final class ChatSelectionLayoutTests: XCTestCase {
                             VStack(spacing: 5, alignment: .leading) {
                                 if !m.out { Text(m.sender).font(size: 13, weight: "semibold").lineLimit(1) }
                                 if m.kind == "voice" {
-                                    Waveform(m.peaks, progress: 40, color: "accent@0.4", played: "accent", bars: ["width": 2, "gap": 1, "min": 2, "max": 18, "radius": 1]).frame(width: 180, height: 20)
+                                    Path("M0 0h2v20h-2z").fill("accent@0.4").frame(width: 180, height: 20)
                                 } else if m.kind == "file" {
                                     RadialProgress("fetching", progress: m.progress).frame(width: 34, height: 34)
                                 } else if m.kind == "sticker" {
@@ -98,7 +98,7 @@ final class ChatSelectionLayoutTests: XCTestCase {
         let measurer = Measurer()
         let session = LoomLayoutSession(document: document, state: ["messages": .list(messages()), "selecting": .bool(false), "picked": .list([])], measurer: measurer, trust: .app, visibleRowsOnly: true)
         _ = session.layout(in: CGSize(width: 960, height: 1360))
-        session.realizeAllRows(containing: [.text, .waveform, .media, .radialProgress])
+        session.realizeAllRows(containing: [.text, .rect, .media, .radialProgress])
         _ = session.layout(in: CGSize(width: 960, height: 1360))
         return (session, measurer)
     }
@@ -120,7 +120,7 @@ final class ChatSelectionLayoutTests: XCTestCase {
                 XCTAssertEqual(before[i].frame, after[i].frame)
                 XCTAssertEqual(before[i].text, after[i].text)
             }
-            if before[i].kind == .waveform || before[i].kind == .media || before[i].kind == .radialProgress {
+            if before[i].kind == .rect || before[i].kind == .media || before[i].kind == .radialProgress {
                 XCTAssertEqual(before[i].frame.size, after[i].frame.size)
             }
             if before[i].frame.size != after[i].frame.size { wrappers += 1 }

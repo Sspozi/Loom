@@ -55,13 +55,4 @@ final class SceneVisibilityTests: XCTestCase {
         watch = nil
         XCTAssertEqual(log, ["watch a", "stop a"])
     }
-
-    func testHiddenScenesReleaseLaterAndShownOnesRedrawOnlyWhatWasReleased() {
-        XCTAssertEqual(SceneMemoryStep(shown: false, isReleased: false, delay: 3), .release(after: 3))
-        XCTAssertEqual(SceneMemoryStep(shown: false, isReleased: true, delay: 3), .release(after: 3))
-        XCTAssertEqual(SceneMemoryStep(shown: true, isReleased: true, delay: 3), .redraw)
-        XCTAssertEqual(SceneMemoryStep(shown: true, isReleased: false, delay: 3), .keep)
-        XCTAssertEqual(SceneMemoryStep(shown: true, isReleased: nil, delay: 3), .keep)
-        XCTAssertEqual(SceneMemoryStep(shown: false, isReleased: nil, delay: 3), .keep)
-    }
 }

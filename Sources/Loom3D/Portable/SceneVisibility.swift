@@ -14,17 +14,3 @@ final class SceneWindowWatch {
         if let next { stop = observe(next) }
     }
 }
-
-enum SceneMemoryStep: Equatable {
-    case keep
-    case redraw
-    case release(after: Double)
-
-    init(shown: Bool, isReleased: Bool?, delay: Double) {
-        guard let isReleased else {
-            self = .keep
-            return
-        }
-        self = shown ? (isReleased ? .redraw : .keep) : .release(after: delay)
-    }
-}

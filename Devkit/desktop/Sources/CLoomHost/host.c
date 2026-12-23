@@ -45,6 +45,8 @@ bool loom_shade_end(float dx, float dy, float sigma, uint32_t color) { return 0;
 bool loom_turn_begin(void) { return 0; }
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity) { return 0; }
+void loom_reveal_begin(void) { }
+bool loom_reveal_end(float w, float h, float radius, bool inverted, float a, float b, float c, float d, float x, float y) { return 0; }
 void loom_bend_begin(void) { }
 bool loom_bend_end(float height, float fade, float above, LoomBendValues geometry, LoomBendValues alphas) { return 0; }
 void loom_effect_begin(float x, float y, float w, float h, float reach) { }

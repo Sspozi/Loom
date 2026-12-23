@@ -261,6 +261,33 @@ final class GPUITextTests: XCTestCase {
         }
     }
 
+    func testJoiningOverlappingGlyphsKeepsOtherRunsAndSkipsSpaces() throws {
+        let font = try XCTUnwrap(NSFont(name: "Menlo", size: 16))
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font, .kern: -2.0, .init(kCTForegroundColorFromContextAttributeName as String): true,
+        ]
+        let lines = ["A", "███   ██    i", "😀"].map { CTLineCreateWithAttributedString(NSAttributedString(string: $0, attributes: attributes)) }
+        let key = TextKey(text: "", font: FontSpec(size: 16), lineLimit: 0, align: .start, strike: false, underline: false)
+        for scale in [1, 2] as [CGFloat] {
+            func spots(_ rows: Range<Int>) throws -> [GPUIText.Spot] {
+                let origins = rows.map { CGPoint(x: 2.5, y: CGFloat(26 + 32 * $0)) }
+                let box = TextBox(key: key, width: 320, lines: Array(lines[rows]), origins: origins, size: CGSize(width: 320, height: 104))
+                return try renderText(box, scale: scale).spots
+            }
+            let all = try spots(0..<3)
+            let middle = try spots(1..<2)
+            XCTAssertEqual(middle.count, 3)
+            let separate = try spots(0..<1) + middle + spots(2..<3)
+            XCTAssertEqual(all.count, separate.count)
+            XCTAssertTrue(all.last?.glyph.colored == true)
+            for (combined, single) in zip(all, separate) {
+                XCTAssertEqual(combined.x, single.x)
+                XCTAssertEqual(combined.y, single.y)
+                XCTAssertEqual(combined.glyph.pixels, single.glyph.pixels)
+            }
+        }
+    }
+
     func testAppendedSpansReusePlacedLinesAndMatchFreshGlyphs() throws {
         let incremental = TextSystem(theme: .light)
         incremental.sharedBoxes = nil

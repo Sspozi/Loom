@@ -1,24 +1,54 @@
 import Foundation
 
 public enum NodeKind: UInt8, CaseIterable {
-    case vstack, hstack, zstack, text, image, spacer, divider, button, toggle, textField, slider, progress, scroll, list, grid, conditional, forEach, rect, circle, group, wrap, spinner, stepSlider, media, scene3D, particles, segments, fits, bind
-    case svg
-    case hscroll
-    case radialProgress, infiniteProgress
-    case hlist
-    case voiceBlob
-    case pieChart
-    case searchField
-    case tokenField
-    case fireTimer
-    case timePicker
-    case waveform
-    case colorPicker
-    case codeField
-    case chart, chartPreview, chartLegend
-    case storyRing
-    case keyEntry
-    case glassWave
+    case vstack = 0
+    case hstack = 1
+    case zstack = 2
+    case text = 3
+    case image = 4
+    case spacer = 5
+    case divider = 6
+    case button = 7
+    case toggle = 8
+    case textField = 9
+    case slider = 10
+    case progress = 11
+    case scroll = 12
+    case list = 13
+    case grid = 14
+    case conditional = 15
+    case forEach = 16
+    case rect = 17
+    case circle = 18
+    case group = 19
+    case wrap = 20
+    case spinner = 21
+    case stepSlider = 22
+    case media = 23
+    case scene3D = 24
+    case particles = 25
+    case segments = 26
+    case fits = 27
+    case bind = 28
+    case svg = 29
+    case hscroll = 30
+    case radialProgress = 31
+    case infiniteProgress = 32
+    case hlist = 33
+    case voiceBlob = 34
+    case pieChart = 35
+    case searchField = 36
+    case tokenField = 37
+    case fireTimer = 38
+    case timePicker = 39
+    case colorPicker = 41
+    case codeField = 42
+    case chart = 43
+    case chartPreview = 44
+    case chartLegend = 45
+    case storyRing = 46
+    case keyEntry = 47
+    case glassWave = 48
 
     public static func named(_ name: String) -> NodeKind? {
         switch name {
@@ -59,7 +89,6 @@ public enum NodeKind: UInt8, CaseIterable {
         case "TokenField": return .tokenField
         case "FireTimer": return .fireTimer
         case "TimePicker": return .timePicker
-        case "Waveform": return .waveform
         case "ColorPicker": return .colorPicker
         case "CodeField": return .codeField
         case "Chart": return .chart
@@ -80,161 +109,315 @@ public enum NodeKind: UInt8, CaseIterable {
 }
 
 public enum PropKey: UInt16, CaseIterable {
-    case text, spacing, align, padding, paddingH, paddingV, paddingTop, paddingBottom, paddingLeading, paddingTrailing
-    case width, height, minWidth, maxWidth, minHeight, maxHeight, grow
-    case background, foreground, cornerRadius, borderColor, borderWidth, opacity, shadow
-    case font, fontSize, fontWeight, lineLimit, textAlign
-    case image, value, minValue, maxValue, placeholder, columns
-    case onTap, onChange, binding, condition, items, key
-    case hidden, clip, animation, offsetX, offsetY, scale, rotation, id, accessibilityLabel, tint, transition, aspect, monospaced, strikethrough, underline, selectable, priority, disabled, pressColor, justify, onMenu, tapOnPress, secure, limit
-    case steps, markers
-    case markdown, onLink
-    case accessibilityRole, accessibilityValue, accessibilityHelp
-    case keyframes, matchedGeometry, onDrag
-    case gradient, shadowStyle, blur, rotation3D, mask, pathData
-    case pressScale
-    case particles, replicate, transform, anchor, blend, backdrop, stroke, dash, lineCap, lineJoin, fillRule, speed, timeOffset, beginTime, scrub, maskContent
-    case compact
-    case pixelCenter
-    case margin, marginH, marginV, marginTop, marginBottom, marginLeading, marginTrailing, lineHeight, lineHeightPoints, corners, borderSides, alignSelf
-    case svg, rasterize
-    case onMove
-    case hoverColor, pressOpacity, onLongPress
-    case progress, lineWidth, twist, clockwise, cancelIcon, iconOffset, inset
-    case spans
-    case contentMode, crossfade
-    case step, accessibilityAction, onAccessibilityAction
-    case counter, counterCount, counterKerned, counterReversed
-    case shader
-    case sticky
-    case reveal, onReveal
-    case truncation
-    case checkmark
-    case cutout, badge, animated, force
-    case smoothFonts
-    case scaleX, scaleY, colorAnimation, contentTransition
-    case hardEdges
-    case placeholderLines
-    case physics, body
-    case offTint, disabledTint
-    case rich
-    case onSwipe
-    case blobs
-    case joint
-    case onHover
-    case allow
-    case scene3d, node3d
-    case preventsCapture
-    case panel3d
-    case prefix
-    case onRemove
-    case hold
-    case linear
-    case playback
-    case onScrub
-    case fontDesign
-    case roll
-    case zIndex
-    case suffix
-    case moveDisabled
-    case hoverImage, pressImage, hoverTint, pressTint, cursor
-    case backface
-    case cube
-    case onDrop, onDropHover, dropKinds
-    case ceilShares
-    case vertical
-    case tooltip
-    case peaks, bars
-    case pager, position, onPage
-    case rowSpacing, minCellWidth, cellHeight, section
-    case glassGroup
-    case onDoubleTap
-    case aboveNatives
-    case knob, origin
-    case onFocus, loading
-    case chartType, series, axisX, chartRange, chartVisible, chartOptions, onZoom, onZoomOut
-    case storyRing
-    case strikeStyle
-    case firstLineIndent
-    case loadMore
-    case accessibilitySelected
-    case game
-    case sound, audio
-    case accessibilityUnclippedFrame
-    case onAccessibilityPress
-    case overlapping
-    case elastic
-    case hitThrough
-    case stripWheel
-    case scrollBinding, geometryBinding, menuPoint, tapPoint
-    case onMagnify, onRotate, onPress
-    case onScroll
-    case scrollIndicators, belowNatives
-    case yieldsToControls, takesFocus
-    case controlled
-    case secretField
-    case blocksPaging
-    case swallowsScroll
-    case secretText
-    case contentInsets, scrollerInsets
-    case onLook
-    case bendsBottom
+    case text = 0
+    case spacing = 1
+    case align = 2
+    case padding = 3
+    case paddingH = 4
+    case paddingV = 5
+    case paddingTop = 6
+    case paddingBottom = 7
+    case paddingLeading = 8
+    case paddingTrailing = 9
+    case width = 10
+    case height = 11
+    case minWidth = 12
+    case maxWidth = 13
+    case minHeight = 14
+    case maxHeight = 15
+    case grow = 16
+    case background = 17
+    case foreground = 18
+    case cornerRadius = 19
+    case borderColor = 20
+    case borderWidth = 21
+    case opacity = 22
+    case shadow = 23
+    case font = 24
+    case fontSize = 25
+    case fontWeight = 26
+    case lineLimit = 27
+    case textAlign = 28
+    case image = 29
+    case value = 30
+    case minValue = 31
+    case maxValue = 32
+    case placeholder = 33
+    case columns = 34
+    case onTap = 35
+    case onChange = 36
+    case binding = 37
+    case condition = 38
+    case items = 39
+    case key = 40
+    case hidden = 41
+    case clip = 42
+    case animation = 43
+    case offsetX = 44
+    case offsetY = 45
+    case scale = 46
+    case rotation = 47
+    case id = 48
+    case accessibilityLabel = 49
+    case tint = 50
+    case transition = 51
+    case aspect = 52
+    case monospaced = 53
+    case strikethrough = 54
+    case underline = 55
+    case selectable = 56
+    case priority = 57
+    case disabled = 58
+    case pressColor = 59
+    case justify = 60
+    case onMenu = 61
+    case tapOnPress = 62
+    case secure = 63
+    case limit = 64
+    case steps = 65
+    case markers = 66
+    case markdown = 67
+    case onLink = 68
+    case accessibilityRole = 69
+    case accessibilityValue = 70
+    case accessibilityHelp = 71
+    case keyframes = 72
+    case matchedGeometry = 73
+    case onDrag = 74
+    case gradient = 75
+    case shadowStyle = 76
+    case blur = 77
+    case rotation3D = 78
+    case mask = 79
+    case pathData = 80
+    case pressScale = 81
+    case particles = 82
+    case replicate = 83
+    case transform = 84
+    case anchor = 85
+    case blend = 86
+    case backdrop = 87
+    case stroke = 88
+    case dash = 89
+    case lineCap = 90
+    case lineJoin = 91
+    case fillRule = 92
+    case speed = 93
+    case timeOffset = 94
+    case beginTime = 95
+    case scrub = 96
+    case maskContent = 97
+    case compact = 98
+    case pixelCenter = 99
+    case margin = 100
+    case marginH = 101
+    case marginV = 102
+    case marginTop = 103
+    case marginBottom = 104
+    case marginLeading = 105
+    case marginTrailing = 106
+    case lineHeight = 107
+    case lineHeightPoints = 108
+    case corners = 109
+    case borderSides = 110
+    case alignSelf = 111
+    case svg = 112
+    case rasterize = 113
+    case onMove = 114
+    case hoverColor = 115
+    case pressOpacity = 116
+    case onLongPress = 117
+    case progress = 118
+    case lineWidth = 119
+    case twist = 120
+    case clockwise = 121
+    case cancelIcon = 122
+    case iconOffset = 123
+    case inset = 124
+    case spans = 125
+    case contentMode = 126
+    case crossfade = 127
+    case step = 128
+    case accessibilityAction = 129
+    case onAccessibilityAction = 130
+    case counter = 131
+    case counterCount = 132
+    case counterKerned = 133
+    case counterReversed = 134
+    case shader = 135
+    case sticky = 136
+    case reveal = 137
+    case onReveal = 138
+    case truncation = 139
+    case checkmark = 140
+    case cutout = 141
+    case badge = 142
+    case animated = 143
+    case force = 144
+    case smoothFonts = 145
+    case scaleX = 146
+    case scaleY = 147
+    case colorAnimation = 148
+    case contentTransition = 149
+    case hardEdges = 150
+    case placeholderLines = 151
+    case physics = 152
+    case body = 153
+    case offTint = 154
+    case disabledTint = 155
+    case rich = 156
+    case onSwipe = 157
+    case blobs = 158
+    case joint = 159
+    case onHover = 160
+    case allow = 161
+    case scene3d = 162
+    case node3d = 163
+    case preventsCapture = 164
+    case panel3d = 165
+    case prefix = 166
+    case onRemove = 167
+    case hold = 168
+    case linear = 169
+    case playback = 170
+    case onScrub = 171
+    case fontDesign = 172
+    case roll = 173
+    case zIndex = 174
+    case suffix = 175
+    case moveDisabled = 176
+    case hoverImage = 177
+    case pressImage = 178
+    case hoverTint = 179
+    case pressTint = 180
+    case cursor = 181
+    case backface = 182
+    case cube = 183
+    case onDrop = 184
+    case onDropHover = 185
+    case dropKinds = 186
+    case ceilShares = 187
+    case vertical = 188
+    case tooltip = 189
+    case pager = 192
+    case position = 193
+    case onPage = 194
+    case rowSpacing = 195
+    case minCellWidth = 196
+    case cellHeight = 197
+    case section = 198
+    case glassGroup = 199
+    case onDoubleTap = 200
+    case aboveNatives = 201
+    case knob = 202
+    case origin = 203
+    case onFocus = 204
+    case loading = 205
+    case chartType = 206
+    case series = 207
+    case axisX = 208
+    case chartRange = 209
+    case chartVisible = 210
+    case chartOptions = 211
+    case onZoom = 212
+    case onZoomOut = 213
+    case storyRing = 214
+    case strikeStyle = 215
+    case firstLineIndent = 216
+    case loadMore = 217
+    case accessibilitySelected = 218
+    case game = 219
+    case sound = 220
+    case audio = 221
+    case accessibilityUnclippedFrame = 222
+    case onAccessibilityPress = 223
+    case overlapping = 224
+    case elastic = 225
+    case hitThrough = 226
+    case stripWheel = 227
+    case scrollBinding = 228
+    case geometryBinding = 229
+    case menuPoint = 230
+    case tapPoint = 231
+    case onMagnify = 232
+    case onRotate = 233
+    case onPress = 234
+    case onScroll = 235
+    case scrollIndicators = 236
+    case belowNatives = 237
+    case yieldsToControls = 238
+    case takesFocus = 239
+    case controlled = 240
+    case secretField = 241
+    case blocksPaging = 242
+    case swallowsScroll = 243
+    case secretText = 244
+    case contentInsets = 245
+    case scrollerInsets = 246
+    case onLook = 247
+    case bendsBottom = 248
 
-    case alphaMorphology
+    case alphaMorphology = 249
 
-    case pointerTransform
+    case pointerTransform = 250
 
-    case sampling
-    case pixelSnap
-    case dragThreshold
-    case focusable
-    case onAccessibilityAdjust
+    case sampling = 251
+    case pixelSnap = 252
+    case dragThreshold = 253
+    case focusable = 254
+    case onAccessibilityAdjust = 255
 
-    case fontFeatures
+    case fontFeatures = 256
 
-    case layoutDirection, flipsForRightToLeft
+    case layoutDirection = 257
+    case flipsForRightToLeft = 258
 
-    case busy
+    case busy = 259
 
-    case fit
+    case fit = 260
 
-    case glassSize
+    case glassSize = 261
 
-    case alignsOverflow
+    case alignsOverflow = 262
 
-    case onTextAction
+    case onTextAction = 263
 
-    case snapshotSource
-    case alongPath
-    case longPressDelay
+    case snapshotSource = 264
+    case alongPath = 265
+    case longPressDelay = 266
 
-    case onAppear, onDisappear
+    case onAppear = 267
+    case onDisappear = 268
 
-    case embedState
+    case embedState = 269
 
-    case symbol
-    case kerning
-    case glyphRange
+    case symbol = 270
+    case kerning = 271
+    case glyphRange = 272
 
-    case flightSource, flightTarget, onFlight
+    case flightSource = 273
+    case flightTarget = 274
+    case onFlight = 275
 
-    case changeOf, onChangeOf
+    case changeOf = 276
+    case onChangeOf = 277
 
-    case hitShape
-    case glassWave
-    case holdsFirst
-    case grayscale, renderingMode
-    case greyTint
-    case windowPointerPress
-    case caretColor
-    case secretFormat
-    case morphRadius
-    case ripple
+    case hitShape = 278
+    case glassWave = 279
+    case holdsFirst = 280
+    case grayscale = 281
+    case renderingMode = 282
+    case greyTint = 283
+    case windowPointerPress = 284
+    case caretColor = 285
+    case secretFormat = 286
+    case morphRadius = 287
+    case ripple = 288
 
-    case hoverPoint
-    case rowHeight
-    case contentType
-    case rowPin
+    case hoverPoint = 289
+    case rowHeight = 290
+    case contentType = 291
+    case rowPin = 292
 
     static let byName: [String: PropKey] = {
         var r: [String: PropKey] = [:]
@@ -291,7 +474,7 @@ public enum PropKey: UInt16, CaseIterable {
 
     public var affectsLayout: Bool {
         switch self {
-        case .sampling, .alphaMorphology, .elastic, .hitThrough, .stripWheel, .secretField, .blocksPaging, .swallowsScroll, .controlled, .scrollBinding, .geometryBinding, .menuPoint, .tapPoint, .accessibilityUnclippedFrame, .accessibilitySelected, .reveal, .onReveal, .sticky, .contentMode, .crossfade, .step, .accessibilityAction, .onAccessibilityAction, .corners, .borderSides, .particles, .replicate, .transform, .anchor, .blend, .backdrop, .stroke, .dash, .lineCap, .lineJoin, .fillRule, .speed, .timeOffset, .beginTime, .scrub, .shader, .disabled, .gradient, .shadowStyle, .blur, .rotation3D, .mask, .pathData, .rasterize, .pressColor, .pressScale, .hoverColor, .ripple, .pressOpacity, .onLongPress, .onMenu, .tapOnPress, .onLink, .onTextAction, .limit, .hold, .background, .foreground, .borderColor, .borderWidth, .opacity, .shadow, .cornerRadius, .onTap, .onChange, .binding, .clip, .animation, .offsetX, .offsetY, .scale, .rotation, .id, .accessibilityLabel, .accessibilityRole, .accessibilityValue, .accessibilityHelp, .keyframes, .matchedGeometry, .onDrag, .onMove, .tint, .transition, .strikethrough, .underline, .selectable, .value, .minValue, .maxValue, .scaleX, .scaleY, .colorAnimation, .contentTransition, .physics, .body, .onSwipe, .blobs, .joint, .onHover, .allow, .scene3d, .node3d, .preventsCapture, .panel3d, .onRemove, .linear, .playback, .onScrub, .roll, .zIndex, .moveDisabled, .hoverImage, .pressImage, .hoverTint, .pressTint, .cursor, .backface, .cube, .onDrop, .onDropHover, .dropKinds, .tooltip, .peaks, .bars, .position, .onPage, .section, .glassGroup, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .scrollIndicators, .belowNatives, .yieldsToControls, .takesFocus, .dragThreshold, .focusable, .onAccessibilityAdjust, .aboveNatives, .knob, .origin, .onFocus, .loading, .chartType, .axisX, .chartRange, .chartVisible, .onZoom, .onZoomOut, .loadMore, .game, .sound, .audio, .flipsForRightToLeft, .busy, .snapshotSource, .hoverPoint:
+        case .sampling, .alphaMorphology, .elastic, .hitThrough, .stripWheel, .secretField, .blocksPaging, .swallowsScroll, .controlled, .scrollBinding, .geometryBinding, .menuPoint, .tapPoint, .accessibilityUnclippedFrame, .accessibilitySelected, .reveal, .onReveal, .sticky, .contentMode, .crossfade, .step, .accessibilityAction, .onAccessibilityAction, .corners, .borderSides, .particles, .replicate, .transform, .anchor, .blend, .backdrop, .stroke, .dash, .lineCap, .lineJoin, .fillRule, .speed, .timeOffset, .beginTime, .scrub, .shader, .disabled, .gradient, .shadowStyle, .blur, .rotation3D, .mask, .pathData, .rasterize, .pressColor, .pressScale, .hoverColor, .ripple, .pressOpacity, .onLongPress, .onMenu, .tapOnPress, .onLink, .onTextAction, .limit, .hold, .background, .foreground, .borderColor, .borderWidth, .opacity, .shadow, .cornerRadius, .onTap, .onChange, .binding, .clip, .animation, .offsetX, .offsetY, .scale, .rotation, .id, .accessibilityLabel, .accessibilityRole, .accessibilityValue, .accessibilityHelp, .keyframes, .matchedGeometry, .onDrag, .onMove, .tint, .transition, .strikethrough, .underline, .selectable, .value, .minValue, .maxValue, .scaleX, .scaleY, .colorAnimation, .contentTransition, .physics, .body, .onSwipe, .blobs, .joint, .onHover, .allow, .scene3d, .node3d, .preventsCapture, .panel3d, .onRemove, .linear, .playback, .onScrub, .roll, .zIndex, .moveDisabled, .hoverImage, .pressImage, .hoverTint, .pressTint, .cursor, .backface, .cube, .onDrop, .onDropHover, .dropKinds, .tooltip, .position, .onPage, .section, .glassGroup, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .scrollIndicators, .belowNatives, .yieldsToControls, .takesFocus, .dragThreshold, .focusable, .onAccessibilityAdjust, .aboveNatives, .knob, .origin, .onFocus, .loading, .chartType, .axisX, .chartRange, .chartVisible, .onZoom, .onZoomOut, .loadMore, .game, .sound, .audio, .flipsForRightToLeft, .busy, .snapshotSource, .hoverPoint:
             return false
         case .longPressDelay:
             return false

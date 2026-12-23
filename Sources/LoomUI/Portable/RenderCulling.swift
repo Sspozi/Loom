@@ -93,7 +93,7 @@ struct LoomPlainViews {
 enum LoomStillViews {
     static func mayRest(_ e: Element) -> Bool {
         switch e.kind {
-        case .vstack, .hstack, .zstack, .text, .image, .spacer, .divider, .rect, .circle, .grid, .wrap, .svg, .button, .conditional, .forEach, .group, .bind, .waveform, .radialProgress, .progress:
+        case .vstack, .hstack, .zstack, .text, .image, .spacer, .divider, .rect, .circle, .grid, .wrap, .svg, .button, .conditional, .forEach, .group, .bind, .radialProgress, .progress:
             break
         case .media:
             if e.renderObject == nil { return false }

@@ -107,7 +107,7 @@ The [Demo tools guide](demo.md) covers the developer toolbar, panes and fixtures
 - **Layout:** stacks, Grid, LazyGrid with grow/shrink reflow, List with sticky headers and swipe actions, horizontal ScrollView, Pager, Wrap, ViewThatFits.
 - **Text:** fonts, spans and links, markdown, spoilers, custom emoji, Quote and CodeBlock, selection, the counter, TextField, SearchField, CodeField, RichInputRow.
 - **Controls:** Button states, Toggle/Switch/Checkbox/Radio, Slider (plain, the `lineWidth:` knob slider, vertical), StepSlider, Segments, DatePicker, TimePicker, ColorPicker, `ui.menu`, `onMenu`, inline `Menu`, tooltips, keyboard focus.
-- **Visuals:** shapes, Path and Svg, gradients (linear, radial, wallpaper, shimmer), shadows, animated blur, glass and glassGroup, backdrop blur and materials, particles, replicate and spoiler dust, shaders and MetalView, Waveform, PieChart and Path/Rect charts.
+- **Visuals:** shapes, Path and Svg, gradients (linear, radial, wallpaper, shimmer), shadows, animated blur, glass and glassGroup, backdrop blur and materials, particles, replicate and spoiler dust, shaders and MetalView, PieChart and Path/Rect charts.
 - **Motion:** transitions (fade, pop, slide, bounce, grow|shrink), spring curves, a 3D flip, keyframes with restart and scrub, matchedGeometry, reveal and content transitions.
 - **Media:** symbol and theme images, crossfade, content modes, Svg, Lottie, stickers, custom emoji, hosted video with `aboveNatives`.
 - **Loom2D** and **Loom2D + native views:** a physics scene (drag, joints with a motor, collisions, shake, confetti), and bodies resting on a native text field and switch, drawn over or under them.

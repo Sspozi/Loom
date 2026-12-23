@@ -16,7 +16,7 @@ enum LoomLayerOrder {
     static func needsLayer(_ e: Element) -> Bool {
         switch e.kind {
         case .text, .image, .button, .toggle, .slider, .stepSlider, .media, .progress, .spinner, .scroll, .hscroll, .rect, .circle, .divider, .textField, .scene3D, .particles, .segments,
-             .svg, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .waveform, .colorPicker, .codeField, .keyEntry, .chart,
+             .svg, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .colorPicker, .codeField, .keyEntry, .chart,
              .chartPreview, .chartLegend, .storyRing, .glassWave:
             return true
         case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .fits:

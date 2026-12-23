@@ -439,29 +439,33 @@ final class GPUIText: GPUIDrawing {
 
     private static func overlap(_ a: Spot, _ b: Spot) -> Bool { a.glyph.touches(b.glyph, dx: b.x - a.x, dy: b.y - a.y) }
 
-    private static func joined(_ placed: ArraySlice<Spot>, indices: ArraySlice<Int>, draw: (ArraySlice<Int>) -> GPUIGlyph?) -> [Spot]? {
-        var spots: [Spot] = []
-        var start = placed.startIndex
-        while start < placed.endIndex {
-            var end = start + 1
-            while let next = (end ..< min(end + reach, placed.endIndex)).last(where: { index in placed[max(start, index - reach) ..< end].contains { overlap($0, placed[index]) } }) { end = next + 1 }
-            let first = placed[start]
+    private static func join(_ spots: inout [Spot], from first: Int, indices: [Int], draw: (ArraySlice<Int>, ArraySlice<Spot>) -> GPUIGlyph?) -> Bool {
+        var start = first, write = first
+        while start < spots.count {
+            var end = start + 1, current = start
+            while current < end {
+                let limit = min(current + reach + 1, spots.count)
+                if let next = (end ..< limit).last(where: { overlap(spots[current], spots[$0]) }) { end = next + 1 }
+                current += 1
+            }
             if end == start + 1 {
-                spots.append(first)
+                if write != start { spots[write] = spots[start] }
             } else {
-                let cluster = Cluster(parts: placed[start ..< end].map { .init(glyph: $0.glyph.resource.handle, x: $0.x - first.x, y: $0.y - first.y) })
-                let offset = indices.startIndex - placed.startIndex
+                let anchor = spots[start]
+                let cluster = Cluster(parts: spots[start ..< end].map { .init(glyph: $0.glyph.resource.handle, x: $0.x - anchor.x, y: $0.y - anchor.y) })
                 let known = clusters[cluster]
-                guard let mask = known ?? draw(indices[start + offset ..< end + offset]) else { return nil }
+                guard let mask = known ?? draw(indices[(start - first) ..< (end - first)], spots[start ..< end]) else { return false }
                 if known == nil {
                     if clusters.count >= 2048 { clusters.removeAll() }
                     clusters[cluster] = mask
                 }
-                spots.append(Spot(glyph: mask, x: first.x + mask.left, y: first.y + mask.top, color: first.color))
+                spots[write] = Spot(glyph: mask, x: anchor.x + mask.left, y: anchor.y + mask.top, color: anchor.color)
             }
             start = end
+            write += 1
         }
-        return spots
+        if write < spots.count { spots.removeSubrange(write...) }
+        return true
     }
 
     private static func place(_ box: TextBox, color: CGColor, left: CGFloat, top: CGFloat, width: Int, height: Int, scale: CGFloat,
@@ -476,6 +480,7 @@ final class GPUIText: GPUIDrawing {
         var glyphs: [CGGlyph] = []
         var positions: [CGPoint] = []
         let colors = box.colorRanges
+        var indices: [Int] = []
         for index in reused ..< min(box.lines.count, box.origins.count) {
             let line = box.lines[index], origin = box.origins[index]
             for run in GPUIGlyphRun.runs(in: line, painted: colors) {
@@ -501,23 +506,24 @@ final class GPUIText: GPUIDrawing {
                 let face = GPUIGlyphFace.face(font, scale: scale, color: ink, smooth: smooth)
                 if font.size * scale > CGFloat(maximumGlyph) / 2 { return .size }
                 let first = spots.count
-                var indices: [Int] = []
+                indices.removeAll(keepingCapacity: true)
+                if spots.isEmpty { spots.reserveCapacity(count) }
+                if !face.colored { indices.reserveCapacity(count) }
                 for index in 0 ..< count {
                     let x = (left + origin.x + positions[index].x) * scale, y = (top + origin.y - positions[index].y) * scale
                     guard x.isFinite, y.isFinite, abs(x) < coordinateLimit, abs(y) < coordinateLimit else { return .size }
                     if let placement, !face.canShiftCanvasHeight(at: y) { placement.needsSameHeight = true }
                     if let spot = face.spot(glyphs[index], x: x, y: y, height: height, color: ink) {
                         spots.append(spot)
-                        indices.append(index)
+                        if !face.colored { indices.append(index) }
                     }
                 }
-                if face.colored { continue }
-                let placed = joined(spots[first...], indices: indices[...]) { part in
+                guard indices.count > 1 else { continue }
+                let joined = join(&spots, from: first, indices: indices) { part, covered in
                     GPUIGlyph(run: part.map { glyphs[$0] }, positions: part.map { positions[$0] }, font: font, at: CGPoint(x: left + origin.x, y: top + origin.y),
-                              covering: spots[(first + part.startIndex) ..< (first + part.endIndex)], scale: scale, ink: face.ink, smooth: smooth)
+                              covering: covered, scale: scale, ink: face.ink, smooth: smooth)
                 }
-                guard let placed else { return .size }
-                spots.replaceSubrange(first..., with: placed)
+                if !joined { return .size }
             }
             placement?.ends.append(spots.count)
         }

@@ -37,7 +37,7 @@ fn reach(item: &Item) -> Option<Reach> {
         }
         Shape::Image(draw) => same(draw.bounds.intersect(&draw.image))?,
         Shape::Turned(turned) => same(turned.bounds())?,
-        Shape::Pattern(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Group(..) => return None,
+        Shape::Masked(..) | Shape::Pattern(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Group(..) => return None,
     };
     Some(Reach { drawn: drawn.intersect(&item.clip), ink: ink.intersect(&item.clip) })
 }

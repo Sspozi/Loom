@@ -4253,46 +4253,6 @@ public enum LoomScrollIndicator {
     public static var style: Style?
 }
 
-final class WaveformPlayedLayer: CALayer {
-    private(set) var draws = 0
-    var drawing = WaveformLayer.Drawing()
-    var inside: CGPath?
-    var coverage: CGImage?
-
-    override init() {
-        super.init()
-        needsDisplayOnBoundsChange = true
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError()
-    }
-
-    override func action(forKey event: String) -> CAAction? {
-        NSNull()
-    }
-
-    override func draw(in ctx: CGContext) {
-        draws += 1
-        guard let inside, bounds.width > 0, bounds.height > 0 else { return }
-        orientWaveform(ctx)
-        WaveformLayer.fill(ctx, inside, drawing.played, coverage: coverage, in: bounds)
-    }
-}
-
-extension CALayer {
-    func orientWaveform(_ ctx: CGContext) {
-        if !contentsAreFlipped() {
-            ctx.translateBy(x: 0, y: bounds.height)
-            ctx.scaleBy(x: 1, y: -1)
-        }
-    }
-}
-
 final class LetterLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }

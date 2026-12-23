@@ -387,7 +387,7 @@ ScrollView {
 }.background(.surface)
 """#)
 
-    static let visuals = LoomGalleryPage(id: "visuals", title: "Visuals", summary: "Shapes, gradients, shadows, animated blur, glass and glassGroup, materials, particles, shaders, Waveform, charts", source: #"""
+    static let visuals = LoomGalleryPage(id: "visuals", title: "Visuals", summary: "Shapes, gradients, shadows, animated blur, glass and glassGroup, materials, particles, shaders, a Path waveform, charts", source: #"""
 title "Visuals"
 state blurred = false
 state glassTint = false
@@ -398,6 +398,46 @@ state picked = ""
 state peaks = [0.2, 0.5, 0.9, 0.6, 0.3, 0.8, 1, 0.7, 0.4, 0.2, 0.5, 0.9, 0.6, 0.35, 0.7, 0.95, 0.5, 0.3, 0.6, 0.8, 0.4, 0.25, 0.55, 0.85, 0.65, 0.3, 0.45, 0.7]
 state usage = [["id": "photos", "count": 420, "color": "#3d9df5"], ["id": "videos", "count": 260, "color": "#f5a33d"], ["id": "files", "count": 120, "color": "#5ac85a"], ["id": "music", "count": 60, "color": "#c35af5"]]
 state series = [12, 18, 15, 26, 22, 31, 28, 36, 33, 41]
+component Waveform(peaks, width = 200, height = 34, from = 0, to = nil, progress = 0, color = "accent", outside = nil, played = nil, bars = nil) {
+    let metrics = bars ?? ["width": 2]
+    let bar = max(0.5, metrics.width ?? 2)
+    let gap = max(0, metrics.gap ?? 1)
+    let shortest = max(0, metrics.min ?? 2)
+    let tallest = max(0, metrics.max ?? 11)
+    let radius = max(0, metrics.radius ?? 1)
+    let bottom = metrics.alignment == "bottom"
+    let step = bar + gap
+    let slots = max(0, min(count(peaks), floor((width + gap) / step)))
+    let every = to == nil || (from == 0 && to == 0)
+    let heights = map(range(slots), i => min(tallest, max(shortest, clamp(peaks[i] ?? 0, 0, 1) * tallest)))
+    let tops = map(heights, h => bottom ? height - h : (height - h) / 2)
+    let line = radius <= 0 || (radius >= bar / 2 && min(shortest, tallest) >= bar)
+    let inset = radius <= 0 ? 0 : bar / 2
+    let corners = line ? [] : map(heights, h => min(radius, bar / 2, h / 2))
+    let inside = filter(range(slots), i => every || (i * step + bar / 2 >= from && i * step + bar / 2 < to))
+    let outer = every ? [] : filter(range(slots), i => !(i * step + bar / 2 >= from && i * step + bar / 2 < to))
+    let insidePath = line ? join(map(inside, i => "M\(i * step + bar / 2) \(tops[i] + inset)v\(heights[i] - 2 * inset)"), "") : join(map(inside, i => "M\(i * step + corners[i]) \(tops[i])h\(bar - 2 * corners[i])a\(corners[i]) \(corners[i]) 0 0 1 \(corners[i]) \(corners[i])v\(heights[i] - 2 * corners[i])a\(corners[i]) \(corners[i]) 0 0 1 \(-corners[i]) \(corners[i])h\(2 * corners[i] - bar)a\(corners[i]) \(corners[i]) 0 0 1 \(-corners[i]) \(-corners[i])v\(2 * corners[i] - heights[i])a\(corners[i]) \(corners[i]) 0 0 1 \(corners[i]) \(-corners[i])z"), "")
+    let outerPath = line ? join(map(outer, i => "M\(i * step + bar / 2) \(tops[i] + inset)v\(heights[i] - 2 * inset)"), "") : join(map(outer, i => "M\(i * step + corners[i]) \(tops[i])h\(bar - 2 * corners[i])a\(corners[i]) \(corners[i]) 0 0 1 \(corners[i]) \(corners[i])v\(heights[i] - 2 * corners[i])a\(corners[i]) \(corners[i]) 0 0 1 \(-corners[i]) \(corners[i])h\(2 * corners[i] - bar)a\(corners[i]) \(corners[i]) 0 0 1 \(-corners[i]) \(-corners[i])v\(2 * corners[i] - heights[i])a\(corners[i]) \(corners[i]) 0 0 1 \(corners[i]) \(-corners[i])z"), "")
+    let start = every ? 0 : from
+    let shown = max(0, min(progress, every ? width : to) - start)
+    let cap = radius <= 0 ? "butt" : "round"
+    ZStack(alignment: .topLeading) {
+        if outerPath != "" {
+            if line { Path(outerPath).contentMode("original").border(outside ?? color, bar).lineCap(cap).frame(width: width, height: height) }
+            else { Path(outerPath).contentMode("original").fill(outside ?? color).frame(width: width, height: height) }
+        }
+        if insidePath != "" {
+            if line { Path(insidePath).contentMode("original").border(color, bar).lineCap(cap).frame(width: width, height: height) }
+            else { Path(insidePath).contentMode("original").fill(color).frame(width: width, height: height) }
+        }
+        if insidePath != "" && shown > 0 {
+            ZStack(alignment: .topLeading) {
+                if line { Path(insidePath).contentMode("original").border(played ?? color, bar).lineCap(cap).frame(width: width, height: height).offset(x: -start) }
+                else { Path(insidePath).contentMode("original").fill(played ?? color).frame(width: width, height: height).offset(x: -start) }
+            }.frame(width: shown, height: height).clip().offset(x: start)
+        }
+    }.frame(width: width, height: height)
+}
 
 func chartPath(values, w, h) = join(map(values, (v, i) => (i == 0 ? "M" : "L") + str(i * w / (count(values) - 1)) + " " + str(h - v * h / 45)), " ")
 
@@ -491,8 +531,8 @@ ScrollView {
             }
         }
 
-        Demo(title: "Waveform", note: "The voice message waveform: played, unplayed and trimmed bars in one layer") {
-            Waveform(peaks, progress: playing * 140, color: "secondary@0.5", outside: "secondary@0.25", played: "accent", bars: ["width": 3, "gap": 2, "min": 3, "max": 24, "radius": 1.5]).frame(width: 140, height: 28).id("waveform")
+        Demo(title: "Waveform", note: "A voice message waveform drawn as one Path of rounded bars, with a clipped copy for the played part") {
+            Waveform(peaks, width: 140, height: 28, progress: playing * 140, color: "secondary@0.5", outside: "secondary@0.25", played: "accent", bars: ["width": 3, "gap": 2, "min": 3, "max": 24, "radius": 1.5]).frame(width: 140, height: 28).id("waveform")
             Slider(value: $playing).frame(width: 140)
         }
 

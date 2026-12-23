@@ -292,7 +292,7 @@ impl Group {
                     group.add(item.clip, draw.bounds.intersect(&draw.image), Part::Picture(draw.bounds, draw.image, draw.radii, draw.data.clone()));
                 }
                 Shape::Turned(turned) => group.add(item.clip, turned.bounds(), Part::Turned(Rc::clone(turned))),
-                Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
+                Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
                 Shape::Group(Layer::Mix(..), _) => return None,
                 Shape::Group(layer, bounds) => group.parts.push((item.clip, Part::Layer(*layer, *bounds))),
             }
@@ -756,9 +756,102 @@ impl Bend<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Reveal {
+    size: [f32; 2],
+    radius: f32,
+    inverted: bool,
+    matrix: [f32; 6],
+}
+
+impl Reveal {
+    fn bands(&self, clip: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+        let [left, top, right, bottom] = edges(&clip);
+        let [w, h] = self.size;
+        let [a, b, c, d, x, y] = self.matrix;
+        let r = self.radius.clamp(0., w.min(h) / 2.);
+        let mut polygon = Vec::with_capacity(37);
+        for (corner, (cx, cy)) in [(w - r, h - r), (r, h - r), (r, r), (w - r, r)].into_iter().enumerate() {
+            for i in 0..=8 {
+                let angle = (corner * 8 + i) as f32 * std::f32::consts::PI / 16.;
+                let (u, v) = (cx + r * angle.cos(), cy + r * angle.sin());
+                polygon.push((x + a * u + c * v, y + b * u + d * v));
+            }
+        }
+        polygon.push(polygon[0]);
+        let mut ys = vec![top, bottom];
+        ys.extend(polygon.iter().map(|p| p.1).filter(|v| top < *v && *v < bottom));
+        if b != 0. || c != 0. {
+            let low = polygon.iter().map(|p| p.1).fold(bottom, f32::min).max(top);
+            let high = polygon.iter().map(|p| p.1).fold(top, f32::max).min(bottom);
+            if high > low {
+                ys.extend((1..32).map(|i| low + (high - low) * i as f32 / 32.));
+            }
+        }
+        ys.sort_by(f32::total_cmp);
+        ys.dedup();
+        let mut bands = Vec::new();
+        for pair in ys.windows(2) {
+            let (lo, hi) = (pair[0], pair[1]);
+            let mid = (lo + hi) / 2.;
+            let mut add = |l: f32, r: f32| {
+                if r > l { bands.push(rect(l, lo, r - l, hi - lo)); }
+            };
+            let (mut l, mut r) = (right, left);
+            for edge in polygon.windows(2) {
+                let ((x0, y0), (x1, y1)) = (edge[0], edge[1]);
+                if (y0 <= mid) != (y1 <= mid) {
+                    let x = x0 + (x1 - x0) * ((mid - y0) / (y1 - y0));
+                    l = l.min(x);
+                    r = r.max(x);
+                }
+            }
+            if self.inverted {
+                if l >= r { add(left, right); } else {
+                    add(left, l);
+                    add(r, right);
+                }
+            } else {
+                add(l.max(left), r.min(right));
+            }
+        }
+        bands
+    }
+
+    fn fallback(&self, s: &mut super::Stage, start: usize) {
+        let Some(&clip) = s.clips.last() else { return };
+        let bands: Arc<[_]> = self.bands(clip).into();
+        let items = s.frame.items.split_off(start);
+        for mut item in items {
+            item.shape = match item.shape {
+                Shape::Masked(shape, inner) => {
+                    let shared: Vec<_> = bands.iter().flat_map(|a| inner.iter().map(move |b| a.intersect(b))).filter(|b| !b.is_empty()).collect();
+                    Shape::Masked(shape, shared.into())
+                }
+                shape => Shape::Masked(Box::new(shape), bands.clone()),
+            };
+            s.frame.items.push(item);
+        }
+    }
+
+    fn draw(&self, mut map: Pixmap, scale: f32) -> Option<Arc<RenderImage>> {
+        let [a, b, c, d, x, y] = self.matrix.map(|v| v * scale);
+        let mut path = PathBuilder::new();
+        rounded(&mut path, [0., 0., self.size[0], self.size[1]], [self.radius; 4]);
+        let mut mask = Mask::new(map.width(), map.height())?;
+        mask.fill_path(&path.finish()?, FillRule::Winding, true, Transform::from_row(a, b, c, d, x, y));
+        if self.inverted {
+            mask.invert();
+        }
+        map.apply_mask(&mask);
+        bitmap(map.width(), map.height(), map.take())
+    }
+}
+
 enum Effect<'a> {
     Blur(f32),
     Bend(Bend<'a>),
+    Reveal(Reveal),
     Shade(Shade<'a>, Bounds<Pixels>, Bounds<Pixels>),
 }
 
@@ -783,7 +876,7 @@ fn begin_layer(bend: bool) {
     });
 }
 
-fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
+fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bool {
     if start >= s.frame.items.len() {
         return false;
     }
@@ -792,7 +885,7 @@ fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
         return false;
     }
     let size = [group.bounds.size.width, group.bounds.size.height].map(f32::from);
-    let (resolution, sigma, place) = match &effect {
+    let (resolution, sigma, place) = match &mut effect {
         Effect::Blur(sigma) => {
             let sigma = *sigma;
             if blur::Shape::new(size, [0., 0., size[0], size[1]], sigma).is_none() {
@@ -800,6 +893,16 @@ fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
             }
             let resolution = (CELLS_PER_SIGMA / sigma).min(s.scale.max(1.)).min(MAX_SIDE / size[0].max(size[1]));
             (resolution, sigma, group.bounds.dilate(px(blur::REACH * sigma)))
+        }
+        Effect::Reveal(reveal) => {
+            let [w, h] = size.map(|v| (v * s.scale).ceil());
+            if !(w >= 1. && h >= 1. && w <= MAX_SIDE * 8. && h <= MAX_SIDE * 8. && w * h <= MAX_SIDE * MAX_SIDE * 4.) {
+                return false;
+            }
+            let [left, top, ..] = edges(&group.bounds);
+            reveal.matrix[4] -= left;
+            reveal.matrix[5] -= top;
+            (s.scale, 0., group.bounds)
         }
         Effect::Bend(bend) => {
             if !bend.valid(s.scale) {
@@ -826,6 +929,11 @@ fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
     match &effect {
         Effect::Blur(_) => {}
         Effect::Bend(bend) => bend.sign(&mut key),
+        Effect::Reveal(reveal) => {
+            key.extend([u32::MAX, reveal.inverted as u32, reveal.radius.to_bits()]);
+            key.extend(reveal.size.map(f32::to_bits));
+            key.extend(reveal.matrix.map(f32::to_bits));
+        }
         Effect::Shade(shade, view, region) => {
             content = Some(key.clone());
             key.extend(edges(view).into_iter().zip(edges(region)).map(|(a, b)| (a - b).to_bits()));
@@ -840,12 +948,13 @@ fn paint_layer(s: &mut super::Stage, start: usize, effect: Effect<'_>) -> bool {
         None => {
             let known = content.as_ref().and_then(|key| s.layers.canvases.remove(key)).map(|canvas| canvas.map);
             let Some(map) = known.or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, content.is_some())) else { return false };
-            let image = match &effect {
-                Effect::Blur(sigma) => soften(&map, size, *sigma),
-                Effect::Bend(bend) => bend.draw(&map, resolution),
-                Effect::Shade(shade, view, region) => paint_shade(shade, view, region, &map),
+            let (image, map) = match &effect {
+                Effect::Blur(sigma) => (soften(&map, size, *sigma), Some(map)),
+                Effect::Bend(bend) => (bend.draw(&map, resolution), Some(map)),
+                Effect::Reveal(reveal) => (reveal.draw(map, resolution), None),
+                Effect::Shade(shade, view, region) => (paint_shade(shade, view, region, &map), Some(map)),
             };
-            if let Some(key) = content {
+            if let (Some(key), Some(map)) = (content, map) {
                 s.layers.canvases.insert(key, Canvas { map, pictures: group.pictures(), used: true });
             }
             let Some(image) = image else { return false };
@@ -1025,6 +1134,33 @@ pub fn loom_blur_end(sigma: f32) -> bool {
 }
 
 #[ffi_export]
+pub fn loom_reveal_begin() {
+    begin_layer(false);
+}
+
+#[ffi_export]
+pub fn loom_reveal_end(w: f32, h: f32, radius: f32, inverted: bool, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) -> bool {
+    stage(|s| {
+        let Some(Capture { start, outer: None }) = s.layers.open.last() else { return false };
+        let start = *start;
+        s.layers.open.pop();
+        if start == s.frame.items.len() {
+            return true;
+        }
+        let reveal = Reveal { size: [w, h], radius, inverted, matrix: [a, b, c, d, x, y] };
+        if w > 0. && h > 0. && [w, h, radius, a, b, c, d, x, y].into_iter().all(f32::is_finite) {
+            if !paint_layer(s, start, Effect::Reveal(reveal)) {
+                reveal.fallback(s, start);
+            }
+            return true;
+        }
+        s.frame.items.truncate(start);
+        s.layers.drawn.retain(|drawn| drawn.item < start);
+        false
+    })
+}
+
+#[ffi_export]
 pub fn loom_bend_begin() {
     begin_layer(true);
 }
@@ -1173,6 +1309,81 @@ mod tests {
     }
 
     #[test]
+    fn reveal_tracks_the_local_mask_and_inverts_rounded_corners() {
+        let _guard = exclusive();
+        reset();
+        let frame = |x: f32, shift: f32, inverted: bool| {
+            start();
+            loom_reveal_begin();
+            square(x, 100.);
+            assert!(loom_reveal_end(20., 20., 10., inverted, 1., 0., 0., 1., x + shift, 110.));
+            images().pop().unwrap().1
+        };
+        let normal = frame(40., 10., false);
+        assert_eq!(at(&normal, 0.5, 0.5)[3], 255);
+        assert_eq!(at(&normal, 0.26, 0.26)[3], 0);
+        assert!(Arc::ptr_eq(&normal, &frame(80., 10., false)));
+        assert_eq!(at(&frame(80., 21., false), 0.5, 0.5)[3], 0);
+        let inverse = frame(40., 10., true);
+        assert_eq!(at(&inverse, 0.5, 0.5)[3], 0);
+        assert_eq!(at(&inverse, 0.26, 0.26)[3], 255);
+        reset();
+    }
+
+    #[test]
+    fn nested_reveals_clip_an_unsupported_shadow_without_replaying_it() {
+        let _guard = exclusive();
+        reset();
+        start();
+        loom_reveal_begin();
+        loom_reveal_begin();
+        loom_shadow(0., 0., 40., 40., 0., 0., 0., 0., 0., 0., 3., 0., true, 0x000000ff);
+        assert!(loom_reveal_end(20., 20., 10., true, 1., 0., 0., 1., 10., 10.));
+        assert!(loom_reveal_end(30., 40., 0., false, 1., 0., 0., 1., 0., 0.));
+        STAGE.with_borrow(|s| {
+            assert_eq!(s.frame.items.len(), 1);
+            let Shape::Masked(shape, bands) = &s.frame.items[0].shape else { panic!() };
+            assert!(matches!(**shape, Shape::Shadow(..)));
+            let coverage = |x, y| bands.iter().filter(|b| b.contains(&point(px(x), px(y)))).count();
+            assert_eq!(coverage(5., 5.), 1);
+            assert_eq!(coverage(11., 11.), 1);
+            assert_eq!(coverage(20., 19.), 0);
+            assert_eq!(coverage(35., 5.), 0);
+            assert!(s.layers.open.is_empty());
+        });
+        reset();
+    }
+
+    #[test]
+    fn fallback_bands_follow_a_rotated_diamond() {
+        let reveal = Reveal { size: [10., 10.], radius: 0., inverted: false, matrix: [1., 1., -1., 1., 20., 10.] };
+        let bands = reveal.bands(rect(0., 0., 40., 40.));
+        let inside = |x, y| bands.iter().any(|b| b.contains(&point(px(x), px(y))));
+        assert!(inside(20., 12.));
+        assert!(inside(12., 20.));
+        assert!(!inside(12., 12.));
+        assert!(!inside(28., 28.));
+    }
+
+    #[test]
+    fn reveal_rotates_the_mask_and_discards_failed_captures() {
+        let _guard = exclusive();
+        reset();
+        start();
+        loom_reveal_begin();
+        square(0., 0.);
+        assert!(loom_reveal_end(20., 10., 0., false, 0., 1., -1., 0., 20., 10.));
+        let image = images().pop().unwrap().1;
+        assert_eq!(at(&image, 0.375, 0.625)[3], 255);
+        assert_eq!(at(&image, 0.625, 0.375)[3], 0);
+        loom_reveal_begin();
+        square(40., 40.);
+        assert!(!loom_reveal_end(20., 10., f32::NAN, false, 1., 0., 0., 1., 0., 0.));
+        assert_eq!(count(), 1);
+        reset();
+    }
+
+    #[test]
     fn a_group_becomes_one_image_that_keeps_its_color_and_fades_out() {
         let _guard = exclusive();
         reset();
@@ -1225,8 +1436,11 @@ mod tests {
         assert!(!loom_blur_end(4.));
         assert_eq!((count(), images().len()), (2, 0));
         loom_blur_begin();
+        let supported = crate::desktop::glass::loom_glass_supported();
+        crate::desktop::glass::set_window_effects(true);
         loom_blend(1, false);
         square(10., 10.);
+        crate::desktop::glass::set_window_effects(supported);
         assert!(!loom_blur_end(4.));
         assert_eq!((count(), images().len()), (3, 0));
         for sigma in [0., -1., f32::NAN, f32::INFINITY] {

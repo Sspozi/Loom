@@ -26,7 +26,7 @@ Loom is a declarative UI engine for macOS: documents in a small SwiftUI-like lan
 | Host screens, overrides, `meta` keys; the `loom_*` agent tools | [screens](../Sources/LoomCompiler/Docs/screens.md), [agents](../Sources/LoomCompiler/Docs/agents.md) |
 | Exact sizes, timings and formulas of controls and effects | [metrics](../Sources/LoomCompiler/Docs/metrics.md), [effect-metrics](../Sources/LoomCompiler/Docs/effect-metrics.md) |
 | The Swift side of a host: native views, click routing, hosted media, host text, glass | [hosting](../Sources/LoomCompiler/Docs/hosting.md) |
-| Product views: radial progress, waveforms, story rings, charts | [specialised](../Sources/LoomCompiler/Docs/specialised.md) |
+| Product views: radial progress, story rings, charts | [specialised](../Sources/LoomCompiler/Docs/specialised.md) |
 | Shaders, physics, 3D, games, audio | [shaders](../Sources/LoomCompiler/Docs/shaders.md), [physics](../Sources/LoomCompiler/Docs/physics.md), [scene3d](../Sources/LoomCompiler/Docs/scene3d.md), [game](../Sources/LoomCompiler/Docs/game.md), [audio](../Sources/LoomCompiler/Docs/audio.md) |
 | One entry, one section or a search | `loomc docs Toggle`, `loomc docs lists sticky`, `loomc docs search scroll bottom` |
 | Every name the running engine knows; library functions; the host's prelude | `loomc docs reference`, `loomc docs libraries`, `loomc docs prelude` |

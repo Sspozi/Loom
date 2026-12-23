@@ -95,7 +95,7 @@ final class ScenePluginHostStorage {
     var backdrop: CALayer?
     let windowWatch = SceneWindowWatch()
     var panelContentsObserver: NSObjectProtocol?
-    var pendingRelease: DispatchWorkItem?
+    let offscreenRelease = SceneOffscreenRelease<SceneRenderer>()
 
     deinit {
         if let panelContentsObserver {
@@ -128,8 +128,7 @@ extension LoomScenePlugin {
     }
 
     func stopObservingWindow() {
-        hostStorage.pendingRelease?.cancel()
-        hostStorage.pendingRelease = nil
+        hostStorage.offscreenRelease.cancel()
         observeWindow(nil)
     }
 
@@ -156,21 +155,18 @@ extension LoomScenePlugin {
     }
 
     func visibilityChanged() {
-        hostStorage.pendingRelease?.cancel()
-        hostStorage.pendingRelease = nil
-        switch SceneMemoryStep(shown: isShown, isReleased: renderer?.releasedOffscreen, delay: Self.releaseHiddenAfter) {
-        case .keep:
-            break
-        case .redraw:
+        let shown = isShown, target = renderer
+        hostStorage.offscreenRelease.update(visible: shown, resources: target.flatMap { $0.releasedOffscreen ? nil : $0 }, schedule: { release in
+            let work = DispatchWorkItem(block: release)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseHiddenAfter, execute: work)
+            return { work.cancel() }
+        }, release: { [weak self] target in
+            guard let self, self.renderer === target, !self.isShown else { return }
+            target.releaseOffscreenMemory()
+        })
+        if shown, target?.releasedOffscreen == true {
             needsDraw = true
             schedule()
-        case let .release(delay):
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, !self.isShown else { return }
-                self.renderer?.releaseOffscreenMemory()
-            }
-            hostStorage.pendingRelease = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
     }
 

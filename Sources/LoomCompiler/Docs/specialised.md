@@ -2,6 +2,8 @@
 
 Views for particular products: radial and arc progress, voice and audio visualisation, story rings, countdown rings, pie charts and interactive charts. Read it only when a design needs one of them.
 
+These views are leaving the engine: the engine keeps generic drawing primitives, and product visuals are components in the host's prelude, built from `Path`, `Rect`, gradients and masks. A waveform, for example, is one `Path` of rounded bars filled in one colour, and a second copy of it clipped to the played width. New product views are not added here.
+
 [Progress and media indicators](#progress-and-media-indicators) · [Charts](#charts)
 
 ## Progress and media indicators
@@ -54,13 +56,6 @@ The arguments other than `level` are stored as one record in the `glassWave` pro
 - `disc: 60` draws a round button instead of a bar: a circle of that diameter with two translucent rings around it that grow, wobble and speed up with the level (a voice recording button). It takes `level`, `max`, `colors`, `flat`, `animated` and `seed`; the bar's other metrics do nothing. Without a `.frame` it is large enough for the widest rings and the shadow.
 - A disc smooths the level by 0.9 per 60 Hz frame. `animated: false` draws the rings back to three quarters of their size in 0.15 s and stops, `true` lets them out in 0.35 s. `flat: true` leaves only the circle. It keeps moving while the app is inactive.
 - The wave is drawn by Metal, so it stays blank in `loom shot`.
-
-### Waveform
-
-`Waveform(peaks, from: lo, to: hi, progress: x, color: c, outside: c2, played: c3, bars: ["width": 2, "gap": 1, "min": 2, "max": 11, "radius": 1])`
-
-An audio waveform drawn in one layer with Core Graphics. `peaks` (stored as the `peaks` property) are 0...1 values, one bar each, left to right; a bar is `width` wide every `width + gap` points, `min`...`max` tall (peak x `max`), centred vertically, with `radius` corners. Bars whose centre lies in `from`..<`to` (points;
-without `from`/`to` every bar, and `to` <= `from` none) take `color` (default accent), the others `outside` (default `color`); the part of the in-range bars left of `progress` is redrawn in `played` (clipped, so the playhead can cut a bar). `bars` (the `bars` property) changes the metrics. Only a change of peaks, colours, range, progress or size redraws; give it a `.frame`.
 
 ### StoryRing
 

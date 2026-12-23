@@ -170,7 +170,7 @@ final class RenderCullingTests: XCTestCase {
     func testOnlyViewsThatNothingChangesFromOutsideMayRest() throws {
         let resting = NodeKind.allCases.filter { LoomStillViews.mayRest(bare($0)) }
         XCTAssertEqual(Set(resting), [.vstack, .hstack, .zstack, .text, .image, .spacer, .divider, .rect, .circle, .grid, .wrap, .svg, .button, .conditional, .forEach,
-                                      .group, .bind, .waveform, .radialProgress, .progress])
+                                      .group, .bind, .radialProgress, .progress])
         let media = bare(.media)
         media.renderObject = runtimeStandIn
         XCTAssertTrue(LoomStillViews.mayRest(media))

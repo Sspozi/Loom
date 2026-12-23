@@ -155,6 +155,7 @@ struct Shown {
     var gradientAngle: Double?
     var blur: Double?
     var shadowOpacity: Double?
+    var revealMask: KeyframeMask?
     var pathFrame: PathFrame?
     var pathStroke: StrokeTrim?
     var dashPhase: Double?
@@ -270,6 +271,7 @@ private struct PathTrack {
 }
 
 private struct DesktopKeyframes {
+    let hasMask: Bool
     let path: PathTrack?
     let source: LoomKeyframes
     let clock: LoomKeyframeClock
@@ -301,6 +303,14 @@ private struct DesktopKeyframes {
         for name in ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius", "width", "height"] {
             if let values = k.values[name], !values.isEmpty {
                 channels[name] = LoomKeyframeTrack(values, in: k, named: name)
+            }
+        }
+        hasMask = element.style.mask.isNull && k.values.keys.contains(where: LoomKeyframes.maskTracks.contains)
+        if hasMask {
+            for name in LoomKeyframes.maskTracks {
+                guard let values = k.values[name], !values.isEmpty else { continue }
+                let samples = name == "maskX" || name == "maskY" ? values : values.map { max(0, $0) }
+                channels[name] = LoomKeyframeTrack(samples, in: k, named: name)
             }
         }
         if let values = k.values["blur"], !values.isEmpty {
@@ -359,6 +369,14 @@ private struct DesktopKeyframes {
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
         if let value = sample("scaleY") ?? scale { look.turn.sy = value }
         look.frame = LoomKeyframeSizes.frame(look.frame, width: sample("width"), height: sample("height"), anchor: e.style.transformAnchor, movesAnchor: e.style.anchor == .null)
+        if hasMask, e.style.mask.isNull {
+            let width = max(0, sample("maskWidth") ?? Double(look.frame.width))
+            let height = max(0, sample("maskHeight") ?? Double(look.frame.height))
+            let x = (Double(look.frame.width) - width) / 2 + (sample("maskX") ?? 0)
+            let y = (Double(look.frame.height) - height) / 2 + (sample("maskY") ?? 0)
+            let radius = min(width / 2, height / 2, max(0, sample("maskRadius") ?? 0))
+            look.revealMask = KeyframeMask(rect: CGRect(x: x, y: y, width: width, height: height), radius: radius, inverted: source.maskInverted)
+        }
         if let value = sample("cornerRadius") { look.radii = Radii(max(0, value)) }
         if let ink = fill?.ink(at: u, palette: palette) {
             if e.kind == .divider { look.dividerInk = ink }

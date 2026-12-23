@@ -1303,7 +1303,6 @@ struct Codegen {
             for (i, a) in plain.enumerated() {
                 try positional(kind: kind, index: i, arg: a, props: &props, children: &childIdx, scope: scope, loc: a.loc ?? loc, exclusive: buttonExclusive)
             }
-            if kind == .waveform, !plain.contains(where: { $0.label == "to" }) { props.append(Prop(.maxValue, .constant(.double(.greatestFiniteMagnitude)))) }
             if let t = trailing { props.append(Prop(.onTap, .action(try action(t, scope, exclusive: buttonExclusive)))) }
             if kind == .text, let c = children {
                 props.append(Prop(.spans, try propValue(try spans(c), scope)))
@@ -1690,18 +1689,6 @@ struct Codegen {
             case (.pieChart, "items"):
                 props.append(Prop(.steps, try propValue(e, scope)))
                 return
-            case (.waveform, "from"):
-                props.append(Prop(.minValue, try propValue(e, scope)))
-                return
-            case (.waveform, "to"):
-                props.append(Prop(.maxValue, try propValue(e, scope)))
-                return
-            case (.waveform, "outside"):
-                props.append(Prop(.offTint, try propValue(e, scope)))
-                return
-            case (.waveform, "played"):
-                props.append(Prop(.tint, try propValue(e, scope)))
-                return
             default:
                 guard let key = PropKey.named(label) else { throw error("unknown argument \(label)", loc) }
                 let value = try propValue(e, scope)
@@ -1724,7 +1711,6 @@ struct Codegen {
         case .radialProgress: props.append(Prop(.text, try propValue(e, scope)))
         case .infiniteProgress: props.append(Prop(.progress, try propValue(e, scope)))
         case .voiceBlob: props.append(Prop(.value, try propValue(e, scope)))
-        case .waveform: props.append(Prop(.peaks, try propValue(e, scope)))
         case .pieChart: props.append(Prop(.steps, try propValue(e, scope)))
         case .rect: props.append(Prop(.pathData, try propValue(e, scope)))
         case .svg: props.append(Prop(.svg, .constant(.int(try svg(e, scope, loc)))))

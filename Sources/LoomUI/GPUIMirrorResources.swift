@@ -49,8 +49,6 @@ final class GPUIMirrorResources {
         var looped = false
         var pixels: NSData?
         var preparedAs: Key?
-        weak var waveform: AnyObject?
-        var draws: Int?
 
         init(owner: AnyObject?, size: CGSize, opaque: Bool) {
             self.owner = owner
@@ -451,11 +449,6 @@ final class GPUIMirrorResources {
         guard let raster = GPUIRasterSize(readback: points, scale: surface == nil ? layer.contentsScale : 1) else { return nil }
         let width = raster.width, height = raster.height
         let size = CGSize(width: width, height: height)
-        let draws = redrawsInPlace ? (layer as? WaveformLayer)?.draws ?? (layer as? WaveformPlayedLayer)?.draws : nil
-        if let draws, let known, known.waveform === layer, known.draws == draws, known.size == size {
-            known.lastFrame = frame
-            return shown(known)
-        }
         guard let context = Self.context(width, height) else { return nil }
         contents.render(in: context, size: size)
         guard let data = context.makeImage()?.dataProvider?.data as NSData? else { return nil }
@@ -466,8 +459,6 @@ final class GPUIMirrorResources {
             images[key] = entry
         }
         entry.lastFrame = frame
-        entry.waveform = draws == nil ? nil : layer
-        entry.draws = draws
         if redrawsInPlace, entry.size == size, entry.pixels == data { return shown(entry) }
         entry.resource.generation = generation
         entry.size = size

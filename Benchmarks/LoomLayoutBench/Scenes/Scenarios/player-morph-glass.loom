@@ -9,7 +9,7 @@ ZStack(alignment: .bottom) {
         HStack(spacing: 12) {
             Photo(name: "photo:7", hue: 20).frame(width: 48, height: 48).cornerRadius(10).clip().matchedGeometry("cover")
             VStack(spacing: 2, alignment: .leading) { Text("Night Train").font(size: 14, weight: "semibold").matchedGeometry("title"); Text("Ravi Patel").font(size: 12).color(.secondary) }.grow()
-            Waveform(peaks, progress: progress * 120, color: "secondary", played: "accent").frame(width: 120, height: 20)
+            Waveform(peaks, width: 120, height: 20, progress: progress * 120, color: "secondary", played: "accent").frame(width: 120, height: 20)
             Image("pause.fill").color(.accent).frame(width: 16, height: 18)
         }.padding(h: 12).frame(height: 68).fillWidth().backdrop(blur: 28, saturation: 1.8).cornerRadius(20).border("#ffffff40", 1).margin(10).transition(.fade).animation(.smooth)
     } else {
@@ -17,7 +17,7 @@ ZStack(alignment: .bottom) {
             Rect().fill("#ffffff66").frame(width: 40, height: 5).cornerRadius(3).margin(top: 10)
             Photo(name: "photo:7", hue: 20).frame(width: 400, height: 400).cornerRadius(24).clip().shadow(color: .black, radius: 30, y: 14, opacity: 0.35).matchedGeometry("cover")
             Text("Night Train").font(size: 24, weight: "bold").matchedGeometry("title")
-            Waveform(peaks, progress: progress * 420, color: "secondary", played: "accent").frame(width: 420, height: 48)
+            Waveform(peaks, width: 420, height: 48, progress: progress * 420, color: "secondary", played: "accent").frame(width: 420, height: 48)
             HStack { Text("\(floor(progress * 214))").monospaced("digits"); Spacer(); Text("3:34") }.font(size: 12).color(.secondary).frame(width: 420)
             HStack(spacing: 44) { Image("backward.fill").color(.text).frame(width: 30, height: 20); Image("pause.fill").color(.text).frame(width: 30, height: 34); Image("forward.fill").color(.text).frame(width: 30, height: 20) }
             Spacer()

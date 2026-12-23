@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import LoomCore
 
@@ -32,5 +33,27 @@ extension Painter {
         var area = t.area(frame)
         if !shimmers { (area.left, area.right) = (min(area.left, 0), max(area.right, Double(screen.width))) }
         return MaskStrip.cut(mask, area, scale: Double(max(1, scale)), x: { ($0 - t.tx) / t.a - origin }, place: { ($0 + origin) * t.a + t.tx })
+    }
+}
+
+struct KeyframeMask {
+    let rect: CGRect
+    let radius: Double
+    let inverted: Bool
+
+    func draw(_ c: Canvas, visible: Area, _ body: (Canvas, Area) -> Void) {
+        let area = c.t.area(rect)
+        if rect.isEmpty || !area.touches(visible) {
+            if inverted { body(c, visible) }
+            return
+        }
+        if !inverted, radius == 0, c.t.isStraight {
+            c.clipped(to: area) { body($0, visible.shared(area)) }
+            return
+        }
+        let t = c.t, origin = t.apply(rect.origin)
+        loom_reveal_begin()
+        body(c, visible)
+        _ = loom_reveal_end(Float(rect.width), Float(rect.height), Float(radius), inverted, Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(origin.x), Float(origin.y))
     }
 }

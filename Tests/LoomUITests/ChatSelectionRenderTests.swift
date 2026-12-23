@@ -32,7 +32,7 @@ final class ChatSelectionRenderTests: XCTestCase {
                         VStack(spacing: 5, alignment: .leading) {
                             if !m.out { Text(m.sender).font(size: 13, weight: "semibold").lineLimit(1).id("sender-\\(m.id)") }
                             if m.kind == "voice" {
-                                Waveform(m.peaks, progress: 40, color: "accent@0.4", played: "accent", bars: ["width": 2, "gap": 1, "min": 2, "max": 18, "radius": 1]).frame(width: 180, height: 20)
+                                Path("M0 0h2v20h-2z").fill("accent@0.4").frame(width: 180, height: 20)
                             } else if m.kind == "file" {
                                 RadialProgress("fetching", progress: m.progress).frame(width: 34, height: 34)
                             } else if m.kind == "sticker" {

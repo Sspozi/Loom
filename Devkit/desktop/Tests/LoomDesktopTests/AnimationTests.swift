@@ -80,6 +80,18 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try box(".keyframes(shadowOpacity: [0, 1], duration: 1)").paint(2).wake)
     }
 
+    func testMaskKeyframesFollowSizeShiftsAndInversion() throws {
+        let stage = try box(#".keyframes(maskWidth: [-10, 40], maskHeight: [10, 30], maskX: [-8, 4], maskY: [2, 10], maskRadius: [1, 23], maskInvert: true, duration: 1, curve: "linear")"#)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        let mask = try XCTUnwrap(stage.paint(2.5).look.revealMask)
+        XCTAssertEqual(mask.rect, CGRect(x: 8, y: 16, width: 20, height: 20))
+        XCTAssertEqual(mask.radius, 10)
+        XCTAssertTrue(mask.inverted)
+        let ended = try stage.paint(3.1)
+        XCTAssertNil(ended.look.revealMask)
+        XCTAssertNil(ended.wake)
+    }
+
     func testSizeKeyframesKeepTheLeadingEdgeOrExplicitAnchor() throws {
         for (anchor, dx, dy) in [("", 0.0, 0.0), (".anchor(.bottomTrailing)", 20.0, 10.0), (".anchor(.center)", 10.0, 5.0)] {
             let stage = try Stage("ZStack(alignment: .topLeading) { Rect().frame(width: 80, height: 40)" + anchor + #".keyframes(width: [80, 40], height: [40, 20], duration: 1, curve: "linear").id("box") }.fillWidth().fillHeight()"#)

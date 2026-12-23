@@ -4,6 +4,7 @@ Open pull requests against `main`. Only finished work, no drafts. The [house rul
 
 - **No unsafe code**, not for speed and not in tests or benches. `scripts/unsafe-diff.sh` checks the lines you add.
 - No comments in code; clear names instead.
+- No product views in the engine: new element kinds are generic primitives only, and product visuals go in a host prelude. `Tests/Fixtures/element-kinds.json` only shrinks.
 - A performance change states its measured before and after numbers, in Release.
 
 Run the tests with `swift test`.
