@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 
+mod pixels;
 mod soft;
 use soft::{Soft, decoded, reduced};
 
@@ -249,6 +250,7 @@ pub fn cpu_bytes() -> usize {
 }
 
 pub fn reset() {
+    pixels::reset();
     let next = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     STORE.with_borrow_mut(|s| {
         s.generation = next;
@@ -360,6 +362,7 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
         retire_idle(s);
         retired.extend(std::mem::take(&mut s.retired));
     });
+    retired.extend(pixels::sweep());
     for image in retired {
         cx.drop_image(image, Some(window));
     }

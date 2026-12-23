@@ -471,7 +471,7 @@ extension Renderer {
             }
         }
         let count = mode != nil ? themeColors.count : items.count
-        let canvas = wallpaperCanvas(g["canvas"])
+        let canvas = LoomWallpaperLayout.canvas(g["canvas"], screen: Renderer.screenCanvas)
         if canvas == Renderer.screenCanvas { screenWallpapers.add(e) }
         let frame = canvas.map { CGRect(origin: .zero, size: $0 == Renderer.screenCanvas ? (hostView?.bounds.size ?? root.bounds.size) : $0) } ?? l.bounds
         let curve = l.animating ? l.curve : nil
@@ -671,19 +671,6 @@ extension Renderer {
         let resolved = theme.wallpaperProvider?() ?? (theme.wallpaper, theme.wallpaperPhase)
         resolvedWallpaper = resolved
         return resolved
-    }
-
-    private func wallpaperCanvas(_ v: Value?) -> CGSize? {
-        switch v {
-        case let .string(s)? where s == "screen":
-            return Renderer.screenCanvas
-        case let .list(wh)? where wh.count == 2:
-            let w = wh[0].asDouble ?? 0, h = wh[1].asDouble ?? 0
-            guard w > 0, h > 0 else { return nil }
-            return CGSize(width: min(w, 16384), height: min(h, 16384))
-        default:
-            return nil
-        }
     }
 
     private func applyGradient(_ l: LoomLayer, _ e: Element, _ s: ElementStyle, _ fx: inout LoomEffectSublayers) {

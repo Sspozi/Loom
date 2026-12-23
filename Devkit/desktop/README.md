@@ -22,6 +22,10 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 Not drawn: `contentLensing` (the children are drawn as they are), and the rounded clips of ancestors (glass is cut by their rectangle). Glass under a transform other than a translation or a `pressScale` is the flat panel.
 
+## Wallpaper
+
+`gradient(type: "wallpaper", …)` is drawn from the pixels LoomUI uses, with its phases, `rotation` and `canvas`. Not drawn: the `pattern` image and a wallpaper from the host theme. Without `colors` it is the `card` color.
+
 ## Telegram screens
 
 `fixtures` has the screens and mock data. The prelude, contracts, icons, theme and strings are private, so they are not in this repository and public packages don't have them. Make them from a Telegram for macOS checkout:

@@ -12,19 +12,19 @@ public enum LoomWallpaperGradient {
         CGPoint(x: 0.75, y: 0.40),
     ]
 
-    static func positions(_ phase: Int) -> [CGPoint] {
+    public static func positions(_ phase: Int) -> [CGPoint] {
         let p = ((phase % 8) + 8) % 8
         return (0 ..< 4).map { basePositions[(2 * $0 + p) % 8] }
     }
 
-    static func imageSize(_ size: CGSize) -> CGSize {
+    public static func imageSize(_ size: CGSize) -> CGSize {
         var s = size
         if s.width > 16 { s = CGSize(width: 16, height: ceil(s.height * 16 / max(s.width, 1))) }
         if s.height > 16 { s = CGSize(width: ceil(s.width * 16 / max(s.height, 1)), height: 16) }
         return CGSize(width: floor(s.width), height: floor(s.height))
     }
 
-    static func pixels(width: Int, height: Int, rowBytes: Int, colors: [[Float]], positions: [CGPoint], flipVertical: Bool = false) -> [UInt8] {
+    public static func pixels(width: Int, height: Int, rowBytes: Int, colors: [[Float]], positions: [CGPoint], flipVertical: Bool = false) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: rowBytes * height)
         let count = min(colors.count, positions.count)
         var points: [Point] = []
@@ -125,7 +125,7 @@ public enum LoomWallpaperGradient {
         return value >= 0.997 ? 1.0 : value
     }
 
-    static func morphSteps(duration: Double) -> [CGFloat] {
+    public static func morphSteps(duration: Double) -> [CGFloat] {
         let maxFrame = Int(duration * 30)
         guard maxFrame > 1 else { return [] }
         return (0 ..< maxFrame).map { frameIndex in
@@ -135,9 +135,56 @@ public enum LoomWallpaperGradient {
         }
     }
 
-    static func morphedPositions(from start: [CGPoint], to end: [CGPoint], step: CGFloat) -> [CGPoint] {
+    public static func morphedPositions(from start: [CGPoint], to end: [CGPoint], step: CGFloat) -> [CGPoint] {
         (0 ..< start.count).map { i in
             CGPoint(x: start[i].x * (1 - step) + end[i].x * step, y: start[i].y * (1 - step) + end[i].y * step)
         }
+    }
+}
+
+public enum LoomWallpaperLayout {
+    public static func points(size: CGSize, rotation: CGFloat) -> (CGPoint, CGPoint) {
+        let angle = rotation * .pi / 180
+        let x = size.width * sin(angle) / size.height
+        let y = cos(angle)
+        let length = x * x + y * y
+        let dx = x / length / 2, dy = y / length / 2
+        return (CGPoint(x: 0.5 - dx, y: 0.5 + dy), CGPoint(x: 0.5 + dx, y: 0.5 - dy))
+    }
+
+    public static func canvas(_ value: Value?, screen: CGSize) -> CGSize? {
+        switch value {
+        case let .string(name)? where name == "screen":
+            return screen
+        case let .list(sides)? where sides.count == 2:
+            let width = sides[0].asDouble ?? 0, height = sides[1].asDouble ?? 0
+            guard width > 0, height > 0 else { return nil }
+            return CGSize(width: min(width, 16384), height: min(height, 16384))
+        default:
+            return nil
+        }
+    }
+
+    package static func tileRects(bounds: CGSize, image: CGSize, tiled: Bool) -> [CGRect] {
+        let frame = CGSize(width: bounds.width, height: max(500, bounds.height))
+        guard image.width > 0, image.height > 0, frame.width > 0 else { return [] }
+        func fitted() -> CGSize {
+            let s = min(frame.width / max(1, image.width), frame.height / max(1, image.height))
+            return CGSize(width: floor(image.width * s), height: floor(image.height * s))
+        }
+        func filled() -> CGRect {
+            let s = max(frame.width / max(1, image.width), frame.height / max(1, image.height))
+            let size = CGSize(width: ceil(image.width * s), height: ceil(image.height * s))
+            return CGRect(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2), width: size.width, height: size.height)
+        }
+        let tile = fitted()
+        guard tiled, tile.width > 0, tile.width < frame.width else { return [filled()] }
+        var rects: [CGRect] = []
+        var x: CGFloat = 0
+        while x < frame.width, rects.count < 256 {
+            rects.append(CGRect(x: x, y: (frame.height - tile.height) / 2, width: tile.width, height: tile.height))
+            x += tile.width
+        }
+        return rects
     }
 }

@@ -21,6 +21,8 @@ final class Painter {
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
     private var window = CGRect.zero
+    private(set) var screen = CGSize.zero
+    var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
     var hovered: Element?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
@@ -48,7 +50,7 @@ final class Painter {
     var reducesMotion = false
     var changingNodes: [Bool] = []
     var nativeControls: Set<NodeKind> = []
-    private var turn = 0
+    private(set) var turn = 0
     private(set) var contentSteps = 0
     let glass = GlassRenderer()
     let glassLabels = GlassLabels()
@@ -81,6 +83,7 @@ final class Painter {
         turn &+= 1
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.t.bounds(bounds)
+        screen = size
         canvas.fill(bounds, background)
         beginGlass()
         let look = look(root)
@@ -90,6 +93,7 @@ final class Painter {
         if particleOverlays.values.contains(where: { $0.turn != turn }) {
             particleOverlays = particleOverlays.filter { $0.value.turn == turn }
         }
+        if !wallpapers.isEmpty { wallpapers = wallpapers.filter { $0.value.turn == turn } }
         glass.end()
         if let menu { paint(menu, on: canvas) }
         return wake
@@ -449,7 +453,8 @@ final class Painter {
             }
         }
         #endif
-        let ink = gradient == nil && shader == nil ? (shown?.fill ?? fill(e)).ink : nil
+        let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
+        let ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
         let backdrop = s.desktopBackdrop
         if backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(backdrop, c, bounds, radii) }
         if let ink, let mask = s.mask.fields, let id = stencil {
@@ -463,6 +468,8 @@ final class Painter {
         let edge = border > 0 ? shown?.edge.ink ?? palette.ink(s.borderColor, "separator") : .clear
         if let look {
             glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
+        } else if let wallpaper {
+            paint(wallpaper, e, c, bounds, radii)
         } else {
             c.fill(bounds, radii, ink, gradient: gradient)
         }
@@ -565,11 +572,17 @@ final class Painter {
             to = CGPoint(x: (0.5 + cos(angle) / 2) * w, y: (0.5 + sin(angle) / 2) * h)
         }
         guard let from, let to else { return nil }
+        return linear(from, to, zip(places, inks).map { ($0, $1) }, bounds.size)
+    }
+
+    static func linear(_ from: CGPoint, _ to: CGPoint, _ stops: [(at: Double, ink: Ink)], _ size: CGSize) -> Gradient? {
+        guard let last = stops.last?.ink else { return nil }
+        let w = Double(size.width), h = Double(size.height)
         let dx = Double(to.x - from.x), dy = Double(to.y - from.y), length = hypot(dx, dy)
-        guard length > 0 else { return Gradient(stops: [(0, inks[inks.count - 1]), (1, inks[inks.count - 1])], angle: 180) }
+        guard length > 0 else { return Gradient(stops: [(0, last), (1, last)], angle: 180) }
         let ux = dx / length, uy = dy / length, span = max(0.001, abs(ux) * w + abs(uy) * h)
         let offset = Double(from.x) * ux + Double(from.y) * uy - (w / 2 * ux + h / 2 * uy - span / 2)
-        return Gradient(stops: zip(places, inks).map { ((offset + $0 * length) / span, $1) }, angle: atan2(dy, dx) * 180 / .pi + 90)
+        return Gradient(stops: stops.map { ((offset + $0.at * length) / span, $0.ink) }, angle: atan2(dy, dx) * 180 / .pi + 90)
     }
 
     func outline(_ e: Element, _ c: Canvas, _ bounds: CGRect) -> (VectorContent, VectorNode, Canvas)? {

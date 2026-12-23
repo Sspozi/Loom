@@ -1,5 +1,5 @@
 import XCTest
-@testable import LoomUI
+@testable import LoomCore
 
 final class WallpaperGradientPixelsTests: XCTestCase {
     private let colors: [[Float]] = [[0.5, 0.6, 0.5], [1, 0.96, 0.77], [0.2, 0.43, 0.33], [0.98, 0.89, 0.49]]
@@ -74,5 +74,34 @@ final class WallpaperGradientPixelsTests: XCTestCase {
         XCTAssertEqual(LoomWallpaperGradient.morphedPositions(from: start, to: end, step: 0), start)
         XCTAssertEqual(LoomWallpaperGradient.morphedPositions(from: start, to: end, step: 0.25), [CGPoint(x: 0.25, y: 0.75)])
         XCTAssertEqual(LoomWallpaperGradient.morphedPositions(from: start, to: end, step: 1), end)
+    }
+
+    func testTheLinearWallpaperStartsAtTheBottomAndCorrectsTheAngleForTheShape() {
+        func check(_ size: CGSize, _ rotation: CGFloat, _ from: CGPoint, _ to: CGPoint, line: UInt = #line) {
+            let (a, b) = LoomWallpaperLayout.points(size: size, rotation: rotation)
+            for (value, wanted) in [(a.x, from.x), (a.y, from.y), (b.x, to.x), (b.y, to.y)] { XCTAssertEqual(value, wanted, accuracy: 1e-9, line: line) }
+        }
+        check(CGSize(width: 300, height: 400), 0, CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0))
+        check(CGSize(width: 300, height: 400), 180, CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 1))
+        check(CGSize(width: 100, height: 100), 45, CGPoint(x: 0.5 - 0.5.squareRoot() / 2, y: 0.5 + 0.5.squareRoot() / 2), CGPoint(x: 0.5 + 0.5.squareRoot() / 2, y: 0.5 - 0.5.squareRoot() / 2))
+        check(CGSize(width: 200, height: 100), 90, CGPoint(x: 0.25, y: 0.5), CGPoint(x: 0.75, y: 0.5))
+    }
+
+    func testTheCanvasIsTheScreenOrABoundedSize() {
+        let screen = CGSize(width: 800, height: 600)
+        XCTAssertEqual(LoomWallpaperLayout.canvas("screen", screen: screen), screen)
+        XCTAssertEqual(LoomWallpaperLayout.canvas(.list([.int(300), .double(20_000)]), screen: screen), CGSize(width: 300, height: 16384))
+        for value in [nil, .null, "view", .list([.int(300)]), .list([.int(0), .int(10)])] as [Value?] {
+            XCTAssertNil(LoomWallpaperLayout.canvas(value, screen: screen))
+        }
+    }
+
+    func testPatternTilesCoverTheWidthOrFillTheFrame() {
+        let tiles = LoomWallpaperLayout.tileRects(bounds: CGSize(width: 1000, height: 600), image: CGSize(width: 200, height: 300), tiled: true)
+        XCTAssertEqual(tiles, [0, 400, 800].map { CGRect(x: $0, y: 0, width: 400, height: 600) })
+        let filled = LoomWallpaperLayout.tileRects(bounds: CGSize(width: 1000, height: 100), image: CGSize(width: 200, height: 300), tiled: false)
+        XCTAssertEqual(filled, [CGRect(x: 0, y: -500, width: 1000, height: 1500)])
+        XCTAssertEqual(LoomWallpaperLayout.tileRects(bounds: CGSize(width: 10_000, height: 600), image: CGSize(width: 1, height: 600), tiled: true).count, 256)
+        XCTAssertEqual(LoomWallpaperLayout.tileRects(bounds: CGSize(width: 100, height: 100), image: .zero, tiled: true), [])
     }
 }

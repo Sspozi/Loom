@@ -329,6 +329,15 @@ struct Canvas {
                                 Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), tint?.packed ?? 0, Float(alpha))
     }
 
+    func pixels(_ bgra: [UInt8], width: Int, _ rect: CGRect, picture: CGRect, _ radii: Radii) {
+        let whole = t.area(picture)
+        let (r, c) = shaped(rect, radii)
+        guard r.width > 0, r.height > 0, alpha > 0 else { return }
+        _ = loom_pixels_draw(bgra, bgra.count, UInt32(width), Float(r.left), Float(r.top), Float(r.width), Float(r.height),
+                             Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                             Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), Float(alpha))
+    }
+
     func blurred(_ id: UInt32, _ rect: CGRect, picture: CGRect, radius: Double, time: Double, tint: Ink?) -> Bool {
         let whole = t.area(picture), r = t.area(rect), reach = CGFloat(-3 * radius)
         let (seen, c) = shaped(rect.insetBy(dx: reach, dy: reach), Radii())
