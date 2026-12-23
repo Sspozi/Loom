@@ -291,18 +291,21 @@ final class Painter {
             }
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
-        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty {
-            let mixed = c.mixed(e, blend) { canvas in
-                glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
+        let masks = look.isMasked ? e.children.filter { $0.style.maskContent } : []
+        func layer(_ canvas: Canvas, _ visible: Area) -> Bool {
+            glass.capture {
+                compose(e, look, shown, canvas, bounds, radii, resting: resting, visible)
+                guard !masks.isEmpty else { return }
+                loom_mask_begin()
+                for mask in masks where !mask.style.hidden { draw(mask, self.look(mask), canvas, visible) }
             }
-            if mixed { return }
+        }
+        if let blend = look.blend, !leaf || look.draws || !e.style.pathData.isEmpty {
+            if c.mixed(e, blend, { layer($0, visible) }) { return }
             (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
         }
         let layered = !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.draws && ![.text, .image, .media, .svg].contains(e.kind)
-        let pictured = c.pictured(visible, fading: layered && c.alpha < canvas.alpha * 0.999) { canvas, visible in
-            glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
-        }
-        if pictured { return }
+        if c.pictured(visible, fading: !masks.isEmpty || layered && c.alpha < canvas.alpha * 0.999, layer) { return }
         (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
         compose(e, look, shown, c, bounds, radii, resting: resting, visible)
     }

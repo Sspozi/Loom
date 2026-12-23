@@ -69,6 +69,7 @@ pub(super) type Round = (Bounds<Pixels>, [f32; 4]);
 struct Capture {
     start: usize,
     outer: Option<(Vec<Bounds<Pixels>>, Vec<Round>)>,
+    mask: Option<usize>,
 }
 
 struct Source {
@@ -213,6 +214,7 @@ struct Group {
     parts: Vec<(Bounds<Pixels>, Part)>,
     bounds: Bounds<Pixels>,
     overlaps: bool,
+    mask: Option<Box<Group>>,
 }
 
 fn edge(v: f32, resolution: f32) -> f32 {
@@ -230,7 +232,7 @@ fn grid(v: f32) -> u32 {
 
 impl Group {
     fn gather(items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn]) -> Option<Self> {
-        let mut group = Self { parts: Vec::new(), bounds: Bounds::default(), overlaps: false };
+        let mut group = Self { parts: Vec::new(), bounds: Bounds::default(), overlaps: false, mask: None };
         let mut areas: Vec<Bounds<Pixels>> = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let first = group.parts.len();
@@ -299,7 +301,7 @@ impl Group {
     }
 
     fn pictures(&self) -> Pictures {
-        let mut pictures = Pictures::default();
+        let mut pictures = self.mask.as_ref().map_or_else(Pictures::default, |mask| mask.pictures());
         for (_, part) in &self.parts {
             match part {
                 Part::Picture(.., data) => pictures.flat.push(Arc::clone(data)),
@@ -784,7 +786,7 @@ enum Effect<'a> {
 fn begin_layer(bend: bool) {
     stage(|s| {
         let outer = bend.then(|| (std::mem::take(&mut s.clips), std::mem::take(&mut s.rounds)));
-        s.layers.open.push(Capture { start: s.frame.items.len(), outer });
+        s.layers.open.push(Capture { start: s.frame.items.len(), outer, mask: None });
     });
 }
 
@@ -895,12 +897,22 @@ pub(super) fn cut(s: &mut super::Stage, style: Option<PathStyleKey>) {
     }
 }
 
-fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<Round>, opacity: f32) -> bool {
-    let Some(group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+fn gather_masked(s: &super::Stage, start: usize, mask: Option<usize>) -> Option<Group> {
+    let gather = |from: usize, to: usize| Group::gather(&s.frame.items[from..to], from, &s.frame.stops, &s.layers.drawn);
+    let end = s.frame.items.len();
+    let mut group = gather(start, mask.unwrap_or(end))?;
+    if let Some(mask) = mask {
+        group.mask = Some(Box::new(gather(mask, end)?));
+    }
+    Some(group)
+}
+
+fn turn_layer(s: &mut super::Stage, start: usize, mask: Option<usize>, t: Transform, clips: Vec<Round>, opacity: f32) -> bool {
+    let Some(group) = gather_masked(s, start, mask) else { return false };
     let turns = !t.is_identity() && !group.is_plain(&s.conics);
     let fades = opacity < 1. && group.overlaps;
     let is_cut = t.is_identity() && clips.iter().any(|round| cuts(round, &group.bounds));
-    (turns || fades || is_cut) && picture(s, start, group, t, clips, opacity)
+    (turns || fades || is_cut || mask.is_some()) && picture(s, start, group, t, clips, opacity)
 }
 
 fn picture(s: &mut super::Stage, start: usize, mut group: Group, t: Transform, clips: Vec<Round>, opacity: f32) -> bool {
@@ -920,14 +932,25 @@ fn picture(s: &mut super::Stage, start: usize, mut group: Group, t: Transform, c
     let [left, top] = [left, top].map(|v| ((v * scale).floor() - 1.) / scale);
     let [right, bottom] = [right, bottom].map(|v| ((v * scale).ceil() + 1.) / scale);
     group.bounds = rect(left, top, right - left, bottom - top);
-    let key = group.key(scale, 0., &s.layers.drawn);
+    let mut key = group.key(scale, 0., &s.layers.drawn);
+    if let Some(mask) = &mut group.mask {
+        mask.bounds = group.bounds;
+        key.push(9);
+        key.extend(mask.key(scale, 0., &s.layers.drawn));
+    }
     let picture = match s.layers.turned.get_mut(&key) {
         Some(held) => {
             held.painted = true;
             Rc::clone(&held.image)
         }
         None => {
-            let Some(map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, true) else { return false };
+            let Some(mut map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, true) else { return false };
+            if let Some(mask) = &group.mask {
+                let Some(mask) = mask.draw(scale, &s.layers.drawn, &mut s.layers.sources, true) else { return false };
+                for (pixel, part) in map.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(mask.data().as_chunks::<4>().0) {
+                    *pixel = pixel.map(|channel| share(channel, part[3]));
+                }
+            }
             let texture = EffectTexture { size: [map.width(), map.height()], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
             let image = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(map.take()) });
             s.layers.turned.insert(key, Held { image: Rc::clone(&image), pictures: group.pictures(), painted: true });
@@ -983,7 +1006,7 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
             return false;
         }
-        let Some(Capture { start, outer: Some((clips, rounds)) }) = s.layers.open.pop() else { return false };
+        let Some(Capture { start, outer: Some((clips, rounds)), .. }) = s.layers.open.pop() else { return false };
         (s.clips, s.rounds) = (clips, rounds);
         let valid = [dx, dy, sigma].into_iter().all(f32::is_finite) && start < s.frame.items.len();
         let shadow = if valid { shade(s, start, [dx, dy], sigma.max(MIN_SIGMA), rgba(color).into()) } else { None };
@@ -1007,13 +1030,26 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
     })
 }
 
-fn end_layer(s: &mut super::Stage) -> Option<(usize, Vec<Round>)> {
+#[ffi_export]
+pub fn loom_mask_begin() {
+    stage(|s| {
+        let count = s.frame.items.len();
+        if let Some(capture) = s.layers.open.last_mut() {
+            capture.mask = Some(count);
+        }
+    });
+}
+
+fn end_layer(s: &mut super::Stage) -> Option<(usize, Option<usize>, Vec<Round>)> {
     if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
         return None;
     }
-    let Capture { start, outer } = s.layers.open.pop()?;
+    let Capture { start, outer, mask } = s.layers.open.pop()?;
     (s.clips, s.rounds) = outer?;
-    Some((start, std::mem::take(&mut s.layers.clips)))
+    if mask.is_some_and(|mask| mask == start) {
+        s.frame.items.truncate(start);
+    }
+    Some((start, mask, std::mem::take(&mut s.layers.clips)))
 }
 
 #[ffi_export]
@@ -1034,20 +1070,20 @@ pub fn loom_turn_clip(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
 #[ffi_export]
 pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: f32) -> bool {
     stage(|s| {
-        let Some((start, clips)) = end_layer(s) else { return false };
+        let Some((start, mask, clips)) = end_layer(s) else { return false };
         let t = Transform::from_row(a, b, c, d, tx, ty);
         let valid = t.is_finite() && opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS;
-        let done = valid && (start >= s.frame.items.len() || turn_layer(s, start, t, clips, opacity));
+        let done = valid && (start >= s.frame.items.len() || turn_layer(s, start, mask, t, clips, opacity));
         s.frame.items.truncate(if done { s.frame.items.len() } else { start });
         s.layers.drawn.retain(|drawn| drawn.item < start);
         done
     })
 }
 
-fn mix_layer(s: &mut super::Stage, start: usize, clips: Vec<Round>, blend: Blend, opacity: f32) -> bool {
+fn mix_layer(s: &mut super::Stage, start: usize, mut mask: Option<usize>, clips: Vec<Round>, blend: Blend, opacity: f32) -> bool {
     let identity = Transform::identity();
     if !clips.is_empty() {
-        let Some(group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+        let Some(group) = gather_masked(s, start, mask.take()) else { return false };
         let within = std::mem::replace(&mut s.clips, vec![boundless()]);
         let done = picture(s, start, group, identity, clips, 1.);
         s.clips = within;
@@ -1056,7 +1092,7 @@ fn mix_layer(s: &mut super::Stage, start: usize, clips: Vec<Round>, blend: Blend
         }
         s.layers.drawn.retain(|drawn| drawn.item < start);
     }
-    let Some(group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+    let Some(group) = gather_masked(s, start, mask) else { return false };
     if !picture(s, start, group, identity, Vec::new(), 1.) {
         return false;
     }
@@ -1071,9 +1107,9 @@ fn mix_layer(s: &mut super::Stage, start: usize, clips: Vec<Round>, blend: Blend
 #[ffi_export]
 pub fn loom_mix_end(mode: u32, linear: bool, opacity: f32) -> bool {
     stage(|s| {
-        let Some((start, clips)) = end_layer(s) else { return false };
+        let Some((start, mask, clips)) = end_layer(s) else { return false };
         let blend = Blend::new(mode, linear).filter(|_| opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS);
-        let done = blend.is_some_and(|blend| start >= s.frame.items.len() || mix_layer(s, start, clips, blend, opacity));
+        let done = blend.is_some_and(|blend| start >= s.frame.items.len() || mix_layer(s, start, mask, clips, blend, opacity));
         s.frame.items.truncate(if done { s.frame.items.len() } else { start });
         s.layers.drawn.retain(|drawn| drawn.item < start);
         done
@@ -1088,7 +1124,7 @@ pub fn loom_blur_begin() {
 #[ffi_export]
 pub fn loom_blur_end(sigma: f32) -> bool {
     stage(|s| {
-        let Some(Capture { start, outer: None }) = s.layers.open.last() else { return false };
+        let Some(Capture { start, outer: None, .. }) = s.layers.open.last() else { return false };
         let start = *start;
         s.layers.open.pop();
         sigma > 0. && sigma.is_finite() && paint_layer(s, start, Effect::Blur(sigma))
@@ -1106,7 +1142,7 @@ pub fn loom_bend_end(height: f32, fade: f32, above: f32, geometry: c_slice::Ref<
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
             return false;
         }
-        let Some(Capture { start, outer: Some((clips, rounds)) }) = s.layers.open.pop() else { return false };
+        let Some(Capture { start, outer: Some((clips, rounds)), .. }) = s.layers.open.pop() else { return false };
         s.rounds = rounds;
         let source = std::mem::replace(&mut s.clips, clips).first().copied();
         if height > 0.
@@ -1721,6 +1757,56 @@ mod tests {
         assert_eq!(count(), 2);
         let pixel = |x: f32, y: f32| at(&image, (x - f32::from(bounds.origin.x)) / f32::from(bounds.size.width), (y - f32::from(bounds.origin.y)) / f32::from(bounds.size.height));
         assert_eq!((pixel(120., 120.), pixel(180., 120.), pixel(150., 120.)), ([0, 255, 0, 255], [255, 0, 0, 255], [0; 4]));
+        reset();
+    }
+
+    #[test]
+    fn a_view_takes_the_alpha_of_its_mask_and_is_kept_while_it_moves() {
+        let _guard = exclusive();
+        reset();
+        let frame = |x: f32, shade: u32| {
+            start();
+            assert!(loom_turn_begin());
+            square(x, 100.);
+            block(x + 40., 100., 20., 40.);
+            loom_mask_begin();
+            loom_quad(x + 10., 90., 20., 30., 0., 0., 0., 0., shade, 0., 0);
+            block(x + 50., 100., 100., 40.);
+            assert!(loom_turn_end(1., 0., 0., 1., 0., 0., 1.));
+            assert_eq!(STAGE.with_borrow(|s| (s.frame.items.len(), s.layers.drawn.len())), (1, 0));
+            sweep();
+            turned().pop().unwrap()
+        };
+        let first = frame(100., 0x12345680);
+        assert_eq!((first.bounds(), first.picture.texture.size), (rect(99., 98., 63., 44.), [63, 44]));
+        let pixel = |x: u32, y: u32| texel(&first, x - 99, y - 98);
+        assert_eq!([pixel(105, 110), pixel(115, 110), pixel(115, 130), pixel(145, 110), pixel(155, 110)], [[0; 4], [128, 0, 0, 128], [0; 4], [0; 4], [0, 255, 0, 255]]);
+        assert!(Rc::ptr_eq(&first.picture, &frame(130., 0x12345680).picture));
+        assert!(!Rc::ptr_eq(&first.picture, &frame(130., 0x12345640).picture));
+        reset();
+    }
+
+    #[test]
+    fn an_empty_mask_hides_and_a_mask_that_cannot_be_drawn_takes_everything_back() {
+        let _guard = exclusive();
+        reset();
+        start();
+        assert!(loom_turn_begin());
+        square(100., 100.);
+        loom_mask_begin();
+        assert!(loom_turn_end(1., 0., 0., 1., 0., 0., 1.));
+        assert_eq!(texel(&turned().pop().unwrap(), 20, 20), [0; 4]);
+        assert!(loom_turn_begin());
+        loom_mask_begin();
+        square(100., 100.);
+        assert!(loom_turn_end(1., 0., 0., 1., 0., 0., 1.));
+        assert_eq!(count(), 1);
+        assert!(loom_turn_begin());
+        square(100., 100.);
+        loom_mask_begin();
+        loom_shadow(10., 10., 40., 40., 0., 0., 0., 0., 0., 2., 4., 0., true, 0x000000ff);
+        assert!(!loom_turn_end(1., 0., 0., 1., 0., 0., 1.));
+        assert_eq!((count(), STAGE.with_borrow(|s| s.clips.len())), (1, 1));
         reset();
     }
 }

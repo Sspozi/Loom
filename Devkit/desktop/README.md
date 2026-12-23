@@ -47,6 +47,10 @@ A view with an `opacity` below 1 fades as one picture when its parts overlap: ch
 
 A shadow has the shape of the view's box. With `path: false`, and for a `Path`, it has the shape of what the view draws, with its children. That shadow is blurred once and kept while the view moves. Content with an emoji, an inner shadow, glass, a backdrop or a `.blend(...)` casts no such shadow.
 
+## Masks
+
+`.mask { … }` multiplies a view with its children by the alpha of the mask, which can be any views. Both are drawn into one bitmap, kept while nothing in them changes. A view or a mask with an emoji, an inner shadow, glass, a backdrop or a `.blend(...)`, and any view on a renderer without effects, is drawn whole.
+
 ## Rounded clips
 
 A rounded `clip()` cuts everything in the view. Boxes and pictures get the corners themselves. A path, a line of text, a shadow or a radial gradient that reaches into a corner is drawn into a bitmap and cut by up to four rounded clips. The bitmap is kept while the view scrolls. A line with an emoji, a shader fill, and any of these on a renderer without effects are cut by the rectangle.

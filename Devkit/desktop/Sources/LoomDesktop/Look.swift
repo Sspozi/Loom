@@ -41,6 +41,7 @@ final class Look {
     let draws: Bool
     let clips: Bool
     let guarded: Bool
+    let isMasked: Bool
     let bounded: Bool
     let blend: Blend?
     let oneSided: Bool
@@ -70,6 +71,7 @@ final class Look {
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
         guarded = s.preventsCapture
+        isMasked = s.mask.asString == "content"
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)
         padding = s.padding

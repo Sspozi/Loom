@@ -23,6 +23,7 @@ void loom_blur_begin(void) { }
 bool loom_blur_end(float sigma) { return 0; }
 void loom_round_push(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }
 void loom_round_pop(void) { }
+void loom_mask_begin(void) { }
 bool loom_mix_end(uint32_t mode, bool linear, float opacity) { return 0; }
 void loom_shade_begin(void) { }
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color) { return 0; }
