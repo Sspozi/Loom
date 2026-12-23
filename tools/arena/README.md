@@ -65,7 +65,7 @@ A maintainer comments `/arena`, or `/arena chat-fling-live search-typing`, on yo
 | `windows` | none that is fixed yet: a shared ARM VM | provisional records |
 | Android, iOS | none | not open yet |
 
-On Linux and Windows the same scenes run in [LoomDesktop](../../Devkit/desktop/README.md) with `--backend desktop`. `time` is the processor time of the whole process per frame there, its p95 is the layout and paint of one frame, and Windows adds `cycles`. A round on a provisional record is judged by hand.
+On Linux and Windows the same scenes run in [LoomDesktop](../../Devkit/desktop/README.md) with `--backend desktop`. `time` is the processor time of the whole process per frame there, its p95 is the layout and paint of one frame, and Windows and macOS add `cycles`. A macOS build made with `LOOM_BENCH=1` adds `instructions` too. A round on a provisional record is judged by hand.
 
 A win on one platform counts on its own, but it may not slow down another.
 

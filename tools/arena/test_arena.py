@@ -121,13 +121,18 @@ class SettledMemory(unittest.TestCase):
         scenario = {"perRun": [run] * 3, "maxCommitsInFrame": 1, "heapBlocksPerFrame": {"p50": 1}, **({"settled": settled} if settled else {})}
         return {**report(10), "benches": arena.layout_tracks({"scenarios": {"fling": scenario}}, ["fling"], "ca")}
 
-    def desktop(self, settled):
+    def desktop(self, settled, **counted):
         def play(command, **_):
             memory = {"settled": settled} if settled else {}
-            pathlib.Path(command[command.index("--json") + 1]).write_text(json.dumps({"processMs": 240, "frames": 240, "frameMs": [1] * 240, "peakMegabytes": 100, **memory}))
+            pathlib.Path(command[command.index("--json") + 1]).write_text(json.dumps({"processMs": 240, "frames": 240, "frameMs": [1] * 240, "peakMegabytes": 100, **memory, **counted}))
             return types.SimpleNamespace(stderr="")
         with patch.dict(arena.os.environ, LOOM_DESKTOP=str(HOME / "arena")), patch.object(arena.subprocess, "run", play):
             return {**report(10), "benches": {"fling": arena.Suite(HOME.parent.parent).desktop("fling", 3)}}
+
+    def test_a_desktop_report_counts_instructions_per_frame_where_the_system_does(self):
+        self.assertNotIn("instructions", self.desktop(None)["benches"]["fling"]["tracks"])
+        counted = self.desktop(None, megaInstructions=1200)["benches"]["fling"]["tracks"]["instructions"]
+        self.assertEqual(counted, arena.track([5.0] * 3))
 
     def test_a_scene_that_leaks_after_the_measured_frames_fails(self):
         for before, after in ((self.layout([self.scene()] * 3), self.layout([self.scene(0.2)] * 3)), (self.desktop(self.scene()), self.desktop(self.scene(0.2)))):

@@ -141,6 +141,8 @@ class Suite:
                   "memory": track([round(r["peakMegabytes"], 1) for r in reports])}
         if all(r.get("megaCycles") for r in reports):
             tracks["cycles"] = track([round(r["megaCycles"], 2) for r in reports])
+        if all(r.get("megaInstructions") for r in reports):
+            tracks["instructions"] = track([round(r["megaInstructions"] / r["frames"], 4) for r in reports])
         settled, growth = settled_tracks([r.get("settled") for r in reports], runs)
         return {"tracks": {**tracks, **settled}, **growth, "failed": {}}
 

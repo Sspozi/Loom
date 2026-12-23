@@ -13,13 +13,13 @@ extension Painter {
         segmentStrips = segmentStrips.filter { $0.value.element != nil }
     }
 
-    func glassFill(_ e: Element, _ look: GlassLook, _ c: Canvas, _ resting: Affine, _ bounds: CGRect, _ radii: Radii, _ shown: Shown?, _ ink: Ink?, gradient: Gradient?, border: Double, borderInk: Ink) {
+    func glassFill(_ e: Element, _ look: GlassLook, _ c: Canvas, _ resting: Affine, _ bounds: CGRect, _ radii: Radii, _ shown: Moving?, _ ink: Ink?, gradient: Gradient?, border: Double, borderInk: Ink) {
         c.fill(bounds, radii, ink, gradient: gradient)
         if !grouped.contains(ObjectIdentifier(e)), !single(e, look, c, resting, bounds, corner: shown?.radii.tl) { surface(e.style.backdrop, c, bounds, radii) }
         if border > 0 { c.fill(bounds, radii, nil, border: border, borderInk: borderInk) }
     }
 
-    func glassPath(_ e: Element, _ look: GlassLook, _ c: Canvas, _ resting: Affine, _ bounds: CGRect, _ shown: Shown?) {
+    func glassPath(_ e: Element, _ look: GlassLook, _ c: Canvas, _ resting: Affine, _ bounds: CGRect, _ shown: Moving?) {
         if !grouped.contains(ObjectIdentifier(e)), !single(e, look, c, resting, bounds, corner: shown?.radii.tl, frame: shown?.pathFrame) { flatOutline(e, c, bounds, frame: shown?.pathFrame) }
     }
 

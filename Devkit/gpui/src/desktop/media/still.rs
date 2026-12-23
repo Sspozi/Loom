@@ -12,16 +12,9 @@ fn copy_premultiplied(pixels: &Pixmap, out: &mut [u8]) -> bool {
                 pixel.swap(0, 2);
             }
         }
-        PixmapData::Shared { image, translucent } => {
+        PixmapData::Shared(image) => {
             let Some(bytes) = image.as_bytes(0).filter(|bytes| bytes.len() == out.len()) else { return false };
             out.copy_from_slice(bytes);
-            if *translucent {
-                for [b, g, r, a] in out.as_chunks_mut::<4>().0 {
-                    for channel in [b, g, r] {
-                        *channel = (u16::from(*channel) * u16::from(*a)).div_ceil(255) as u8;
-                    }
-                }
-            }
         }
     }
     true
@@ -81,8 +74,7 @@ mod tests {
         assert_eq!((loom_image_state(id), loom_image_width(id), loom_image_height(id)), (1, 2, 2));
         assert_eq!(read(id, 16).unwrap(), PIXELS);
         assert!(loom_image_paint(id, 3., 0., 0., 2., 2., 0., 0., 2., 2., 0., 0., 0., 0., 0, 1.));
-        let after = read(id, 16).unwrap();
-        assert!(after.iter().zip(PIXELS).all(|(a, b)| a.abs_diff(b) <= 1), "{after:?}");
+        assert_eq!(read(id, 16).unwrap(), PIXELS);
         reset();
         stage::reset();
     }

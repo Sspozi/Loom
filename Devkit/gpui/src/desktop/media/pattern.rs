@@ -23,12 +23,10 @@ fn upload(pixels: &Pixmap) -> Option<Rc<EffectImage>> {
     }
     let bytes = match &pixels.data {
         PixmapData::Rgba(bytes) => bytes.clone(),
-        PixmapData::Shared { image, .. } => {
+        PixmapData::Shared(image) => {
             let mut bytes = image.as_bytes(0)?.to_vec();
             for pixel in bytes.as_chunks_mut::<4>().0 {
-                let [b, g, r, a] = *pixel;
-                let faded = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
-                *pixel = [faded(r), faded(g), faded(b), a];
+                pixel.swap(0, 2);
             }
             bytes
         }

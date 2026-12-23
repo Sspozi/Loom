@@ -87,6 +87,12 @@ struct Canvas {
         return canvas
     }
 
+    func opaque(_ opacity: Double) -> Canvas {
+        var canvas = self
+        canvas.alpha = opacity
+        return canvas
+    }
+
     func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
         let area = t.area(rect), radii = radii.isZero ? radii : radii.map { $0 * t.magnitude }
         guard !clips.isEmpty else { return (area, radii) }

@@ -48,7 +48,7 @@ final class Bench: SceneStage {
         self.output = output
         screen = try Screen(document: try scenario.document(), title: name, size: scenario.size, state: scenario.state(&data))
         screen.clock.uptime = { 0 }
-        pictures = BenchPictures()
+        pictures = try BenchPictures()
         screen.images.host = pictures.picture
     }
 

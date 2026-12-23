@@ -536,7 +536,7 @@ fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> O
     if !sources.contains_key(&key) {
         let size = data.size(0);
         let size = (u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?);
-        let (width, height, mut small) = blur::reduce_to(most, data.as_bytes(0)?.as_chunks::<4>().0, size, false);
+        let (width, height, mut small) = blur::reduce_to(most, data.as_bytes(0)?.as_chunks::<4>().0, size, data.is_premultiplied(0));
         for pixel in small.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
             let alpha = pixel[3];

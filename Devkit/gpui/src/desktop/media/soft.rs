@@ -24,9 +24,8 @@ impl Media {
     fn awaits_reduced(&mut self, generation: u64, id: u32) -> bool {
         let Some(pixels) = self.pixels.as_mut().filter(|p| self.reduced.is_none() && p.width.max(p.height) > blur::SOURCE_SIDE) else { return false };
         if !self.reducing && let Some(image) = pixels.neutral() {
-            let translucent = matches!(pixels.data, PixmapData::Shared { translucent: true, .. });
             self.reducing = true;
-            submit(Job::Reduce(generation, id, self.tick, image, (pixels.width, pixels.height), translucent));
+            submit(Job::Reduce(generation, id, self.tick, image, (pixels.width, pixels.height)));
         }
         true
     }
@@ -36,11 +35,11 @@ impl Media {
             Some(index) => index,
             None => {
                 let pixels = self.reduced.as_ref().or(self.pixels.as_ref())?;
-                let (source, premultiplied, swapped) = match &pixels.data {
-                    PixmapData::Rgba(bytes) => (bytes.as_slice(), true, false),
-                    PixmapData::Shared { image, translucent } => (image.as_bytes(0)?, !translucent, true),
+                let (source, swapped) = match &pixels.data {
+                    PixmapData::Rgba(bytes) => (bytes.as_slice(), false),
+                    PixmapData::Shared(image) => (image.as_bytes(0)?, true),
                 };
-                let mut made = blur(source.as_chunks::<4>().0, (pixels.width, pixels.height), premultiplied, shape)?;
+                let mut made = blur(source.as_chunks::<4>().0, (pixels.width, pixels.height), true, shape)?;
                 if swapped {
                     for pixel in made.pixels.as_chunks_mut::<4>().0 {
                         pixel.swap(0, 2);
@@ -94,8 +93,8 @@ pub(super) fn decoded(media: u64, seconds: f64, softens: bool) -> Option<Decoded
     Some(Decoded { pixels, reduced })
 }
 
-pub(super) fn reduced(image: &RenderImage, size: (u32, u32), translucent: bool) -> Option<Pixmap> {
-    let (width, height, mut small) = blur::reduce(image.as_bytes(0)?.as_chunks::<4>().0, size, !translucent);
+pub(super) fn reduced(image: &RenderImage, size: (u32, u32)) -> Option<Pixmap> {
+    let (width, height, mut small) = blur::reduce(image.as_bytes(0)?.as_chunks::<4>().0, size, true);
     for pixel in small.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -172,7 +171,7 @@ mod tests {
         for shared in [false, true] {
             assert_eq!(soften_one(vec![200, 100, 50, 255], shared), [50, 100, 200, 255]);
             let faded = soften_one(vec![100, 50, 25, 128], shared);
-            for (found, expected) in faded.iter().zip([50_u8, 100, 199, 128]) {
+            for (found, expected) in faded.iter().zip([25_u8, 50, 100, 128]) {
                 assert!(found.abs_diff(expected) <= 2, "{faded:?}");
             }
         }

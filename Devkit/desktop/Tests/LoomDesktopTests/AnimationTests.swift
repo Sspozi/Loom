@@ -41,6 +41,29 @@ final class AnimationTests: XCTestCase {
         try Stage("\(state)\nZStack(alignment: .topLeading) { Rect().fill(\"#ff0000\").frame(width: 40, height: 40)\(modifiers).id(\"box\") }.fillWidth().fillHeight()")
     }
 
+    func testAnElementAtRestStillMovesAndIsForgottenOnceItIsGone() throws {
+        let stage = try box(".offset(x: on ? 100 : 0).animation(\"linear\", duration: 1).hidden(gone)", state: "state on = false\nstate gone = false")
+        for time in 0..<4 { XCTAssertNil(stage.draw(Double(time))) }
+        XCTAssertNotNil(stage.draw(4, ["on": true]))
+        XCTAssertEqual(try stage.paint(4.5).look.turn.x, 50, accuracy: 0.01)
+        for time in 6..<9 { XCTAssertNil(stage.draw(Double(time))) }
+        XCTAssertEqual(try stage.paint(9).look.turn.x, 100, accuracy: 0.01)
+        stage.draw(10, ["gone": true])
+        stage.draw(11, ["on": false])
+        XCTAssertNil(stage.draw(12, ["gone": false]))
+        XCTAssertEqual(try stage.paint(12).look.turn.x, 0, accuracy: 0.01)
+    }
+
+    func testPlayedKeyframesRestUntilTheyRestart() throws {
+        let stage = try box(".keyframes(opacity: [1, 0, 1], duration: 1, restart: n)", state: "state n = 0")
+        XCTAssertNotNil(stage.draw(0))
+        XCTAssertEqual(try stage.paint(0.5).look.opacity, 0, accuracy: 0.01)
+        for time in 2..<5 { XCTAssertNil(stage.draw(Double(time))) }
+        XCTAssertNotNil(stage.draw(5, ["n": 1]))
+        XCTAssertEqual(try stage.paint(5.5).look.opacity, 0, accuracy: 0.01)
+        XCTAssertNil(stage.draw(7))
+    }
+
     #if !os(Android)
     func testEffectKeyframesClampAndRespectReducedMotion() throws {
         let stage = try box(#".shadow(radius: 3).keyframes(blur: [-10, 300], shadowOpacity: [0, 3], width: [40, -60], duration: 1, curve: "linear").scrub(by: 0.5)"#)

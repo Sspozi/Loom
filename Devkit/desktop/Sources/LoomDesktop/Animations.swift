@@ -160,6 +160,15 @@ struct Shown {
     var dashPhase: Double?
 }
 
+@dynamicMemberLookup
+final class Moving {
+    private let look: Shown
+
+    init(_ look: Shown) { self.look = look }
+
+    subscript<Value>(dynamicMember path: KeyPath<Shown, Value>) -> Value { look[keyPath: path] }
+}
+
 private struct KeyframeFill {
     let colors: [ColorRef?]
     let segments: LoomKeyframeSegments
@@ -367,6 +376,7 @@ final class Animations {
         var frames: DesktopKeyframes?
         var settling: SettlingKeyframes?
         var paint = 0
+        var rest: Rest?
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>
 
@@ -404,13 +414,19 @@ final class Animations {
         }
     }
 
-    private let nodes: Set<Int32>
     private let timed: Set<Int32>
     private var timings: [ObjectIdentifier: Timing] = [:]
+
+    struct Rest: Equatable {
+        let frame: CGRect, stamp: UInt32, palette: Int, pressed: Bool, hovered: Bool
+    }
+
+    private let nodes: [Bool]
     private var motions: [ObjectIdentifier: Motion] = [:]
     private var offsets: [ObjectIdentifier: CGPoint] = [:]
     private var lastOffsets: [ObjectIdentifier: CGPoint] = [:]
     private var paint = 0
+    private var painted = 0
     private var time = 0.0
     private var still = false
     private var tracking = false
@@ -419,15 +435,16 @@ final class Animations {
     weak var reordered: Element?
 
     init(_ document: Document) {
-        nodes = Self.nodes(of: document, with: [.animation, .colorAnimation, .keyframes])
-        timed = nodes.isEmpty ? [] : Self.nodes(of: document, with: [.speed, .timeOffset, .beginTime])
+        let covered = Self.nodes(of: document, with: [.animation, .colorAnimation, .keyframes])
+        nodes = covered.isEmpty ? [] : document.nodes.indices.map { covered.contains(Int32($0)) }
+        timed = covered.isEmpty ? [] : Self.nodes(of: document, with: [.speed, .timeOffset, .beginTime])
     }
 
     private static func nodes(of document: Document, with keys: Set<PropKey>) -> Set<Int32> {
         Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { keys.contains($0.key) } }.map(Int32.init))
     }
 
-    func covers(_ e: Element) -> Bool { !nodes.isEmpty && nodes.contains(e.node) }
+    func covers(_ e: Element) -> Bool { nodes.indices.contains(Int(e.node)) && nodes[Int(e.node)] }
 
     func follow(_ e: Element) {
         guard !timed.isEmpty, timed.contains(e.node) else { return }
@@ -454,8 +471,9 @@ final class Animations {
 
     func begin(at time: Double, size: CGSize, tracking: Bool) {
         guard !nodes.isEmpty else { return }
-        if !motions.isEmpty { motions = motions.filter { $0.value.paint == paint } }
+        if painted < motions.count { motions = motions.filter { $0.value.paint == paint } }
         if !timings.isEmpty { timings = timings.filter { $0.value.paint == paint } }
+        painted = 0
         paint += 1
         still = size != self.size
         self.tracking = tracking
@@ -473,6 +491,28 @@ final class Animations {
         let id = ObjectIdentifier(e)
         offsets[id] = e.scrollOffset
         return lastOffsets[id].map { $0 != e.scrollOffset } ?? false
+    }
+
+    private func motion(of e: Element) -> Motion? {
+        guard let motion = motions[ObjectIdentifier(e)], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else { return nil }
+        return motion
+    }
+
+    private func keep(_ motion: Motion) {
+        if motion.paint != paint { painted += 1 }
+        motion.paint = paint
+    }
+
+    func rests(_ e: Element, _ rest: Rest) -> Bool {
+        guard let motion = motion(of: e), motion.rest == rest else { return false }
+        keep(motion)
+        return true
+    }
+
+    func settle(_ e: Element, _ rest: Rest) {
+        guard timed.isEmpty, let motion = motions[ObjectIdentifier(e)] else { return }
+        let played = motion.frames.map { $0.clock.progress(at: time) == nil } ?? (e.style.keyframes == nil)
+        motion.rest = played && !motion.running && motion.settling == nil ? rest : nil
     }
 
     func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool) -> (look: Shown, running: Bool) {
@@ -496,13 +536,13 @@ final class Animations {
             let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time) == true
             return (output, playing || motion.settling != nil || motion.running)
         }
-        guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
+        guard let motion = motion(of: e) else {
             let made = Motion(e, look)
-            made.paint = paint
-            motions[id] = made
+            keep(made)
+            if let old = motions.updateValue(made, forKey: id), old.paint == paint { painted -= 1 }
             return present(made, look)
         }
-        motion.paint = paint
+        keep(motion)
         let lands = still || tracking
         let curve = lands || s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
         let recolor = lands ? nil : s.colorCurve ?? curve
