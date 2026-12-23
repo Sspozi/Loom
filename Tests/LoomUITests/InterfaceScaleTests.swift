@@ -265,6 +265,7 @@ final class InterfaceScaleTests: XCTestCase {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.toolbar = NSToolbar(identifier: "scale")
+        window.setFrame(frame, display: false)
         let controller = LoomWindowScale()
         controller.install(on: window, percent: 100) { _ in display }
         let minimum = CGSize(width: 380, height: 550)

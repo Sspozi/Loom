@@ -661,6 +661,10 @@ final class LazyRowRecycleTests: XCTestCase {
 
         rt.unrealize(rows, row: 0)
         let rebound = try XCTUnwrap(rt.realize(rows, row: 1))
+        XCTAssertEqual(first(.textField, rebound)?.style.text, "old")
+        XCTAssertTrue(rt.hasPendingLazyRowRemovals)
+        rt.finishLazyRowRemovals([])
+        XCTAssertFalse(rt.hasPendingLazyRowRemovals)
         XCTAssertEqual(first(.textField, rebound)?.style.text, "new")
     }
 
@@ -684,7 +688,11 @@ final class LazyRowRecycleTests: XCTestCase {
 
         rt.unrealize(rows, row: 0)
         let rebound = try XCTUnwrap(rt.realize(rows, row: 1))
+        XCTAssertEqual(rt.value(of: "unrelated"), .bool(false))
+        rt.finishLazyRowRemovals([])
+        XCTAssertEqual(rt.value(of: "unrelated"), .bool(true))
         XCTAssertTrue(rebound === original)
+        XCTAssertTrue(rows.lazyRows?[1] === rebound)
         XCTAssertEqual(first(.textField, rebound)?.style.text, "old")
     }
 

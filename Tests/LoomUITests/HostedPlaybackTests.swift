@@ -559,6 +559,81 @@ final class HostedPlaybackTests: XCTestCase {
         XCTAssertEqual(playing([3, 1, 2], y: 160, height: 15), [3])
     }
 
+    func testPlayingHostsMatchTheVisibleCellsWhileALazyGridScrollsAndChanges() throws {
+        for paced in [false, true] {
+            let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+            state rows = []
+            state big = 0
+            ScrollView {
+                LazyGrid(columns: 4, spacing: 6, rowSpacing: 6) {
+                    for r in rows key r { ZStack { Media("p\\(r)").frame(width: big == r ? 50 : 40, height: big == r ? 50 : 40) }.frame(height: 50) }
+                }
+            }.fillHeight()
+            """).encoded()), frame: CGRect(x: 0, y: 0, width: 220, height: 200), rendersInitially: false)
+            view.pacesHostedStartsWhileScrolling = paced
+            let players = NSMapTable<NSString, TestPlayer>.strongToWeakObjects()
+            view.hostedLayers = { element in
+                let player = TestPlayer(key: element.style.image)
+                players.setObject(player, forKey: element.style.image as NSString)
+                return player
+            }
+            var now: CFTimeInterval = 1000
+            view.renderer.hostedStartClock = { now }
+            let assumed = LoomFrameClock.assumeVisible
+            LoomFrameClock.assumeVisible = true
+            defer { LoomFrameClock.assumeVisible = assumed }
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            defer { window.close() }
+            var rows = Array(1 ... 400)
+            view.runtime.set("rows", .list(rows.map { .int($0) }))
+            view.updateNow()
+            view.refreshInlinePlayback()
+            let scroller = try XCTUnwrap(view.firstScroll())
+            var random = SystemRandomNumberGenerator()
+            var playing: Set<Int> = []
+            var kept = 0
+            for step in 0 ..< 400 {
+                now += 1.0 / 120
+                if step % 23 == 22 {
+                    rows.remove(at: Int.random(in: 0 ..< rows.count, using: &random))
+                    view.runtime.set("rows", .list(rows.map { .int($0) }))
+                    view.updateNow()
+                }
+                if step % 17 == 16 {
+                    view.runtime.set("big", .int(rows[Int.random(in: 0 ..< 60, using: &random)]))
+                    view.updateNow()
+                }
+                let slack = view.renderer.activeSlack
+                view.scroll(scroller, by: CGFloat(Int.random(in: -6 ... 14, using: &random)))
+                view.refreshInlinePlayback()
+                if let slack, slack === view.renderer.activeSlack { kept += 1 }
+                let visible = view.visibleRect
+                let near = visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5))
+                var current: Set<Int> = []
+                for host in view.renderer.playingHosts {
+                    guard let player = host.hosted as? TestPlayer, let row = Int(player.key.dropFirst()), let layer = view.layer else { continue }
+                    let rect = host.convert(host.bounds, to: layer)
+                    if host.hostedPlaying { current.insert(row) }
+                    XCTAssertEqual(player.playable.last ?? false, host.hostedPlaying)
+                    if paced {
+                        if !rect.intersects(visible) { XCTAssertFalse(host.hostedPlaying, "step \(step) row \(row)") }
+                    } else {
+                        XCTAssertEqual(host.hostedPlaying, rect.intersects(playing.contains(row) ? near : visible), "step \(step) row \(row)")
+                    }
+                }
+                playing = current
+            }
+            XCTAssertGreaterThan(kept, 100)
+            now += LoomView.hostedStartHold + 0.2
+            view.refreshInlinePlayback()
+            for host in view.renderer.playingHosts where host.convert(host.bounds, to: view.layer).intersects(view.visibleRect) {
+                XCTAssertTrue(host.hostedPlaying)
+            }
+        }
+    }
+
     func testStillHostedLayersRegisterNoPlayback() throws {
         final class Still: LoomHostedLayer {
             let layer = CALayer()

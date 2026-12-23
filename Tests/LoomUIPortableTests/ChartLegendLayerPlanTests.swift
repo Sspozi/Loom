@@ -3,11 +3,7 @@ import LoomGeometry
 @testable import LoomUI
 
 final class ChartLegendLayerPlanTests: XCTestCase {
-    func testLegendConstantsAndGuards() {
-        XCTAssertEqual(LoomChartLegendLayerPlan.titleFontSize, 14)
-        XCTAssertEqual(LoomChartLegendLayerPlan.sheenTopAlpha, 0.24)
-        XCTAssertEqual(LoomChartLegendLayerPlan.sheenBottomAlpha, 0.0)
-        XCTAssertEqual(LoomChartLegendLayerPlan.sheenLocations, [0, 0.6])
+    func testLegendGuards() {
         XCTAssertTrue(LoomChartLegendLayerPlan.shouldRenderOnLayout(boundsWidth: 100))
         XCTAssertFalse(LoomChartLegendLayerPlan.shouldRenderOnLayout(boundsWidth: 0))
         XCTAssertEqual(LoomChartLegendLayerPlan.resolvedScale(contentsScale: 0), 1)

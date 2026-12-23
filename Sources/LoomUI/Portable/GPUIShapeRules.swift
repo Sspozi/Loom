@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomCoreAnimation
 
 enum GPUIRoundedOutline {
@@ -193,5 +194,13 @@ enum GPUIMaterialLook: Equatable {
 
     init(dark: Bool, blursOnly: Bool, hasSystemGlass: Bool) {
         self = blursOnly || !hasSystemGlass ? (dark ? .darkVisual : .lightVisual) : (dark ? .darkGlass : .lightGlass)
+    }
+
+    init?(_ material: LoomNativeMaterial, dark: Bool) {
+        switch material {
+        case .blur(withinWindow: false): return nil
+        case .blur: self = dark ? .darkVisual : .lightVisual
+        case .glass: self = dark ? .darkGlass : .lightGlass
+        }
     }
 }

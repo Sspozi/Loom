@@ -761,7 +761,6 @@ extension MetalGlassTests {
         """
         let (view, window) = try self.view(source)
         defer { window.close() }
-        let image = try XCTUnwrap(LoomView.withSoftwareSnapshot { view.snapshotImage(scale: 2) })
         let group = try XCTUnwrap(layer(view, id: "star")?.surface?.metalGlass?.group)
         XCTAssertNil(group.output.mask)
         let root = view.renderer.root
@@ -770,16 +769,24 @@ extension MetalGlassTests {
         XCTAssertEqual(plan.sdfRect.width, 276)
         XCTAssertEqual(plan.sdfRect.height, 266)
         XCTAssertEqual(plan.scene.elements.count, 1)
-        let w = image.width, h = image.height
-        let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: LoomRasterSpace.sRGB,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let px = try XCTUnwrap(ctx.makeImage()?.dataProvider?.data as Data?)
-        func red(_ x: Double, _ y: Double) -> Int { Int(px[(Int(y * 2) * w + Int(x * 2)) * 4]) }
-        XCTAssertGreaterThan(red(200, 150), 160)
-        XCTAssertEqual(red(20, 20), 128)
-        XCTAssertEqual(red(105, 60), red(20, 20), accuracy: 2)
-        XCTAssertLessThan(red(200, 236 + 10), 128)
+        for isKey in [true, false] {
+            view.renderer.metalGlass.follow(keyWindow: isKey)
+            let image = try XCTUnwrap(LoomView.withSoftwareSnapshot { view.snapshotImage(scale: 2) })
+            let w = image.width, h = image.height
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: LoomRasterSpace.sRGB,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let px = try XCTUnwrap(ctx.makeImage()?.dataProvider?.data as Data?)
+            func red(_ x: Double, _ y: Double) -> Int { Int(px[(Int(y * 2) * w + Int(x * 2)) * 4]) }
+            XCTAssertGreaterThan(red(200, 150), 160)
+            XCTAssertEqual(red(20, 20), 128)
+            XCTAssertEqual(red(105, 60), red(20, 20), accuracy: 2)
+            if isKey {
+                XCTAssertLessThan(red(200, 236 + 10), 128)
+            } else {
+                XCTAssertEqual(red(200, 236 + 10), 128)
+            }
+        }
     }
 
     func testRestingSegmentsDrawTheEdgeHighlightOfTheDisplayScale() throws {

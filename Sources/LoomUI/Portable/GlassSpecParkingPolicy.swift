@@ -2,11 +2,31 @@ import Foundation
 import LoomCore
 
 enum LoomHostedGlassParkingPolicy {
+    static let attachMargin: CGFloat = 120
+    static let keepMargin: CGFloat = 240
+    static let scrollStep: CGFloat = 40
+
+    enum Step: Equatable { case keep, forget, park, attach }
+
+    static func live(_ e: Element?, blends: Bool, visible: CGRect, frame: () -> CGRect) -> Step {
+        guard let e, !blends else { return .forget }
+        return e.rendered && !isNear(e, visible, margin: keepMargin, frame: frame) ? .park : .keep
+    }
+
+    static func parked(_ e: Element?, visible: CGRect, frame: () -> CGRect) -> Step {
+        guard let e else { return .forget }
+        return e.rendered && isNear(e, visible, margin: attachMargin, frame: frame) ? .attach : .keep
+    }
+
+    private static func isNear(_ e: Element, _ visible: CGRect, margin: CGFloat, frame: () -> CGRect) -> Bool {
+        hostedGlassNear(e, margin: margin) ?? frame().intersects(visible.insetBy(dx: -margin, dy: -margin))
+    }
+
     static func hostedGlassParkable(lazy: Bool, blendingGlassGroupCount: Int) -> Bool {
         lazy && blendingGlassGroupCount == 0
     }
 
-    static func parksHostedGlass(frame: CGRect, visible: CGRect, hosted: Bool, keep: CGFloat, attach: CGFloat) -> Bool {
+    static func parksHostedGlass(frame: CGRect, visible: CGRect, hosted: Bool, keep: CGFloat = keepMargin, attach: CGFloat = attachMargin) -> Bool {
         let margin = hosted ? keep : attach
         return !frame.intersects(visible.insetBy(dx: -margin, dy: -margin))
     }
@@ -38,7 +58,7 @@ enum LoomHostedGlassParkingPolicy {
         scrolls[id] = o
     }
 
-    static func shouldUpdate(visible: CGRect, lastChecked: CGRect?, travel: CGFloat, step: CGFloat) -> Bool {
+    static func shouldUpdate(visible: CGRect, lastChecked: CGRect?, travel: CGFloat, step: CGFloat = scrollStep) -> Bool {
         if let last = lastChecked, last.size == visible.size, travel < step,
            abs(last.minY - visible.minY) < step, abs(last.minX - visible.minX) < step { return false }
         return true

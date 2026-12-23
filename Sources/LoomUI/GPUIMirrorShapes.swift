@@ -1,5 +1,6 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import Foundation
+import LoomCore
 import LoomCoreAnimation
 
 struct GPUIMirrorNode {
@@ -11,7 +12,7 @@ struct GPUIMirrorNode {
     var bounds: CGRect { state.geometry.bounds }
     var rect: CGRect { space.rect(bounds) }
     var radii: GPUIRadii {
-        if kind == .material, case let .glass(_, cornerRadius)? = LoomNativeMaterial(layer) {
+        if kind == .material, case let .glass(cornerRadius)? = layer.hostMaterial {
             return space.radii(cornerRadius, corners: .init(rawValue: 15), size: bounds.size)
         }
         return space.radii(state.cornerRadius, corners: state.maskedCorners, size: bounds.size,
@@ -45,8 +46,7 @@ private func material(_ layer: CALayer) -> (base: CGColor, tint: CGColor?, flat:
         if backdrop.isSettled(theme: theme?.colors["background"], opaque: ancestor.backgroundColor.flatMap { $0.alpha == 1 ? $0 : nil }) { break }
         node = ancestor.superlayer
     }
-    let base = backdrop.color ?? LoomNativeMaterial(layer)?.windowBackground
-    return tinted(layer, over: base ?? LoomNativeMaterial.windowBackground)
+    return tinted(layer, over: backdrop.color ?? layer.hostWindowBackground)
 }
 
 private func tinted(_ layer: CALayer, over base: CGColor) -> (base: CGColor, tint: CGColor?, flat: CGColor) {
@@ -81,15 +81,11 @@ private extension GPUIGlassLook {
 
 private func look(_ layer: CALayer, base: CGColor) -> (GPUIGlassLook, isLinear: Bool)? {
     if let filters = LoomBackdropFilters(layer) {
-        var look = GPUIGlassLook()
-        look.blur = filters.blur ?? look.blur
-        look.chroma = filters.chroma ?? look.chroma
-        look.level = filters.level ?? look.level
-        return (look, true)
+        return (GPUIGlassLook(blur: filters.blur, chroma: filters.saturation, level: filters.brightness), true)
     }
-    if let material = LoomNativeMaterial(layer) {
-        guard material.isWithinWindow else { return nil }
-        return (GPUIGlassLook(GPUIMaterialLook(dark: material.isDark, blursOnly: !material.isGlass, hasSystemGlass: material.isGlass)), false)
+    if let material = layer.hostMaterial {
+        guard let look = GPUIMaterialLook(material, dark: layer.isHostDark) else { return nil }
+        return (GPUIGlassLook(look), false)
     }
     var dark = Renderer.lightness(base) < 0.5, blursOnly = false, hasSystemGlass = false
     let surface = (layer.superlayer as? LoomLayer)?.surface

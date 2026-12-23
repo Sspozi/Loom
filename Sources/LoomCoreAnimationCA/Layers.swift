@@ -88,6 +88,72 @@ open class LoomActionlessLayer: CALayer {
     public override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
+open class LoomActionlessCALayer: CALayer {
+    public override init() { super.init() }
+    public override init(layer: Any) { super.init(layer: layer) }
+    public required init?(coder: NSCoder) { fatalError() }
+    open override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+public final class LoomScrollBend {
+    struct Portal: LoomScrollBendPortal {
+        private let strip = CALayer()
+        private let layer: CALayer
+
+        init(_ type: CALayer.Type, source: CALayer, edge: CALayer) {
+            strip.anchorPoint = CGPoint(x: 0.5, y: 0)
+            strip.masksToBounds = true
+            strip.edgeAntialiasingMask = []
+            layer = type.init()
+            layer.setValue(source, forKey: "sourceLayer")
+            layer.setValue(false, forKey: "hidesSourceLayer")
+            layer.setValue(false, forKey: "matchesPosition")
+            layer.setValue(false, forKey: "matchesTransform")
+            strip.addSublayer(layer)
+            edge.addSublayer(strip)
+        }
+
+        func place(_ layout: LoomScrollBendStrip) {
+            strip.bounds = layout.bounds
+            strip.position = layout.position
+            strip.transform = CATransform3D(layout.transform)
+            layer.frame = layout.portalFrame
+        }
+
+        func disconnect() { layer.setValue(nil, forKey: "sourceLayer") }
+    }
+
+    public let clip = CALayer()
+    public let viewport = CALayer()
+    public let edge = CALayer()
+    private let edgeMask = CAGradientLayer()
+    let strips: LoomScrollBendStrips<Portal>
+
+    public init?(portal type: CALayer.Type?) {
+        guard let type else { return nil }
+        clip.masksToBounds = true
+        clip.addSublayer(viewport)
+        strips = LoomScrollBendStrips { [viewport, edge] in Portal(type, source: viewport, edge: edge) }
+        edgeMask.locations = LoomScrollBendLayout.maskLocations.map { NSNumber(value: $0) }
+        edgeMask.colors = LoomScrollBendLayout.maskAlphas.map { CGColor(gray: 0, alpha: $0) }
+        edgeMask.startPoint = LoomScrollBendLayout.maskStartPoint
+        edgeMask.endPoint = LoomScrollBendLayout.maskEndPoint
+        edge.mask = edgeMask
+    }
+
+    func place(_ layout: LoomScrollBendLayout) {
+        viewport.frame = layout.viewportFrame
+        clip.frame = layout.clipFrame
+        edge.frame = layout.edgeFrame
+        edgeMask.frame = layout.edgeMaskFrame
+    }
+
+    func detach() {
+        clip.removeFromSuperlayer()
+        edge.removeFromSuperlayer()
+    }
+}
+
 private final class StoryRingImageLayer: LoomActionlessLayer {
     override init() {
         super.init()

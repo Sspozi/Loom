@@ -2339,6 +2339,9 @@ struct Codegen {
                 if !rest.contains(where: { $0.label == "color" || $0.label == nil }) { props.append(Prop(.borderColor, .constant("separator"))) }
                 m.args = rest
                 if rest.isEmpty { return }
+            } else if !m.args.isEmpty, !m.args.enumerated().contains(where: { $0.element.label == "width" || ($0.element.label == nil && $0.offset > 0) }),
+                      !props.contains(where: { $0.key == .borderWidth || $0.key == .borderSides }) {
+                props.append(Prop(.borderWidth, .constant(1)))
             }
             try modifierArguments(m, props: &props, scope: scope)
         case "animation", "keyframes", "colorAnimation":

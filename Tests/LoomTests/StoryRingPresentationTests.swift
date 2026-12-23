@@ -1,10 +1,10 @@
+import Foundation
 import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
 import XCTest
-@testable import LoomUI
 
-final class StoryRingPresentationPolicyTests: XCTestCase {
+final class StoryRingPresentationTests: XCTestCase {
     func testLoadingAndUpload() {
         var ring = LoomStoryRing(.null, defaults: LoomStoryRingColors<UInt32> { $0 }, seen: nil) { _ in nil }
         ring.loading = true
@@ -32,13 +32,16 @@ final class StoryRingPresentationPolicyTests: XCTestCase {
     func testFade() {
         let show = StoryRingFade(shows: true, animated: true)
         XCTAssertEqual(show.ringTarget, 0)
+        XCTAssertEqual(show.overlayTarget, 1)
         XCTAssertEqual(show.progress, .show)
         let hide = StoryRingFade(shows: false, animated: true)
         XCTAssertEqual(hide.ringTarget, 1)
+        XCTAssertEqual(hide.overlayTarget, 0)
         XCTAssertEqual(hide.progress, .fadeOut)
-        XCTAssertEqual(hide.track(from: 1, to: 0), LoomScalarTrack(.opacity, .tween(1, 0), duration: 0.2, curve: .easeOut))
+        XCTAssertEqual(hide.track(from: 1, to: 0), LoomScalarTrack(.opacity, .tween(1, 0), duration: StoryRingFade.duration, curve: .easeOut))
         XCTAssertNil(hide.track(from: 0, to: 0))
         XCTAssertEqual(StoryRingFade(shows: false, animated: false).progress, .remove)
+        XCTAssertEqual(StoryRingFade.curve.duration, StoryRingFade.duration)
     }
 
     private let bounds = LoomRect(x: 0, y: 0, width: 64, height: 64)
@@ -76,5 +79,9 @@ final class StoryRingPresentationPolicyTests: XCTestCase {
         overlay.apply(mask(0, copies: LoomStoryRingMotion.copies), at: 3, animated: true, failed: false)
         XCTAssertEqual(overlay.elapsed(at: 3), 0)
         XCTAssertEqual(overlay.end(at: 3, default: 0), 0)
+        overlay.reset()
+        XCTAssertNil(overlay.model)
+        XCTAssertEqual(overlay.elapsed(at: 5), 5)
+        XCTAssertEqual(overlay.end(at: 5, default: 0.4), 0.4)
     }
 }

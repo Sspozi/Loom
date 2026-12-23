@@ -59,6 +59,34 @@ final class FilesTests: XCTestCase {
         for name in ["file", "file.unknown", "pdf", ""] { XCTAssertNil(types.type(forFileName: name), name) }
     }
 
+    func testFileTypesRankCaseSensitiveAndInsensitiveMatchesTogether() throws {
+        try write("""
+        55:text/plain:*.txt
+        50:text/x-cmake:cmakelists.txt
+        50:application/gzip:*.gz
+        50:application/x-compressed-tar:*.tar.gz
+        50:text/x-csrc:*.c
+        50:text/x-c++src:*.C:cs
+        60:text/x-readme:README-*
+        80:application/x-trace:*.TRACE
+        90:application/x-special:*.TRACE:cs
+        50:application/x-core:core:cs
+        50:application/x-core:core
+        """, to: "data/mime/globs2")
+        try write("50:text/x-system-cmake:cmakelists.txt:cs\n", to: "system/mime/globs2")
+        let types = HostFileTypes(databases: [root.path + "/data", root.path + "/system"])
+        XCTAssertEqual(types.type(forFileName: "CMakeLists.txt"), "text/x-cmake")
+        XCTAssertEqual(types.type(forFileName: "cmakelists.txt"), "text/x-cmake")
+        XCTAssertEqual(types.type(forFileName: "backup.TAR.gz"), "application/x-compressed-tar")
+        XCTAssertEqual(types.type(forFileName: "main.C"), "text/x-c++src")
+        XCTAssertEqual(types.type(forFileName: "main.c"), "text/x-csrc")
+        XCTAssertEqual(types.type(forFileName: "readme-guide.txt"), "text/x-readme")
+        XCTAssertEqual(types.type(forFileName: "boot.TRACE"), "application/x-special")
+        XCTAssertEqual(types.type(forFileName: "boot.Trace"), "application/x-trace")
+        XCTAssertEqual(types.type(forFileName: "core"), "application/x-core")
+        XCTAssertNil(types.type(forFileName: "CORE"))
+    }
+
     func testIconsComeFromTheThemeThenItsParentsThenTheFallback() throws {
         try write("""
         [Icon Theme]

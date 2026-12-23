@@ -54,7 +54,7 @@ struct LoomEntranceTrack: Equatable {
             return [grow(from: side.scale ?? 0.2, .spring(.stiff, seconds: duration)), fade(.timed(duration, .side))]
         case "fade", "opacity":
             if side.curve == .spring { return [fade(.spring(.soft, seconds: max(0.001, duration)))] }
-            if side.curve != nil { return [fade(.timed(duration, .side))] }
+            if side.curve != nil || side.duration != nil { return [fade(.timed(duration, .side))] }
             return [fade(curve.map(Motion.curve) ?? .timed(max(0.2, animation), .plain))]
         case "scale", "pop":
             return [grow(from: 0.6, .spring(.loose, seconds: nil)), fade(.timed(0.2, .plain))]

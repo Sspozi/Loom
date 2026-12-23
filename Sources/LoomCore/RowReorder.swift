@@ -25,7 +25,7 @@ public extension Element {
         isLazy ? row.locals.last?.asInt : children.firstIndex { $0 === row }
     }
 
-    func movableRange(around index: Int) -> ClosedRange<Int>? {
+    func movableRange(around index: Int, reach: Int = .max) -> ClosedRange<Int>? {
         if let rows = lazyRows {
             guard index >= 0, index < rowCount, let row = rows[index], row.isMovableRow else { return nil }
             var start = 0, end = rowCount - 1
@@ -39,8 +39,8 @@ public extension Element {
                 if next < headers.count { end = headers[next] - 1 }
             }
             var low = index, high = index
-            while low > start, let row = rows[low - 1], row.isMovableRow { low -= 1 }
-            while high < end, let row = rows[high + 1], row.isMovableRow { high += 1 }
+            while low > start, index - low < reach, let row = rows[low - 1], row.isMovableRow { low -= 1 }
+            while high < end, high - index < reach, let row = rows[high + 1], row.isMovableRow { high += 1 }
             if low > start, rows[low - 1] == nil { low = start }
             if high < end, rows[high + 1] == nil { high = end }
             return low...high
@@ -48,8 +48,8 @@ public extension Element {
         let rows = children
         guard rows.indices.contains(index), rows[index].isMovableRow else { return nil }
         var low = index, high = index
-        while low > 0, rows[low - 1].isMovableRow { low -= 1 }
-        while high < rows.count - 1, rows[high + 1].isMovableRow { high += 1 }
+        while low > 0, index - low < reach, rows[low - 1].isMovableRow { low -= 1 }
+        while high < rows.count - 1, high - index < reach, rows[high + 1].isMovableRow { high += 1 }
         return low...high
     }
 

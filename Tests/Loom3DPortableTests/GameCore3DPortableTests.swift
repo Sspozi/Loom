@@ -174,4 +174,22 @@ final class GameCore3DPortableTests: XCTestCase {
         XCTAssertEqual(SceneColor3D.multiplied(0xFFFF_FFFF, 0x8040_2010), 0x8040_2010)
         XCTAssertEqual(SceneColor3D.multiplied(0xFF80_40FF, 0xFFFF_8080), 0xFF80_2080)
     }
+
+    func testNamedRedColorAndShortHex() {
+        XCTAssertEqual(SceneColor3D.packed(.string("red"), 0), 0xFF4D_48E5)
+        XCTAssertEqual(SceneColor3D.packed(.string("blue"), 0), 0xFFFF_9100)
+        XCTAssertEqual(SceneColor3D.packed(.string("#f0a"), 0), 0xFFAA_00FF)
+        XCTAssertEqual(SceneColor3D.packed(.string("xyz"), 123), 123)
+    }
+
+    func testRayBoxRejectsNonFiniteInputs() {
+        let lo = F3(-1, -1, -1), hi = F3(1, 1, 1)
+        XCTAssertEqual(M3D.rayBox(F3(-3, 0, 0), F3(1, 0, 0), lo, hi), 2)
+        XCTAssertNil(M3D.rayBox(F3(.nan, 0, 0), F3(1, 0, 0), lo, hi))
+        XCTAssertNil(M3D.rayBox(F3(0, .infinity, 0), F3(1, 0, 0), lo, hi))
+        XCTAssertNil(M3D.rayBox(F3(-3, 0, 0), F3(.nan, 0, 0), lo, hi))
+        XCTAssertNil(M3D.rayBox(F3(-3, 0, 0), F3(1, 0, .infinity), lo, hi))
+        XCTAssertNil(M3D.rayBox(F3(-3, 0, 0), F3(1, 0, 0), F3(.nan, -1, -1), hi))
+        XCTAssertNil(M3D.rayBox(F3(-3, 0, 0), F3(1, 0, 0), lo, F3(1, .infinity, 1)))
+    }
 }

@@ -30,8 +30,9 @@ final class Look {
         init(_ e: Element, _ type: Typesetter, width: CGFloat, ink: Ink?) {
             self.width = width
             self.ink = ink
-            content = type.content(e, drawing: true, ink: ink)
-            block = type.block(e, content: content, width: width)
+            let text = type.text(e, drawing: true, ink: ink)
+            content = text.content
+            block = type.block(e, text, width: width)
         }
     }
 
@@ -95,6 +96,7 @@ final class Look {
 
     private static func surface(_ e: Element, _ palette: Palette) -> Surface {
         let s = e.style
+        guard s.ripple == nil else { return .custom }
         guard e.kind != .textField, e.kind != .searchField, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty, s.gradient == .null, s.backdrop == .null,
               s.borderSides == .null, s.dash == .null, s.mask == .null, s.shader == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
         let ink: Ink?

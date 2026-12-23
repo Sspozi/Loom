@@ -101,6 +101,7 @@ final class FieldTests: XCTestCase {
     }
 
     func testFieldEmptiedByItsDocumentShowsItsStart() throws {
+        prepareDesktopText()
         let document = try LoomCompiler.compile("""
         state text = ""
         on clear() { text = "" }
@@ -580,6 +581,36 @@ final class FieldTests: XCTestCase {
             screen.key("backspace", modifiers: 0)
             XCTAssertEqual(caret().maxX, 160 - start, accuracy: 1, options)
         }
+    }
+
+    func testAParagraphStartsAtTheEdgeOfItsLanguageAndTheArrowsFollowIt() throws {
+        try startTextSystem()
+        let document = try LoomCompiler.compile("state note = \"\"\nVStack { TextField(\"Note\", text: $note).lineLimit(4).background(.surface).id(\"note\").frame(width: 160) }")
+        let size = CGSize(width: 200, height: 120), screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "note"))
+        screen.type("שלום\nabc\nמה")
+        screen.frame(size, scale: 1, time: 0.1)
+        let field = try XCTUnwrap(screen.painter.field), element = try XCTUnwrap(field.element)
+        func layout() -> FieldLayout { FieldLayout(element, screen.type, field: field, texts: screen.painter.texts) }
+        func x(_ offset: Int) -> CGFloat { layout().caret(offset).minX }
+        XCTAssertEqual(x(0), 149, accuracy: 1.5)
+        XCTAssertLessThan(x(4), x(1))
+        XCTAssertEqual(x(5), 10, accuracy: 1.5)
+        XCTAssertEqual(x(9), 149, accuracy: 1.5)
+        XCTAssertEqual(field.edit.caret, 11)
+        screen.key("left", modifiers: 0)
+        XCTAssertEqual(field.edit.caret, 11)
+        screen.key("right", modifiers: 0)
+        XCTAssertEqual(field.edit.caret, 10)
+        screen.key("right", modifiers: 1)
+        XCTAssertEqual(field.edit.selection, 9..<10)
+        let selected = try XCTUnwrap(layout().rects(9..<10).first)
+        XCTAssertEqual(selected.minX, x(10), accuracy: 0.6)
+        XCTAssertEqual(selected.maxX, 151, accuracy: 1.5)
+        field.edit.place(6)
+        screen.key("left", modifiers: 0)
+        XCTAssertEqual(field.edit.caret, 5)
     }
 
     func testDraggingAfterADoubleClickSelectsWholeWords() throws {

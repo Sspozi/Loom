@@ -36,11 +36,29 @@ final class LazyRowResources {
     var live: [ObjectIdentifier: Lease] = [:]
     var removals: [ObjectIdentifier: Removal] = [:]
     var ending: [Lease] = []
+    var recycled: [Lease] = []
     var preparing = false
     var retiringBatches = 0
 
+    var awaitsRetirement: Bool { !removals.isEmpty || !recycled.isEmpty }
+
     var isActive: Bool {
-        !bindings.isEmpty || !live.isEmpty || !removals.isEmpty || retiringBatches > 0
+        !bindings.isEmpty || !live.isEmpty || awaitsRetirement || retiringBatches > 0
+    }
+
+    func recycle(_ row: Element) {
+        guard let removal = removals.removeValue(forKey: ObjectIdentifier(row)) else { return }
+        recycled += removal.leases
+    }
+
+    func takeRetiring(_ removed: [Element]) -> [Lease] {
+        var leases: [Lease] = []
+        swap(&leases, &recycled)
+        for root in removed {
+            guard let removal = removals.removeValue(forKey: ObjectIdentifier(root)) else { continue }
+            leases += removal.leases
+        }
+        return leases
     }
 
     func unregister(_ element: Element) {

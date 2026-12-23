@@ -267,6 +267,7 @@ final class PressTests: XCTestCase {
     }
 
     func testAPressOnALinkStartsNoLongPress() throws {
+        prepareDesktopText()
         let document = try LoomCompiler.compile("""
         VStack { Text("[Terms](terms)").markdown().frame(width: 100, height: 40).onLink { emit("link") } }
             .onLongPress { emit("hold") }
@@ -284,6 +285,7 @@ final class PressTests: XCTestCase {
     }
 
     func testClickRequiresTheSameLinkOnPressAndRelease() throws {
+        prepareDesktopText()
         let document = try LoomCompiler.compile("""
         state message = ""
         Text(message).markdown().frame(width: 100, height: 40).onLink { emit("link", url) }
@@ -317,6 +319,7 @@ final class PressTests: XCTestCase {
     }
 
     func testRemovingAPressedLinkReleasesThePressWithoutTappingItsParent() throws {
+        prepareDesktopText()
         let document = try LoomCompiler.compile("""
         state message = "[Terms](terms)"
         VStack { Text(message).markdown().frame(width: 100, height: 40).onLink { emit("link") } }

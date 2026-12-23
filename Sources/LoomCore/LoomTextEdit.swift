@@ -217,8 +217,8 @@ public struct LoomTextEdit: Equatable, Sendable {
     @discardableResult
     public mutating func replace(_ range: Range<Int>? = nil, with raw: String) -> Bool {
         guard let insert = normalizedInput(raw) else { return false }
-        let target = range.map(snapped) ?? marked ?? selection
-        let old = snapshot
+        var target = range.map(snapped) ?? marked ?? selection
+        var old = snapshot
         guard LoomTextFilter.allows(allow, insert) else {
             if let origin, range == nil || target == marked { restore(origin) }
             return false
@@ -233,6 +233,10 @@ public struct LoomTextEdit: Equatable, Sendable {
             anchor = snapped(moved(anchor))
             caret = snapped(moved(caret))
             return true
+        }
+        if let kept = marked, target != kept {
+            target = snapped(unmark(moving: target))
+            old = snapshot
         }
         let made = fitted(insert, target)
         guard marked != nil || !made.isEmpty || insert.isEmpty else { return true }

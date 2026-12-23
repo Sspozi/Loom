@@ -71,4 +71,33 @@ final class EditorPalettePortableTests: XCTestCase {
         XCTAssertEqual(EditorPaletteState.frame(in: CGRect(x: 100, y: 50, width: 2000, height: 1000)),
                        CGRect(x: 820, y: 574, width: 560, height: 400))
     }
+
+    func testMoveWrapsLargeNegativeAndExtremeDeltas() {
+        var pair = EditorPaletteState()
+        pair.setEntries([EditorPaletteEntry(id: "a", title: "A"), EditorPaletteEntry(id: "b", title: "B")])
+        pair.applyFilter("")
+        XCTAssertTrue(pair.move(-3))
+        XCTAssertEqual(pair.selectedIndex, 1)
+        XCTAssertEqual(pair.selection?.id, "b")
+        XCTAssertTrue(pair.move(5))
+        XCTAssertEqual(pair.selectedIndex, 0)
+        XCTAssertEqual(pair.selection?.id, "a")
+        XCTAssertTrue(pair.move(Int.min))
+        XCTAssertTrue((0..<2).contains(pair.selectedIndex))
+        XCTAssertNotNil(pair.selection)
+        XCTAssertTrue(pair.move(Int.max))
+        XCTAssertTrue((0..<2).contains(pair.selectedIndex))
+        XCTAssertNotNil(pair.selection)
+
+        var triple = EditorPaletteState()
+        triple.setEntries([
+            EditorPaletteEntry(id: "a", title: "A"),
+            EditorPaletteEntry(id: "b", title: "B"),
+            EditorPaletteEntry(id: "c", title: "C")
+        ])
+        triple.applyFilter("")
+        XCTAssertTrue(triple.move(-5))
+        XCTAssertEqual(triple.selectedIndex, 1)
+        XCTAssertEqual(triple.selection?.id, "b")
+    }
 }

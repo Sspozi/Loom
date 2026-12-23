@@ -57,6 +57,16 @@ final class DemoArtifactsPortableTests: XCTestCase {
         XCTAssertTrue(trimmed.contains("Showing the first 150 expressions and 100 actions"))
     }
 
+    func testDisassemblySupportsSlicedData() throws {
+        let document = try LoomCompiler.compile("Text(\"a\")")
+        let raw = document.encoded()
+        let expected = DemoArtifacts.disassembly(document, bytes: raw)
+        let offsetTwo = Data([0, 0] + raw)[2...]
+        let offsetSix = Data([0, 0, 0, 0, 0, 0] + raw)[6...]
+        XCTAssertEqual(DemoArtifacts.disassembly(document, bytes: offsetTwo), expected)
+        XCTAssertEqual(DemoArtifacts.disassembly(document, bytes: offsetSix), expected)
+    }
+
     func testFixtureJSONUsesRealDecoderAndRejectsInvalidOrOversizedValues() throws {
         XCTAssertEqual(try DemoArtifacts.value("{\"a\":1,\"b\":[true,null]}"), .record(["a": .int(1), "b": .list([.bool(true), .null])]))
         XCTAssertThrowsError(try DemoArtifacts.value("{\"a\":")) {

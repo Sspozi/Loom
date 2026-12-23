@@ -4,6 +4,12 @@ import LoomAudioPayload
 import LoomUI
 import XCTest
 
+private final class SlowOutput: LoomAudioDevice {
+    var isRendering = false
+    func start() -> Bool { true }
+    func pause() {}
+}
+
 final class AudioMixerTests: XCTestCase {
     private let mixer = LoomAudioMixer(offline: true)
     private lazy var engine = LoomAudioEngine(offline: true, driver: mixer)
@@ -120,6 +126,83 @@ final class AudioMixerTests: XCTestCase {
         XCTAssertLessThanOrEqual(sound.map(abs).max() ?? 2, 1)
         session.close()
         XCTAssertEqual(level(render(0.1).left), 0)
+    }
+
+    private func withSlowOutput(_ body: (SlowOutput, LoomAudioSession) -> Void) {
+        let output = SlowOutput()
+        LoomAudioMixer.makeDevice = { _ in output }
+        defer { LoomAudioMixer.makeDevice = nil }
+        let session = LoomAudioSession(engine: LoomAudioEngine(offline: false, driver: LoomAudioMixer(offline: false)))
+        body(output, session)
+        session.close()
+    }
+
+    private func pass(_ seconds: Double, until done: () -> Bool = { false }) {
+        let end = Date(timeIntervalSinceNow: seconds)
+        while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+    }
+
+    private func playing(_ session: LoomAudioSession) -> [String] {
+        (session.voices + session.decks).filter { $0.player.isPlaying }.compactMap { $0.clip?.name }
+    }
+
+    func testSoundsThatWaitForASlowOutputPlayWhole() {
+        withSlowOutput { output, session in
+            XCTAssertTrue(session.play(tone("shot", seconds: 0.3)))
+            session.playMusic(tone("song", seconds: 0.3), fade: 0, loop: false)
+            pass(0.6)
+            session.reapIdle()
+            output.isRendering = true
+            pass(2) { !playing(session).isEmpty }
+            session.reapIdle()
+            XCTAssertEqual(playing(session), ["shot", "song"])
+            XCTAssertEqual(session.decks[session.deck].began, session.engine.now, accuracy: 0.25)
+            pass(2) {
+                session.reapIdle()
+                return playing(session).isEmpty
+            }
+            XCTAssertEqual(playing(session), [])
+            XCTAssertFalse(session.hasActivity)
+        }
+    }
+
+    func testAPauseDuringTheWaitCountsOnce() {
+        withSlowOutput { output, session in
+            session.play(tone("shot", seconds: 2))
+            pass(0.3)
+            session.setUserPaused(true)
+            pass(0.6)
+            session.setUserPaused(false)
+            pass(0.3)
+            output.isRendering = true
+            pass(2) { !playing(session).isEmpty }
+            XCTAssertEqual(playing(session), ["shot"])
+            XCTAssertEqual(session.voices[0].ends - session.engine.now, 2.05, accuracy: 0.2)
+        }
+    }
+
+    func testALoopStoppedDuringTheWaitEndsWithoutTheOutput() {
+        withSlowOutput { output, session in
+            session.play(tone("engine"), key: "engine", loop: true)
+            pass(0.05)
+            session.stop(key: "engine", fade: 0.1)
+            pass(0.3)
+            session.reapIdle()
+            XCTAssertFalse(session.hasActivity)
+            output.isRendering = true
+            pass(0.1)
+            XCTAssertEqual(playing(session), [])
+        }
+    }
+
+    func testAOneShotIsDroppedWhenTheOutputStaysSilent() {
+        withSlowOutput { _, session in
+            session.play(tone("shot", seconds: 0.1))
+            pass(4) { session.engine.droppedStarts == 1 }
+            XCTAssertEqual(session.engine.droppedStarts, 1)
+            pass(2) { !session.hasActivity }
+            XCTAssertFalse(session.hasActivity)
+        }
     }
 
     func testWithoutADeviceSoundsAreSilentAndLoopsStayWanted() {

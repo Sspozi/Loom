@@ -6,7 +6,9 @@ enum GLTFTextureDecoder {
         #if canImport(ImageIO) && canImport(CoreGraphics)
         return GLTFImageIODecoder.rgba(data, maxDimension: maxDimension, maxSourcePixels: maxSourcePixels)
         #else
-        guard let image = GLTFPNG.rgba([UInt8](data), maxSourcePixels: maxSourcePixels)?.fitted(maxDimension) else { return nil }
+        let bytes = [UInt8](data)
+        let source = GLTFPNG.rgba(bytes, maxSourcePixels: maxSourcePixels) ?? GLTFJPEG.rgba(bytes, maxSourcePixels: maxSourcePixels)
+        guard let image = source?.fitted(maxDimension) else { return nil }
         return ModelPreviewPayload.Texture(width: image.width, height: image.height, pixels: Data(image.pixels))
         #endif
     }
@@ -33,7 +35,9 @@ enum GLTFImageIODecoder {
             kCGImageSourceThumbnailMaxPixelSize: maxDimension,
             kCGImageSourceShouldCacheImmediately: true,
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else { return nil }
+        let isDeepGray = (props[kCGImagePropertyDepth] as? NSNumber)?.intValue == 16 && props[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelGray as String
+        guard let image = isDeepGray ? CGImageSourceCreateImageAtIndex(source, 0, sourceOptions)
+            : CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else { return nil }
         let scale = min(1, Double(maxDimension) / Double(max(image.width, image.height)))
         let width = max(1, min(maxDimension, Int((Double(image.width) * scale).rounded())))
         let height = max(1, min(maxDimension, Int((Double(image.height) * scale).rounded())))

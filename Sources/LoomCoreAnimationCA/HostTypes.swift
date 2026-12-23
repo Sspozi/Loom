@@ -33,6 +33,8 @@ package extension LoomHostWindow {
     func focus(_ host: LoomFocusHost) -> Bool { (self as? NSWindow)?.makeFirstResponder(host.appKitView) ?? false }
 }
 extension CALayer: LoomHostLayer {}
+extension CATransaction: LoomTransactionHost {}
+public typealias LoomLayerTransaction = LoomLayerTransactions<CATransaction>
 
 package protocol LoomSlotField: AnyObject {
     var onScroll: ((NSEvent) -> Void)? { get }
@@ -588,6 +590,21 @@ public final class LoomDeformableShape {
 
 extension CALayer {
     package var isHostFlipped: Bool? { (delegate as? NSView)?.isFlipped }
+    package var isHostDark: Bool { (delegate as? NSView)?.effectiveAppearance.loomIsDark == true }
+
+    package var hostMaterial: LoomNativeMaterial? {
+        if let blur = delegate as? NSVisualEffectView { return .blur(withinWindow: blur.blendingMode == .withinWindow) }
+        if #available(macOS 26.0, *), let glass = delegate as? NSGlassEffectView { return .glass(cornerRadius: glass.cornerRadius) }
+        return nil
+    }
+
+    package var hostWindowBackground: CGColor {
+        var color = NSColor.windowBackgroundColor.cgColor
+        if #available(macOS 11, *), let blur = delegate as? NSVisualEffectView {
+            blur.effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.windowBackgroundColor.cgColor }
+        }
+        return color
+    }
 }
 
 extension LoomFont {

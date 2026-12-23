@@ -14,6 +14,16 @@ final class WaveformLayer: LoomLayer {
         var size: CGSize = .zero
     }
 
+    struct Bars: Hashable {
+        static let masks = LoomImageCache<Bars>(byteLimit: 1 << 20, countLimit: 64)
+
+        let peaks: [CGFloat]
+        let metrics: Metrics
+        let trim: Range<CGFloat>
+        let size: CGSize
+        let scale: CGFloat
+    }
+
     private(set) var drawing = Drawing()
     private var peaksSource: Value = .null
     private(set) var draws = 0
@@ -74,7 +84,8 @@ final class WaveformLayer: LoomLayer {
         let redraw = base != current
         drawing = next
         if redraw {
-            paths = nil
+            (base.outside, base.unplayed, base.played) = (current.outside, current.unplayed, current.played)
+            if base != current { paths = nil }
             setNeedsDisplay()
             playedDirty = true
         }
@@ -92,7 +103,7 @@ final class WaveformLayer: LoomLayer {
             playedContent.contentsScale = contentsScale
             playedContent.setNeedsDisplay()
             if needsDisplay() {
-                coverage = WaveformLayer.coverage(currentPaths().inside, size: bounds.size, scale: contentsScale)
+                coverage = currentCoverage()
                 playedContent.coverage = coverage
                 if coverage != nil { sharedDraws += 1 }
             }
@@ -159,6 +170,14 @@ final class WaveformLayer: LoomLayer {
         let built = WaveformLayer.bars(drawing, height: bounds.height, width: bounds.width)
         paths = built
         return built
+    }
+
+    private func currentCoverage() -> CGImage? {
+        let bars = Bars(peaks: drawing.peaks, metrics: drawing.metrics, trim: drawing.trim, size: bounds.size, scale: contentsScale)
+        if let known = Bars.masks.get(bars) { return known }
+        let made = WaveformLayer.coverage(currentPaths().inside, size: bounds.size, scale: contentsScale)
+        Bars.masks.set(bars, made)
+        return made
     }
 
     override func draw(in ctx: CGContext) {

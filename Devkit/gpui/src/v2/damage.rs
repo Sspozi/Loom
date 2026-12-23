@@ -75,13 +75,15 @@ pub(super) fn between(
     runs: &[Run],
     viewport: Size<DevicePixels>,
 ) -> Damage {
+    if old.reads_below || new.reads_below {
+        return if old.bytes() == new.bytes() { Damage::None } else { Damage::Full };
+    }
     let mut dirty = Dirty {
         viewport,
         rect: None,
     };
     let mut gone = Vec::<Range<usize>>::new();
     let mut fresh = Vec::<Range<usize>>::new();
-    let mut changed = false;
     let end = Run {
         old: old.items.len(),
         new: new.items.len(),
@@ -102,15 +104,14 @@ pub(super) fn between(
         }
         old.items[i..last].iter().for_each(|item| dirty.add(item.world));
         new.items[j..until].iter().for_each(|item| dirty.add(item.world));
-        if i < last {
-            changed = true;
-            if old.casts {
+        if i < last || j < until {
+            if dirty.damage() == Damage::Full {
+                return Damage::Full;
+            }
+            if old.casts && i < last {
                 gone.push(i..last);
             }
-        }
-        if j < until {
-            changed = true;
-            if new.casts {
+            if new.casts && j < until {
                 fresh.push(j..until);
             }
         }
@@ -119,7 +120,9 @@ pub(super) fn between(
             if !stays(old, i, new, j) {
                 dirty.add(old.items[i].world);
                 dirty.add(new.items[j].world);
-                changed = true;
+                if dirty.damage() == Damage::Full {
+                    return Damage::Full;
+                }
                 if old.casts {
                     gone.push(i..i + 1);
                 }
@@ -129,9 +132,6 @@ pub(super) fn between(
             }
         }
         (a, b) = (run.old + run.count, run.new + run.count);
-    }
-    if changed && (old.reads_below || new.reads_below) {
-        return Damage::Full;
     }
     spread_shadows(&mut dirty, old, &gone);
     spread_shadows(&mut dirty, new, &fresh);
@@ -351,6 +351,10 @@ mod tests {
         let prev = concat(&[quad(10., 50., 10., 10., 0xff0000ff), glass.clone()]);
         let curr = concat(&[quad(12., 50., 10., 10., 0xff0000ff), glass]);
         assert_eq!(diff(&prev, &curr, 500, 500, 1.), Damage::Full);
+        assert_eq!(diff(&curr, &curr, 500, 500, 1.), Damage::None);
+        let plain = quad(12., 50., 10., 10., 0xff0000ff);
+        assert_eq!(diff(&curr, &plain, 500, 500, 1.), Damage::Full);
+        assert_eq!(diff(&plain, &curr, 500, 500, 1.), Damage::Full);
     }
 
     #[test]

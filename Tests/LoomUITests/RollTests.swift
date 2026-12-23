@@ -173,6 +173,24 @@ final class RollTests: XCTestCase {
         XCTAssertEqual(a.maxY, b.maxY, accuracy: 1 * scale)
     }
 
+    func testRollingDigitsKeepTheColourOfTheirSpan() throws {
+        let view = try makeView("VStack { Text { Span(\"+ \").color(.red); Span(\"12\").color(.accent) }.font(size: 32).roll(pending: true, at: 0) }")
+        let layer = try text(view)
+        XCTAssertNotNil(layer.roll)
+        let box = try XCTUnwrap(layer.box)
+        let source = LoomCoreTextBackend.DigitSource(box: box, line: box.lines[0], color: layer.color)
+        func colors(_ line: CTLine) -> [CGColor?] {
+            (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).map { run in
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                XCTAssertNil(attributes[NSAttributedString.Key.foregroundColor.rawValue])
+                return LoomCoreTextBackend.foregroundColor(attributes)
+            }
+        }
+        let theme = view.theme
+        XCTAssertEqual(colors(source.excluding([2, 3])), [theme.colors["red"], .clear])
+        for line in source.variants(at: 2, through: 9).lines { XCTAssertEqual(colors(line), [theme.colors["accent"]]) }
+    }
+
     func testMorphMatchesCounterLayerAcrossDistancesAndClamps() {
         let height: CGFloat = 20
         let distances: [CGFloat] = [-2.5, -1, -0.5, 0, 0.5, 1, 2.5]

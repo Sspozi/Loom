@@ -54,11 +54,7 @@ extension Screen {
         if nested.values.contains(where: { $0.lift() }) { return true }
         let pages = Array(pageSwipes.keys), still = glideOwner != nil && reducesMotion
         for id in pages { settlePage(id) }
-        #if os(macOS)
-        if !pages.isEmpty { scrollRouter.claim(at: clock.now) }
-        #else
         scrollRouter.reset()
-        #endif
         if still { glideOwner = nil }
         return still || !pages.isEmpty
     }

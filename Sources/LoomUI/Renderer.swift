@@ -69,9 +69,6 @@ final class Renderer {
     private(set) var createdLayers = 0
     var hostedPlaybackChecks = 0
     var hostedPlaybackSkips = 0
-    var lastHostedPlaybackVisible: CGRect?
-    var lastHostedPlaybackGeneration = -1
-    var lastHostedPlaybackBackground = false
     var counters = LoomRenderCounters()
     static var skipsUnchangedRevisits = true
     static var skipsCoveredGridWalks = true
@@ -345,6 +342,9 @@ final class Renderer {
     private var retiringHosts: [ObjectIdentifier: [LoomLayer]] = [:]
     let dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
     let activeHosts = NSHashTable<LoomLayer>.weakObjects()
+    var activeSlack: HostedPlaybackSlack?
+    var idleSlack: HostedPlaybackSlack?
+    var unplacedHosts: [LoomLayer] = []
     let motionHosts = NSHashTable<LoomLayer>.weakObjects()
     var layerHostShown = false
     let viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
@@ -379,6 +379,7 @@ final class Renderer {
     func removePlayingHost(_ l: LoomLayer) {
         guard let i = l.playingHostIndex else { return }
         l.playingHostIndex = nil
+        if !unplacedHosts.isEmpty { unplacedHosts.removeAll { $0 === l } }
         let last = playingHosts.removeLast()
         guard last !== l else { return }
         playingHosts[i] = last

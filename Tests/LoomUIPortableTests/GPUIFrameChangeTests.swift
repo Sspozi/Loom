@@ -6,10 +6,14 @@ private final class Screen: GPUIRecordWriter {
     let last: [Int]
     private(set) var shown: [Int] = []
     private(set) var drawn: [Int] = []
+    private(set) var kept: [Range<Int>] = []
 
     init(_ last: [Int]) { self.last = last }
 
-    func keep(_ range: Range<Int>) { shown += last[range] }
+    func keep(_ range: Range<Int>) {
+        kept.append(range)
+        shown += last[range]
+    }
 
     func draw(_ record: Int) {
         shown.append(record)
@@ -70,6 +74,18 @@ final class GPUIFrameChangeTests: XCTestCase {
         XCTAssertEqual(drawn([7, 8, 1, 2], over: last, repeating: [(0, 6 ..< 8), (2, 0 ..< 2)]), [])
         XCTAssertEqual(drawn([3, 4, 9, 7, 8], over: last, repeating: [(0, 2 ..< 4)]), [9])
         XCTAssertEqual(drawn([1, 2, 1, 2, 1], over: last, repeating: [(0, 0 ..< 2), (2, 0 ..< 2)]), [1])
+    }
+
+    func testEqualLengthGapsKeepContiguousMatchesAtTheOldOffsets() {
+        let screen = Screen([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        var repeats = GPUIRepeats()
+        repeats.append((0, 1 ..< 3))
+        repeats.append((7, 8 ..< 10))
+        let records = [1, 2, 30, 4, 5, 6, 70, 8, 9]
+        repeats.write(records, over: screen.last, to: screen)
+        XCTAssertEqual(screen.shown, records)
+        XCTAssertEqual(screen.drawn, [30, 70])
+        XCTAssertEqual(screen.kept, [1 ..< 3, 4 ..< 7, 8 ..< 10])
     }
 
     func testRecordsThatChangedAfterARepeatAreCompared() {

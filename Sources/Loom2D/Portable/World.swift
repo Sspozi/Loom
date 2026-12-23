@@ -386,6 +386,7 @@ public final class P2World {
             states.append(st)
         }
         bodyCount += 1
+        if st.flags & BodyFlags.awake != 0 { awakeBodyCount += 1 }
         return id
     }
 
@@ -418,6 +419,7 @@ public final class P2World {
             s = next
         }
         sims[body].firstShape = -1
+        if states[body].flags & BodyFlags.awake != 0 { awakeBodyCount = max(0, awakeBodyCount - 1) }
         states[body].flags = 0
         freeBodies.append(body)
         bodyCount -= 1
@@ -551,6 +553,7 @@ public final class P2World {
 
     public func sleep(_ body: Int32) {
         guard isValid(body), sims[body].type != .static else { return }
+        if states[body].flags & BodyFlags.awake != 0 { awakeBodyCount = max(0, awakeBodyCount - 1) }
         states[body].flags &= ~BodyFlags.awake
         states[body].v = .zero
         states[body].w = 0

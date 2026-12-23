@@ -285,9 +285,9 @@ final class AudioSharedEngineTests: XCTestCase {
     }
 
     func testALoopWhoseEngineStopsBeforeTheFirstRenderStartsLater() {
-        engine.engine.pause()
+        engine.driver.pause()
         XCTAssertTrue(first.play(tone(0.5), loop: true))
-        engine.engine.pause()
+        engine.driver.pause()
         XCTAssertTrue(wait(3) { self.first.voices.contains { $0.active && $0.player.isPlaying } })
         XCTAssertTrue(engine.isRunning)
     }

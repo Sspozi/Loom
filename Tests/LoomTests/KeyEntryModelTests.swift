@@ -29,6 +29,13 @@ final class KeyEntryModelTests: XCTestCase {
         XCTAssertEqual(entry("", 0, 0).selected, "")
     }
 
+    func testARangeWithTheLargestLengthEndsAtTheEndOfTheText() {
+        let text = entry("12.5", 0, 0)
+        XCTAssertEqual(text.characterRange(NSRange(location: 1, length: Int.max)), 1..<4)
+        XCTAssertEqual(text.characterRange(NSRange(location: Int.max, length: Int.max)), 4..<4)
+        XCTAssertEqual(text.characterRange(NSRange(location: -2, length: Int.min)), 0..<0)
+    }
+
     func testARangeInsideACharacterFallsBackToTheEndsOfTheText() {
         let text = entry("🙂🙂", 0, 0)
         XCTAssertEqual(text.characterRange(NSRange(location: 1, length: 1)), 0..<1)

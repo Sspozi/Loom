@@ -213,13 +213,18 @@ impl List {
     pub fn link(&mut self, viewport: Size<DevicePixels>, scale: f32) -> Result<()> {
         let mut stack = std::mem::take(&mut self.stack);
         stack.clear();
-        let result = self.link_with_stack(viewport, scale, &mut stack);
+        self.reads_below = self.items.iter().any(|item| matches!(item.op, 69 | 72));
+        let result = if self.reads_below {
+            self.link_with_stack::<false>(viewport, scale, &mut stack)
+        } else {
+            self.link_with_stack::<true>(viewport, scale, &mut stack)
+        };
         stack.clear();
         self.stack = stack;
         result
     }
 
-    fn link_with_stack(
+    fn link_with_stack<const TRACK_BOUNDS: bool>(
         &mut self,
         viewport: Size<DevicePixels>,
         scale: f32,
@@ -229,7 +234,7 @@ impl List {
             matrix: Transform::from_scale(scale, scale),
             clip: Some([0., 0., viewport.width.0 as f32, viewport.height.0 as f32]),
         };
-        (self.casts, self.reads_below) = (false, false);
+        self.casts = false;
         for n in 0..self.items.len() {
             let op = self.items[n].op;
             let m = space.matrix;
@@ -240,6 +245,10 @@ impl List {
                     outer: space,
                     bounds: None,
                 });
+                self.items[n].split = 0;
+                if !TRACK_BOUNDS {
+                    continue;
+                }
                 let p = self.payload(n);
                 match op {
                     7 => {
@@ -256,10 +265,8 @@ impl List {
                         space.clip = space.clip.map(|clip| dilate(clip, reach.ceil() + 4.));
                         self.casts = true;
                     }
-                    72 => self.reads_below = true,
                     _ => {}
                 }
-                self.items[n].split = 0;
                 continue;
             }
             if op == 67 {
@@ -281,6 +288,11 @@ impl List {
                     },
                     "unbalanced group"
                 );
+                self.items[open.start].end = n;
+                self.items[n].end = n;
+                if !TRACK_BOUNDS {
+                    continue;
+                }
                 let mut bounds = open.bounds;
                 if op == 71
                     && let Some(content) = bounds
@@ -301,9 +313,7 @@ impl List {
                 if op == 68 {
                     self.items[split].world = bounds;
                 }
-                self.items[open.start].end = n;
                 self.items[open.start].world = bounds;
-                self.items[n].end = n;
                 self.items[n].world = bounds;
                 if let Some(parent) = stack.last_mut() {
                     parent.bounds = union(parent.bounds, bounds);
@@ -311,9 +321,11 @@ impl List {
                 space = open.outer;
                 continue;
             }
-            self.reads_below |= op == 69;
             let item = &mut self.items[n];
             item.end = n;
+            if !TRACK_BOUNDS {
+                continue;
+            }
             item.world = item
                 .local
                 .and_then(|area| map(m, area))
@@ -358,6 +370,34 @@ mod tests {
             out.extend_from_slice(&word.to_le_bytes());
         }
         out
+    }
+
+    #[test]
+    fn kept_blends_still_link_and_validate_mask_groups() {
+        let viewport = size(DevicePixels(64), DevicePixels(64));
+        let mut original = List::default();
+        for op in [72, 66, 67, 68, 73] {
+            original.push(op, &raw(op, &[]), None, None, None, None).unwrap();
+        }
+        original.link(viewport, 1.).unwrap();
+        let mut next = List::default();
+        next.keep(&original, 0, 5).unwrap();
+        next.link(viewport, 2.).unwrap();
+        assert!(next.reads_below);
+        assert_eq!(next.items[0].end, 4);
+        assert_eq!(next.items[1].split, 2);
+        assert_eq!(next.items[1].end, 3);
+
+        next.clear();
+        next.keep(&original, 1, 3).unwrap();
+        next.link(viewport, 1.).unwrap();
+        assert!(!next.reads_below);
+        assert_eq!(next.items[0].split, 1);
+
+        next.clear();
+        next.keep(&original, 0, 2).unwrap();
+        next.keep(&original, 3, 2).unwrap();
+        assert!(next.link(viewport, 1.).is_err());
     }
 
     #[test]

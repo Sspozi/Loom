@@ -35,24 +35,34 @@ struct GPUIRepeats {
     func write<Writer: GPUIRecordWriter>(_ records: [Writer.Record], over last: [Writer.Record], to writer: Writer) {
         var next = 0, known = 0
         for span in spans {
-            Self.write(records[next ..< span.start], over: last[known ..< max(known, span.range.lowerBound)], to: writer)
+            if next < span.start {
+                Self.write(records[next ..< span.start], over: last[known ..< max(known, span.range.lowerBound)], to: writer)
+            }
             writer.keep(span.range)
             next = span.start + span.range.count
             known = span.range.upperBound
         }
-        Self.write(records[next...], over: last[known...], to: writer)
+        if next < records.count { Self.write(records[next...], over: last[known...], to: writer) }
     }
 
     private static func write<Writer: GPUIRecordWriter>(_ records: ArraySlice<Writer.Record>, over last: ArraySlice<Writer.Record>, to writer: Writer) {
+        if records.count == last.count {
+            var start = last.startIndex
+            for index in records.indices {
+                let known = last.startIndex + (index - records.startIndex)
+                if records[index] != last[known] {
+                    if start < known { writer.keep(start ..< known) }
+                    writer.draw(records[index])
+                    start = known + 1
+                }
+            }
+            if start < last.endIndex { writer.keep(start ..< last.endIndex) }
+            return
+        }
         let change = GPUIListChange(from: last, to: records)
         writer.keep(last.startIndex ..< last.startIndex + change.head)
-        for offset in change.head ..< records.count - change.tail {
-            let index = records.startIndex + offset, known = last.startIndex + offset
-            if records.count == last.count, records[index] == last[known] {
-                writer.keep(known ..< known + 1)
-            } else {
-                writer.draw(records[index])
-            }
+        for index in records.startIndex + change.head ..< records.endIndex - change.tail {
+            writer.draw(records[index])
         }
         writer.keep(last.endIndex - change.tail ..< last.endIndex)
     }

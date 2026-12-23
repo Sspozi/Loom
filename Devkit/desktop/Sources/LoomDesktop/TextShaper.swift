@@ -24,11 +24,37 @@ final class HostTextShaper: LoomTextShaper {
         }
     }
 
+    struct ParagraphCache {
+        private let byteLimit: Int
+        private var bytes = 0
+        private(set) var known: [Paragraph: [LoomGlyphCluster]] = [:]
+        private(set) var kept: [Paragraph: [LoomGlyphCluster]] = [:]
+
+        init(byteLimit: Int = 4 * 1024 * 1024) {
+            self.byteLimit = byteLimit
+        }
+
+        mutating func clusters(for key: Paragraph, remember: Bool, make: () -> [LoomGlyphCluster]) -> [LoomGlyphCluster] {
+            if let made = known[key] { return made }
+            let made = kept[key] ?? make()
+            guard remember else { return made }
+            let cost = key.text.utf8.count + made.count * MemoryLayout<LoomGlyphCluster>.stride
+            guard cost <= byteLimit else { return made }
+            if known.count >= HostTextShaper.capacity || bytes > byteLimit - cost {
+                kept = known
+                known = [:]
+                bytes = 0
+            }
+            known[key] = made
+            bytes += cost
+            return made
+        }
+    }
+
     private var cuts: [Cut] = []
     private var metrics: [Metrics] = []
     private var indices: [Cut: Int] = [:]
-    private(set) var known: [Paragraph: [LoomGlyphCluster]] = [:]
-    private var kept: [Paragraph: [LoomGlyphCluster]] = [:]
+    private(set) var paragraphs = ParagraphCache()
     private var remembers = true
     static let capacity = 1024
 
@@ -67,15 +93,16 @@ final class HostTextShaper: LoomTextShaper {
     }
 
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+        guard !text.isEmpty else { return [] }
         let kern = Double(style.kern)
-        if !text.utf8.contains(0x0A) {
-            return paragraph(Paragraph(text: text, face: style.face, kern: kern))
-        }
-        let length = text.utf16.count
+        let key = Paragraph(text: text, face: style.face, kern: kern)
+        if let made = paragraphs.known[key] { return made }
+        let bytes = text.utf8
+        var start = bytes.startIndex
         var result: [LoomGlyphCluster] = []
         var location = 0
-        for part in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let string = String(part)
+        func appendLine(through end: String.Index) {
+            let string = String(text[start..<end])
             let shaped = paragraph(Paragraph(text: string, face: style.face, kern: kern))
             if location == 0 {
                 result = shaped
@@ -86,12 +113,19 @@ final class HostTextShaper: LoomTextShaper {
                 }
             }
             location += string.utf16.count
-            if location < length {
-                let space = paragraph(Paragraph(text: " ", face: style.face, kern: kern)).first?.advance ?? 0
-                result.append(LoomGlyphCluster(range: NSRange(location: location, length: 1), advance: space))
-            }
-            location += 1
         }
+        var cursor = start
+        while let newline = bytes[cursor...].firstIndex(of: 0x0A) {
+            cursor = bytes.index(after: newline)
+            if newline != start && bytes[bytes.index(before: newline)] == 0x0D { continue }
+            appendLine(through: newline)
+            let space = paragraph(Paragraph(text: " ", face: style.face, kern: kern)).first?.advance ?? 0
+            result.append(LoomGlyphCluster(range: NSRange(location: location, length: 1), advance: space))
+            location += 1
+            start = cursor
+        }
+        if start == bytes.startIndex { return paragraph(key) }
+        appendLine(through: text.endIndex)
         return result
     }
 
@@ -103,15 +137,7 @@ final class HostTextShaper: LoomTextShaper {
 
     private func paragraph(_ key: Paragraph) -> [LoomGlyphCluster] {
         guard !key.text.isEmpty else { return [] }
-        if let made = known[key] { return made }
-        let made = kept[key] ?? shape(key)
-        guard remembers else { return made }
-        if known.count >= Self.capacity {
-            kept = known
-            known = [:]
-        }
-        known[key] = made
-        return made
+        return paragraphs.clusters(for: key, remember: remembers) { shape(key) }
     }
 
     private func shape(_ key: Paragraph) -> [LoomGlyphCluster] {

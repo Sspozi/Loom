@@ -1,5 +1,4 @@
 import Foundation
-import LoomGeometry
 
 public enum LoomRippleGeometry {
     public static let growDuration: Double = 0.65

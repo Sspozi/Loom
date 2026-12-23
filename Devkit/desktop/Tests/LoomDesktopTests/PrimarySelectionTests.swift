@@ -37,6 +37,7 @@ final class PrimarySelectionTests: XCTestCase {
     private let left = CGPoint(x: 3, y: 20), right = CGPoint(x: 290, y: 20)
 
     func testAMouseSelectionInAFieldIsOffered() throws {
+        prepareDesktopText()
         let screen = try open(field)
         press(screen, right)
         XCTAssertEqual(offered, [])
@@ -51,6 +52,7 @@ final class PrimarySelectionTests: XCTestCase {
     }
 
     func testAMouseSelectionInTextIsOffered() throws {
+        prepareDesktopText()
         let screen = try open("Text(shown).selectable().frame(width: 300, height: 40, alignment: .leading)")
         press(screen, CGPoint(x: 3, y: 20))
         XCTAssertEqual(offered, [])
@@ -80,6 +82,7 @@ final class PrimarySelectionTests: XCTestCase {
     }
 
     func testAMiddleClickPastesAtThePointer() throws {
+        prepareDesktopText()
         let screen = try open(field)
         var session: UInt32?
         screen.onFieldSync = { field, _ in session = field?.session }

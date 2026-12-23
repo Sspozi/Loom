@@ -28,12 +28,13 @@ struct PanelPlacement {
     init(size: CGSize, panelWidth: Float, frame: CGRect, viewProj: M4, world: M4, centre: F3, eye: F3,
          shown: Bool, panelDepth: UInt8, panelMode: UInt8, occluded: (F3, Float) -> Bool) {
         matrix = Self.panelMatrix(size: size, panelWidth: panelWidth, frame: frame, viewProj: viewProj, world: world)
-        let units = Self.units(panelWidth: panelWidth, width: frame.width)
+        let units = Self.units(panelWidth: panelWidth, width: max(1, frame.width))
         let corners = viewProj * world
         let hw = Float(frame.width) / 2 * units, hh = Float(frame.height) / 2 * units
         var inView = shown && size.width > 0 && size.height > 0
-        for (x, y) in [(-hw, -hh), (hw, -hh), (-hw, hh), (hw, hh)] where (corners * F4(x, y, 0, 1)).w <= 1e-3 {
-            inView = false
+        for (x, y) in [(-hw, -hh), (hw, -hh), (-hw, hh), (hw, hh)] {
+            let w = (corners * F4(x, y, 0, 1)).w
+            if !(w > 1e-3) { inView = false }
         }
         visible = inView
         let distance = simd_length(centre - eye)

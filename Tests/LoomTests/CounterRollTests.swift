@@ -28,11 +28,47 @@ final class CounterRollTests: XCTestCase {
         XCTAssertEqual(LoomCounterText.numericValue(LoomCounterText.segments("COVID-19", count: "19")), 19)
     }
 
+    func testACountThatEndsInNULLeavesTheTextWhole() {
+        XCTAssertEqual(LoomCounterText.segments("5 й", count: "й\0").map(\.text), ["5 й"])
+        XCTAssertEqual(LoomCounterText.segments("5 й\0!", count: "й\0").map(\.text), ["5 ", "й", "\0", "!"])
+    }
+
     func testDirectionComparesDecimalValues() {
         for (smaller, larger) in [("9.5", "10"), ("$9.99", "$10.5"), ("1.25K", "2K"), ("0.125", "0.5"), ("9,5", "10"), ("999", "1.000"), ("999.5", "1,000")] {
             XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
             XCTAssertFalse(grows(larger, smaller), "\(larger) -> \(smaller)")
         }
+    }
+
+    func testAMinusBeforeACurrencySymbolWithLettersOrSpacesMakesTheAmountNegative() {
+        for (smaller, larger) in [("-R$\u{A0}6,00", "-R$\u{A0}5,00"), ("-R$ 6,00", "-R$ 5,00"), ("-\u{20AA} 6.00", "-\u{20AA} 5.00"), ("-HK$6.00", "-HK$5.00"),
+                                  ("-kr 6,00", "-kr 5,00"), ("-CHF 6.00", "-CHF 5.00"), ("-CA$6.00", "-CA$5.00"), ("\u{2212}Rs. 6", "\u{2212}Rs. 5"),
+                                  ("-%6", "-%5"), ("\u{200E}-\u{200E}6", "\u{200E}-\u{200E}5"), ("Balance: -R$ 6", "Balance: -R$ 5"), ("-$6.00", "-$5.00")] {
+            XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
+            XCTAssertFalse(grows(larger, smaller), "\(larger) -> \(smaller)")
+        }
+        for (text, count) in [("COVID-19", "19"), ("Wi-Fi 6", "6"), ("Unread - 5", "5"), ("Mon - Fri 5", "5"), ("pre-tax R$ 5", "5"), ("R$ 5", "5")] {
+            XCTAssertEqual(LoomCounterText.numericValue(LoomCounterText.segments(text, count: count)), Int(count), text)
+            XCTAssertEqual(LoomCounterText.numericValue(LoomCounterText.segments(text, count: text)), Int(count), text)
+        }
+    }
+
+    func testAThirdDecimalAfterAGroupedNumberIsStillADecimal() {
+        for (smaller, larger) in [("1,234.567", "1,234.6"), ("1.234,567", "1.234,6"), ("1\u{A0}234,567", "1\u{A0}234,6"), ("1\u{202F}234,567", "1\u{202F}235"),
+                                  ("1'234.567", "1'234.6"), ("12,34,567.125", "12,34,567.5"), ("1,234.567", "1,235"), ("$1,234.567", "$1,234.6"),
+                                  ("1,234", "1,234.567"), ("999", "1.000"), ("1,234", "1,235"), ("1.234.567", "1.234.568")] {
+            XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
+            XCTAssertFalse(grows(larger, smaller), "\(larger) -> \(smaller)")
+        }
+    }
+
+    func testDirectionFollowsTheUnitOfACompactCount() {
+        for (smaller, larger) in [("999", "1K"), ("999.9K", "1M"), ("999,9K", "1M"), ("9999", "10.0K"), ("999.9M", "1B"), ("999B", "1.1T"), ("1.5K", "1M"), ("\u{2212}1M", "\u{2212}999K"), ("2K", "3K")] {
+            XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
+            XCTAssertFalse(grows(larger, smaller), "\(larger) -> \(smaller)")
+        }
+        XCTAssertTrue(LoomCounterText.isNondecreasing(from: LoomCounterText.segments("999 views", count: "999"), to: LoomCounterText.segments("1K views", count: "1K")))
+        XCTAssertFalse(LoomCounterText.isNondecreasing(from: LoomCounterText.segments("1K views", count: "1K"), to: LoomCounterText.segments("999 views", count: "999")))
     }
 
     func testLocalizedCountsKeepTheirGlyphsAndRollLikeASCIIDigits() throws {

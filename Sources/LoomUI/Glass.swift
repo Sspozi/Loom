@@ -444,7 +444,7 @@ extension Renderer {
         }
         let material = LoomLegacyGlassMaterial(v, cornerRadius: e.style.cornerRadius, themeIsDark: theme.isDark)
         var tint = material.tint.map { Renderer.glassTint($0, theme: theme) } ?? theme.color(ColorRef(.string("card")), default: "card")
-        if let alpha = material.tintAlpha { tint = tint.copy(alpha: alpha) ?? tint }
+        if let alpha = material.tintAlpha { tint = LoomTheme.faded(tint, to: alpha) }
         let srgb = tint.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil) ?? tint
         let border = LoomTheme.rgb(material.border.rgb, material.border.alpha)
         let key = material.key(tintComponents: srgb.components ?? [], shaped: !e.style.pathData.isEmpty)
@@ -468,9 +468,6 @@ extension Renderer {
     }
 
     static var lazyHostedGlass = ProcessInfo.processInfo.environment["TG_LOOM_LAZY_GLASS"] == "1"
-    static let hostedGlassAttach: CGFloat = 120
-    static let hostedGlassKeep: CGFloat = 240
-    static let hostedGlassStep: CGFloat = 40
 
     var tracksHostedGlass: Bool { parkedHostedGlass.count > 0 || liveHostedGlass.count > 0 }
 
@@ -478,8 +475,7 @@ extension Renderer {
 
     private func parksHostedGlass(_ l: LoomLayer, _ e: Element) -> Bool {
         guard let v = glassVisible, hostedGlassParkable else { return false }
-        guard LoomHostedGlassParkingPolicy.parksHostedGlass(frame: e.frame, visible: v, hosted: l.surface?.hostedGlass != nil,
-                                                           keep: Renderer.hostedGlassKeep, attach: Renderer.hostedGlassAttach) else { return false }
+        guard LoomHostedGlassParkingPolicy.parksHostedGlass(frame: e.frame, visible: v, hosted: l.surface?.hostedGlass != nil) else { return false }
         parkHostedGlass(l, e)
         return true
     }
@@ -493,47 +489,43 @@ extension Renderer {
         parkedHostedGlass.setObject(e, forKey: l)
     }
 
-    private func hostedGlassNear(_ l: LoomLayer, _ e: Element, _ visible: CGRect, margin: CGFloat) -> Bool {
-        if let near = LoomHostedGlassParkingPolicy.hostedGlassNear(e, margin: margin) { return near }
-        return l.convert(l.bounds, to: root).intersects(visible.insetBy(dx: -margin, dy: -margin))
-    }
-
     func noteHostedGlassScroll(_ e: Element) {
         LoomHostedGlassParkingPolicy.noteHostedGlassScroll(e, scrolls: &hostedGlassScrolls, travel: &hostedGlassTravel)
     }
 
     func updateHostedGlass(visible: CGRect) {
         guard hostedGlassParkable else { return }
-        guard LoomHostedGlassParkingPolicy.shouldUpdate(visible: visible, lastChecked: hostedGlassChecked,
-                                                       travel: hostedGlassTravel, step: Renderer.hostedGlassStep) else { return }
+        guard LoomHostedGlassParkingPolicy.shouldUpdate(visible: visible, lastChecked: hostedGlassChecked, travel: hostedGlassTravel) else { return }
         hostedGlassChecked = visible
         hostedGlassTravel = 0
         if liveHostedGlass.count > 0, let live = liveHostedGlass.keyEnumerator().allObjects as? [LoomLayer] {
             for l in live {
-                guard let e = liveHostedGlass.object(forKey: l), e.renderObject === l, let slot = l.surface?.hostedGlass, slot.group?.owner?.blends != true else {
-                    liveHostedGlass.removeObject(forKey: l)
-                    continue
-                }
-                guard e.rendered, !hostedGlassNear(l, e, visible, margin: Renderer.hostedGlassKeep) else { continue }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                parkHostedGlass(l, e)
-                CATransaction.commit()
+                let slot = l.surface?.hostedGlass
+                let e = slot == nil ? nil : hostedGlassOwner(of: l, in: liveHostedGlass)
+                let step = LoomHostedGlassParkingPolicy.live(e, blends: slot?.group?.owner?.blends == true, visible: visible) { l.convert(l.bounds, to: root) }
+                applyHostedGlassStep(step, l, e, in: liveHostedGlass)
             }
         }
         guard parkedHostedGlass.count > 0, let layers = parkedHostedGlass.keyEnumerator().allObjects as? [LoomLayer] else { return }
         for l in layers {
-            guard let e = parkedHostedGlass.object(forKey: l), e.renderObject === l else {
-                parkedHostedGlass.removeObject(forKey: l)
-                continue
-            }
-            guard e.rendered, hostedGlassNear(l, e, visible, margin: Renderer.hostedGlassAttach) else { continue }
-            parkedHostedGlass.removeObject(forKey: l)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            applyGlass(l, e)
-            CATransaction.commit()
+            let e = hostedGlassOwner(of: l, in: parkedHostedGlass)
+            let step = LoomHostedGlassParkingPolicy.parked(e, visible: visible) { l.convert(l.bounds, to: root) }
+            applyHostedGlassStep(step, l, e, in: parkedHostedGlass)
         }
+    }
+
+    private func hostedGlassOwner(of l: LoomLayer, in table: NSMapTable<LoomLayer, Element>) -> Element? {
+        table.object(forKey: l).flatMap { $0.renderObject === l ? $0 : nil }
+    }
+
+    private func applyHostedGlassStep(_ step: LoomHostedGlassParkingPolicy.Step, _ l: LoomLayer, _ e: Element?, in table: NSMapTable<LoomLayer, Element>) {
+        guard step != .keep else { return }
+        if step != .park { table.removeObject(forKey: l) }
+        guard step != .forget, let e else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if step == .park { parkHostedGlass(l, e) } else { applyGlass(l, e) }
+        CATransaction.commit()
     }
 
     func recycleGlass(_ g: LoomGlass) {

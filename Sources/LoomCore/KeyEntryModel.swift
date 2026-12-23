@@ -39,7 +39,9 @@ public struct LoomKeyEntry: Equatable {
     public func characterRange(_ range: NSRange) -> Range<Int> {
         let utf16 = text.utf16
         let lower = min(max(0, range.location), utf16.count)
-        let upper = min(max(lower, range.location + range.length), utf16.count)
+        let sum = range.location.addingReportingOverflow(range.length)
+        let last = sum.overflow ? (range.length > 0 ? Int.max : Int.min) : sum.partialValue
+        let upper = min(max(lower, last), utf16.count)
         let start = utf16.index(utf16.startIndex, offsetBy: lower), end = utf16.index(utf16.startIndex, offsetBy: upper)
         let from = text.distance(from: text.startIndex, to: start.samePosition(in: text) ?? text.startIndex)
         let to = text.distance(from: text.startIndex, to: end.samePosition(in: text) ?? text.endIndex)

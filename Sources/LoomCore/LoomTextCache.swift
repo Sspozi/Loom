@@ -105,6 +105,41 @@ struct LoomSearch {
         private var bytes = 0
         private var lastItems: [Value] = []
         private var generation: UInt64 = 0
+        private var lastUniqueQuery = ""
+        private var rawByteMisses: [UInt64] = []
+
+        private func prepareQuery(_ query: String, count: Int, sameSource: Bool) -> Bool {
+            let unique = LoomText.hasOneSpelling(query.utf8)
+            if !unique || !sameSource || !query.utf8.starts(with: lastUniqueQuery.utf8) {
+                rawByteMisses = Array(repeating: 0, count: (count + 63) / 64)
+            }
+            lastUniqueQuery = unique ? query : ""
+            return unique
+        }
+
+        private func containsAndRecordRawMiss(_ text: String, _ query: String, unique: Bool, at index: Int) -> Bool {
+            guard unique else { return LoomText.contains(text, query) }
+            let word = index >> 6
+            let bit = UInt64(1) << (index & 63)
+            if rawByteMisses[word] & bit != 0 { return false }
+            if #available(macOS 26, *) {
+                let bytes = text.utf8.span
+                let needle = query.utf8.span
+                guard let at = LoomText.find(bytes, needle) else {
+                    rawByteMisses[word] |= bit
+                    return false
+                }
+                if LoomText.isBoundary(bytes, before: at),
+                   LoomText.isBoundary(bytes, after: at + needle.count) { return true }
+            } else {
+                guard let at = LoomText.find(text.utf8, query.utf8) else {
+                    rawByteMisses[word] |= bit
+                    return false
+                }
+                if LoomText.wholeMatch(in: text, at: at, length: query.utf8.count) { return true }
+            }
+            return text.contains(query)
+        }
 
         private func cellValue(_ text: String, at index: Int, lowercased: Bool) -> (text: String, cost: Int)? {
             if var old = cells[index], LoomText.identical(old.source, text) {
@@ -163,6 +198,7 @@ struct LoomSearch {
                 if generation == 0 { generation = 1 }
                 lastItems = items
             }
+            let unique = prepareQuery(query, count: count, sameSource: sameSource)
             let queryCost = query.utf8.count >> 5
             let callCost = Self.fieldCallSteps + LoomSearch.predicate.count + 2 * queryCost
             var hits: [Value] = []
@@ -188,7 +224,7 @@ struct LoomSearch {
                     }
                     steps += callCost + cost
                     guard steps <= LoomRuntimeLimits.appExpressionSteps else { return nil }
-                    if LoomText.contains(folded, query) {
+                    if containsAndRecordRawMiss(folded, query, unique: unique, at: idx) {
                         hits.append(item)
                         break
                     }
@@ -214,6 +250,7 @@ struct LoomSearch {
                 if generation == 0 { generation = 1 }
                 lastItems = items
             }
+            let unique = prepareQuery(query, count: count, sameSource: sameSource)
             let queryCost = query.utf8.count >> 5
             let bodySteps = lowercased ? 9 : 8
             let rowBaseSteps = 1 + bodySteps + 2 * queryCost
@@ -237,7 +274,7 @@ struct LoomSearch {
                 }
                 steps += rowBaseSteps + cost
                 guard steps <= LoomRuntimeLimits.appExpressionSteps else { return nil }
-                if LoomText.contains(text, query) {
+                if containsAndRecordRawMiss(text, query, unique: unique, at: row) {
                     hits.append(item)
                 }
             }

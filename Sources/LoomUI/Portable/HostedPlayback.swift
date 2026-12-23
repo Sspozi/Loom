@@ -46,18 +46,37 @@ struct LoomHostedScrollOrigins {
     }
 }
 
+struct LoomHostedRange {
+    private var minX = -CGFloat.infinity
+    private var maxX = CGFloat.infinity
+    private var minY = -CGFloat.infinity
+    private var maxY = CGFloat.infinity
+
+    mutating func limit(_ rect: CGRect, inside: Bool, of area: CGRect, origin: CGPoint) {
+        if inside {
+            minX = max(minX, origin.x + area.minX - rect.maxX)
+            maxX = min(maxX, origin.x + area.maxX - rect.minX)
+            minY = max(minY, origin.y + area.minY - rect.maxY)
+            maxY = min(maxY, origin.y + area.maxY - rect.minY)
+        } else if rect.minY >= area.maxY {
+            minY = max(minY, origin.y + area.maxY - rect.minY)
+        } else if rect.maxY <= area.minY {
+            maxY = min(maxY, origin.y + area.minY - rect.maxY)
+        } else if rect.minX >= area.maxX {
+            minX = max(minX, origin.x + area.maxX - rect.minX)
+        } else {
+            maxX = min(maxX, origin.x + area.minX - rect.maxX)
+        }
+    }
+
+    func contains(_ origin: CGPoint) -> Bool {
+        origin.x > minX && origin.x < maxX && origin.y > minY && origin.y < maxY
+    }
+}
+
 enum LoomHostedPlayback {
     static func area(_ visible: CGRect, playing: Bool) -> CGRect {
         playing ? visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5)) : visible
-    }
-
-    static func isUnchanged(_ rect: CGRect, playing: Bool, visible: CGRect, previous: CGRect) -> Bool {
-        if playing { return covers(area(previous, playing: true), rect) && covers(area(visible, playing: true), rect) }
-        return !rect.intersects(previous) && !rect.intersects(visible)
-    }
-
-    private static func covers(_ area: CGRect, _ rect: CGRect) -> Bool {
-        rect.minX >= area.minX && rect.minY >= area.minY && rect.maxX <= area.maxX && rect.maxY <= area.maxY
     }
 
     static func scrollOrigin(zero: CGPoint, unit: CGPoint) -> CGPoint? {

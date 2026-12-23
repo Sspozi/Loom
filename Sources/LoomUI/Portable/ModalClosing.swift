@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 protocol ModalDismissing: ModalStackMember {
     associatedtype Overlay: AnyObject

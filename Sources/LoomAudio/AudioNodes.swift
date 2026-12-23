@@ -26,6 +26,23 @@ struct LoomAudioInputs {
     }
 }
 
+final class LoomAudioOutputWaker {
+    private static let queue = DispatchQueue(label: "org.telegram.loom.audio.output", qos: .userInitiated)
+    private let engine = AVAudioEngine()
+
+    func wake(_ awake: @escaping () -> Void) {
+        Self.queue.async { [engine] in
+            _ = engine.mainMixerNode
+            engine.prepare()
+            try? engine.start()
+            DispatchQueue.main.async {
+                awake()
+                Self.queue.async { engine.stop() }
+            }
+        }
+    }
+}
+
 final class LoomAudioNodeDriver: LoomAudioDriver {
     static let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: LoomAudioEngine.sampleRate, channels: 2)!
     static let monoFormat = AVAudioFormat(standardFormatWithSampleRate: LoomAudioEngine.sampleRate, channels: 1)!
@@ -41,6 +58,9 @@ final class LoomAudioNodeDriver: LoomAudioDriver {
     private var observer: NSObjectProtocol?
     private var mainInputs = LoomAudioInputs(count: LoomAudioNodeDriver.mainInputCount)
     private var renderBaseline: UInt64?
+    private lazy var waker = LoomAudioOutputWaker()
+    private var wake = 0
+    private var isWaking = false
 
     init(offline: Bool) {
         self.offline = offline
@@ -63,11 +83,24 @@ final class LoomAudioNodeDriver: LoomAudioDriver {
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
-    var isRunning: Bool { engine.isRunning }
+    var isRunning: Bool { isWaking || engine.isRunning }
 
     func makeGraph() -> LoomAudioGraph { LoomAudioNodeGraph(self) }
 
     func start() -> Bool {
+        if offline { return startEngine() }
+        guard !isWaking else { return true }
+        isWaking = true
+        wake += 1
+        waker.wake { [weak self, wake] in
+            guard let self, self.isWaking, self.wake == wake else { return }
+            self.isWaking = false
+            _ = self.startEngine()
+        }
+        return true
+    }
+
+    private func startEngine() -> Bool {
         engine.prepare()
         do {
             try engine.start()
@@ -78,9 +111,15 @@ final class LoomAudioNodeDriver: LoomAudioDriver {
         }
     }
 
-    func pause() { engine.pause() }
+    func pause() {
+        isWaking = false
+        engine.pause()
+    }
 
-    func stop() { engine.stop() }
+    func stop() {
+        isWaking = false
+        engine.stop()
+    }
 
     func isRendering() -> Bool {
         guard engine.isRunning, let time = engine.outputNode.lastRenderTime, time.isHostTimeValid, time.hostTime != renderBaseline else {

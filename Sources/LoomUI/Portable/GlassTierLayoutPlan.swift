@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomGeometry
 
 enum LoomGlassTierPosition: Equatable {
@@ -15,7 +16,7 @@ enum LoomGlassTierResize: Equatable {
 }
 
 enum LoomGlassTierLayoutPlan {
-    static let tierLimit = 3
+    static let tierLimit = LoomGlassTierChoice.limit
     static let poolLimit = 16
 
     static func position<Layer: AnyObject>(of host: Layer, at index: Int, in layers: [Layer]) -> LoomGlassTierPosition {

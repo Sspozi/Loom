@@ -106,6 +106,7 @@ final class ContentTransitionTests: XCTestCase {
     }
 
     func testChangedTextDoesNotMoveTwiceInsideAnAnimatedFrame() throws {
+        prepareDesktopText()
         for (modifier, moves) in [("", true), (".animation(duration: 1)", false)] {
             let stage = try Stage("state text = \"a long line\"\nVStack { Text(text).contentTransition(\"fade\")\(modifier) }.fillWidth()")
             XCTAssertNil(stage.paint(at: 0))

@@ -30,7 +30,7 @@ struct PressScales {
 
     static func dims(_ e: Element) -> Bool {
         let s = e.style
-        guard s.pressOpacity < 1, s.pressScale == 1 || liftsGlass(e), s.pressColor == nil, s.hoverColor == nil, !Field.takes(e) else { return false }
+        guard s.pressOpacity < 1, s.pressScale == 1 || liftsGlass(e), s.pressColor == nil, s.hoverColor == nil, s.ripple == nil, !Field.takes(e) else { return false }
         return ![.toggle, .slider, .stepSlider, .segments, .chart, .chartPreview, .chartLegend].contains(e.kind)
     }
 

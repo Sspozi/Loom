@@ -127,6 +127,7 @@ final class SharedTextBoxTests: XCTestCase {
                 let key = TextKey(text: text, font: FontSpec(style: "nativeCaption"), lineLimit: 1, align: .start, strike: false, underline: false, truncation: kind)
                 let natural = try XCTUnwrap(warm.layout(key, width: .greatestFiniteMagnitude, generation: nil))
                 let source = try XCTUnwrap(natural.lines.first)
+                XCTAssertEqual(natural.truncated, text.contains("\n"))
                 defer { withExtendedLifetime(natural) {} }
                 for width: CGFloat in [1, 10, 31.5, 56, natural.size.width - 0.25] {
                     let expected = try XCTUnwrap(cold.layout(key, width: width, generation: nil))
@@ -136,7 +137,11 @@ final class SharedTextBoxTests: XCTestCase {
                     XCTAssertEqual(actual.origins, expected.origins)
                     XCTAssertEqual(actual.lineHeight, expected.lineHeight)
                     XCTAssertEqual(try pixels(actual), try pixels(expected))
-                    if actual.truncated { XCTAssertTrue(actual.truncationSource === source) }
+                    if actual.truncated {
+                        let recorded = try XCTUnwrap(actual.truncationSource)
+                        XCTAssertEqual(CTLineGetStringRange(recorded).length, text.utf16.count)
+                        XCTAssertEqual(recorded === source, !natural.truncated)
+                    }
                 }
             }
         }

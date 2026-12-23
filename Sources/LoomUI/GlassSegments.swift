@@ -369,7 +369,7 @@ final class SegmentsLayer: LoomLayer {
             : LoomSegmentSelection.nearestIndex(of: s.value, count: next.titles.count)
         let inks = LoomSegmentsInks(backdrop: s.backdrop, darkTheme: theme.isDark)
         let color = inks.isWhite ? LoomTheme.rgb(0xFFFFFF) : theme.color(.token("text"), default: "text")
-        let tint = color.copy(alpha: inks.pillAlpha) ?? color
+        let tint = LoomTheme.faded(color, to: inks.pillAlpha)
         next.ink = color
         next.inactiveInk = next.compactStyle.map { theme.color($0.inactiveText, default: "secondary") }
         let change = content.update(to: next, index: index, selected: selectedIndex, isTracking: isTracking)

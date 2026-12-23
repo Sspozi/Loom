@@ -68,7 +68,8 @@ public struct LoomContentTransition: Hashable {
             found = true
         }
         guard found else { return nil }
-        return text.hasPrefix("-") || text.hasPrefix("\u{2212}") ? -value : value
+        let sign = text.unicodeScalars.first { $0.properties.generalCategory != .format }
+        return sign == "-" || sign == "\u{2212}" ? -value : value
     }
 }
 

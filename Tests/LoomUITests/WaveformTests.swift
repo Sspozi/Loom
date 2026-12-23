@@ -123,6 +123,54 @@ final class WaveformTests: XCTestCase {
         }
     }
 
+    func testAMaskUsedAgainDrawsTheBarsLikeTheirPaths() throws {
+        WaveformLayer.Bars.masks.removeAll()
+        let (view, layer) = try makeView()
+        let played = try XCTUnwrap(layer.sublayers?.first?.sublayers?.first as? WaveformPlayedLayer)
+        view.runtime.set("progress", .double(18))
+        var seed: UInt64 = 7
+        func pick<T>(_ options: [T]) -> T {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return options[Int(seed >> 33) % options.count]
+        }
+        for step in 0 ..< 150 {
+            view.runtime.set("peaks", .list((0 ..< 10).map { [step = pick([0, 1, 2])] in .double(Double(($0 + step) * 37 % 100) / 100) }))
+            view.runtime.set("lo", .double(pick([0, 6])))
+            view.runtime.set("hi", .double(pick([20, 24])))
+            view.runtime.set("alignment", .string(pick(["center", "bottom"])))
+            view.runtime.set("width", .double(pick([2, 2.5])))
+            view.updateNow()
+            let masked = try (bitmap(layer), bitmap(played))
+            for part in [layer, played] as [CALayer] {
+                part.setNeedsDisplay()
+                part.displayIfNeeded()
+            }
+            XCTAssertEqual(try bitmap(layer), masked.0, "step \(step)")
+            XCTAssertEqual(try bitmap(played), masked.1, "step \(step)")
+        }
+        XCTAssertLessThanOrEqual(WaveformLayer.Bars.masks.count, 48)
+        XCTAssertGreaterThan(layer.sharedDraws, 100)
+    }
+
+    func testEqualBarsShareOneMaskWhateverTheirColours() throws {
+        WaveformLayer.Bars.masks.removeAll()
+        let document = try LoomCompiler.compile("""
+        state ink = "#0000ffff"
+        HStack(spacing: 0) { for i in range(3) { Waveform([1, 0.5, 0.2], progress: 5, color: ink, played: "#00ff00ff").frame(width: 10, height: 20) } }
+        """)
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 30, height: 20))
+        let window = RetinaTestWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        windows.append(window)
+        view.updateNow()
+        CATransaction.flush()
+        XCTAssertEqual(WaveformLayer.Bars.masks.count, 1)
+        view.runtime.set("ink", .string("#ff0000ff"))
+        view.updateNow()
+        XCTAssertEqual(WaveformLayer.Bars.masks.count, 1)
+    }
+
     func testAWaveformWithoutFromAndToPlaysAcrossAllBars() throws {
         let (view, layer) = try makeView(range: "")
         view.runtime.set("progress", .double(10))

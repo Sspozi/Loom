@@ -110,8 +110,8 @@ struct GlassPath: Equatable {
             }
         }
         let rings = Self.flatten(raw, pieces: 24)
-        return GlassProgramOutline(steps: moved, box: [Double(box.minX - origin.x), Double(box.minY - origin.y), Double(box.width), Double(box.height)],
-                                   rect: [Double(rect.minX - origin.x), Double(rect.minY - origin.y), Double(rect.width), Double(rect.height)]) { width, height in
+        return GlassProgramOutline(steps: moved, box: box.offsetBy(dx: -origin.x, dy: -origin.y).glassBox,
+                                   rect: rect.offsetBy(dx: -origin.x, dy: -origin.y).glassBox) { width, height in
             Self.coverage(rings, rect: rect, scale: scale, width: width, height: height)
         }
     }

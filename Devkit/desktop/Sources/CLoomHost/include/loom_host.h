@@ -119,6 +119,7 @@ void loom_cursor(uint32_t kind);
 void loom_cursor_ask(uint32_t kind);
 void loom_cursor_hold(uint32_t kind);
 void loom_cursor_release(void);
+void loom_cursor_visible(bool visible);
 enum {
     LOOM_CURSOR_ARROW = 0,
     LOOM_CURSOR_POINTING_HAND,

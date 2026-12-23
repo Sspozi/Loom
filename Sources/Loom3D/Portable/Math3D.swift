@@ -95,6 +95,10 @@ enum M3D {
     }
 
     static func rayBox(_ o: F3, _ d: F3, _ lo: F3, _ hi: F3) -> Float? {
+        guard o.x.isFinite, o.y.isFinite, o.z.isFinite,
+              d.x.isFinite, d.y.isFinite, d.z.isFinite,
+              lo.x.isFinite, lo.y.isFinite, lo.z.isFinite,
+              hi.x.isFinite, hi.y.isFinite, hi.z.isFinite else { return nil }
         var tmin: Float = 0, tmax = Float.greatestFiniteMagnitude
         for a in 0..<3 {
             if abs(d[a]) < 1e-9 {

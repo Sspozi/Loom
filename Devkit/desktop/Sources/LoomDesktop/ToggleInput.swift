@@ -53,6 +53,7 @@ extension Screen {
         for child in nested.values where child.cancelToggle() { cancelled = true }
         guard dropToggle() else { return cancelled }
         painter.pressed = nil
+        endPress()
         loom_host_redraw()
         return true
     }

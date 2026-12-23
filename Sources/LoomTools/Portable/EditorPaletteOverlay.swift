@@ -37,7 +37,10 @@ struct EditorPaletteState {
     @discardableResult
     mutating func move(_ delta: Int) -> Bool {
         guard !filtered.isEmpty else { return false }
-        selectedIndex = (selectedIndex + delta + filtered.count) % filtered.count
+        let count = filtered.count
+        let base = ((selectedIndex % count) + count) % count
+        let offset = base + (delta % count)
+        selectedIndex = offset < 0 ? offset + count : (offset >= count ? offset - count : offset)
         return true
     }
 

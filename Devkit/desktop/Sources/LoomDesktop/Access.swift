@@ -118,7 +118,7 @@ struct Access {
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
-            node.names = Self.names(e) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
+            node.names = screen.rowMoves(e).map(\.name) + Self.names(e) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
             node.link = single(e, rich)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             found.append(node)

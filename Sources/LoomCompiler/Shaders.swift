@@ -54,7 +54,7 @@ extension Codegen {
             case .int, .double, .bool:
                 if isColor && !(zeroMeansNoColor && v.asDouble == 0) { throw error("argument \(i + 1) of shader \(n) is a colour (loom_color(u.args[\(i)])); got a number", loc) }
             case .string:
-                if !isColor { throw error("argument \(i + 1) of shader \(n) is a number; got a colour", loc) }
+                if !isColor, !info.readsColorsByComputedIndex { throw error("argument \(i + 1) of shader \(n) is a number; got a colour", loc) }
             default: break
             }
         }

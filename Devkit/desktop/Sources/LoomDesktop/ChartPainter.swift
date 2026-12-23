@@ -10,7 +10,7 @@ extension Painter {
     private func tint(_ color: KeyPath<ChartColors, ChartTint>) -> Ink { Ink(ChartColors(dark: palette.isDark)[keyPath: color]) }
 
     private func ink(_ series: ChartSeries, _ index: Int) -> Ink {
-        (palette.isDark ? palette.ink(series.darkColor) : nil) ?? palette.ink(series.color) ?? Ink(ChartColors.fallbackSeries(index))
+        ChartColors.ink(of: series, at: index, dark: palette.isDark, resolve: palette.ink, tint: Ink.init)
     }
 
     private func label(_ text: String, _ size: Double, _ weight: String, _ ink: Ink, tabular: Bool = false) -> TextBlock {
@@ -284,7 +284,7 @@ extension Painter {
             }
             c.fill(frame, Radii(Double(chip.cornerRadius)), chip.isFilled ? ink : nil, border: Double(chip.borderWidth), borderInk: shade(chip.border))
             if let sheen = chip.sheen {
-                let gradient = Gradient(stops: [(0, Ink(1, 1, 1, 0.24)), (0.6, Ink(1, 1, 1, 0)), (1, Ink(1, 1, 1, 0))], angle: 180)
+                let gradient = Gradient(stops: ChartLegendChip.Sheen.stops.map { ($0.at, Ink(1, 1, 1, $0.alpha)) }, angle: 180)
                 c.fill(sheen.frame.offsetBy(dx: frame.minX, dy: frame.minY), Radii(Double(sheen.cornerRadius)), nil, gradient: gradient)
             }
             put(type.line(chip.title, Typesetter.chip, shade(chip.text)), c, centered: frame)

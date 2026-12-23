@@ -29,7 +29,7 @@ public enum LoomThemeComponents {
     }
 
     private static func components(_ color: Value, _ resolve: (ColorRef) -> [Double]?) -> Value {
-        guard let ref = ColorRef(color), let components = resolve(ref) else { return .null }
+        guard let ref = color == .string("clear") ? .rgba(0) : ColorRef(color), let components = resolve(ref) else { return .null }
         return .list(components.map(Value.double))
     }
 }

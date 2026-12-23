@@ -115,6 +115,39 @@ final class GlassTests: XCTestCase {
         XCTAssertTrue(programs.allSatisfy { word($0, 0) == GlassProgram.magic })
     }
 
+    private func passes(spacing: Int, _ body: String) throws -> [CGRect] {
+        programs = []
+        _ = try screen("""
+        ZStack(alignment: .topLeading) {
+            \(body)
+        }.frame(width: 400, height: 300).glassGroup(spacing: \(spacing))
+        """)
+        return programs.map(bounds)
+    }
+
+    func testGlassOnGlassInAGroupWithoutSpacingStaysAboveItInItsOwnPass() throws {
+        let pile = """
+        \(box(10, 10, 150, 100))
+        \(box(130, 90))
+        \(box(240, 190, 150, 100))
+        """
+        XCTAssertEqual(try passes(spacing: 4, pile).count, 1)
+        let areas = try passes(spacing: 0, pile)
+        XCTAssertEqual(areas.count, 2)
+        XCTAssertTrue(areas[0].contains(CGPoint(x: 30, y: 30)) && areas[0].contains(CGPoint(x: 370, y: 270)))
+        XCTAssertTrue(areas[1].contains(CGPoint(x: 160, y: 110)))
+        XCTAssertFalse(areas[1].contains(CGPoint(x: 30, y: 30)) || areas[1].contains(CGPoint(x: 370, y: 270)))
+    }
+
+    func testAPassWithoutSpacingHoldsOnlyClearGlassOfOneLook() throws {
+        XCTAssertEqual(try passes(spacing: 0, box(20, 20) + "\n" + box(200, 20)).count, 1)
+        XCTAssertEqual(try passes(spacing: 0, box(20, 20) + "\n" + box(200, 20, 60, 40, ".glass(radius: 10, tint: [1, 0, 0, 1])")).count, 2)
+        XCTAssertEqual(try passes(spacing: 0, box(20, 20) + "\n" + box(200, 20, 120, 90)).count, 2)
+        let rect = "Rect().fill(\"#FF0000\").frame(width: 100, height: 60).offset(x: 180, y: 10)"
+        XCTAssertEqual(try passes(spacing: 0, [box(20, 20), rect, box(200, 20)].joined(separator: "\n")).count, 2)
+        XCTAssertEqual(try passes(spacing: 0, [box(20, 20), box(200, 20), rect].joined(separator: "\n")).count, 1)
+    }
+
     func testStillGlassIsBuiltOnceAndAsksForNoFrame() throws {
         let screen = try screen(page(box(100, 80, 200, 120)))
         XCTAssertEqual(screen.painter.glass.builds, 1)
@@ -494,7 +527,7 @@ final class GlassTests: XCTestCase {
             let rest = paint(screen, at: 1)
             screen.down(CGPoint(x: 30, y: 75), button: 0, clicks: 1, modifiers: 0)
             screen.move(CGPoint(x: 30, y: 180), held: true)
-            XCTAssertEqual(screen.reorder?.isHeld, true)
+            XCTAssertEqual(screen.reorder?.drag.phase, .dragging)
             let lifted = paint(screen, at: 2)
             if !grouped { XCTAssertEqual(try XCTUnwrap(lifted.last).minY, rest[1].minY + 105, accuracy: 1) }
             XCTAssertEqual(try XCTUnwrap(lifted.last).midY, 180, accuracy: 3, "grouped \(grouped)")
@@ -509,7 +542,7 @@ final class GlassTests: XCTestCase {
         let held = try XCTUnwrap(screen.painter.swells.values.first)
         XCTAssertTrue(held.press.pressed)
         screen.move(CGPoint(x: 200, y: 120), held: true)
-        XCTAssertEqual(screen.reorder?.isHeld, true)
+        XCTAssertEqual(screen.reorder?.drag.phase, .dragging)
         XCTAssertFalse(held.press.pressed)
 
         let lift = Screen.reportsLift

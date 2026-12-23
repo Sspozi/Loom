@@ -285,4 +285,30 @@ final class PagerTests: XCTestCase {
         XCTAssertEqual(painted(screen, after: 0.01)["2"], 0)
         XCTAssertEqual(painted(screen, after: 1)["2"], 0)
     }
+
+    func testAStripOverThePagesKeepsTheirSwipes() throws {
+        let document = try LoomCompiler.compile("""
+        state blocks = true
+        ZStack(alignment: .top) {
+            Pager {
+                Rect()
+                Rect()
+            }.frame(width: 200, height: 200)
+            HStack { Rect().frame(width: 40, height: 30) }.frame(width: 200, height: 40).background(.white).blocksPaging(blocks)
+        }
+        """)
+        let size = CGSize(width: 200, height: 200), strip = CGPoint(x: 100, y: 15), page = CGPoint(x: 100, y: 120)
+        func offset(blocks: Bool, _ points: [CGPoint], pause: Double = 0) throws -> CGFloat {
+            let screen = try Screen(document: document, title: "", size: size, state: ["blocks": .bool(blocks)])
+            for (step, point) in points.enumerated() {
+                screen.frame(size, scale: 1, time: Double(step) * (0.01 + pause))
+                screen.scroll(point, dx: -30, dy: 0, precise: true)
+            }
+            return try XCTUnwrap(screen.hit(page) { $0.isPager }?.element).scrollOffset.x
+        }
+        XCTAssertEqual(try offset(blocks: true, [strip]), 0)
+        XCTAssertEqual(try offset(blocks: false, [strip]), 30)
+        XCTAssertEqual(try offset(blocks: true, [page]), 30)
+        XCTAssertEqual(try offset(blocks: true, [page, strip]), 60)
+    }
 }

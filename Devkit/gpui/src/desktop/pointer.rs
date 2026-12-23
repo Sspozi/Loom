@@ -76,6 +76,12 @@ pub fn loom_cursor_release() {
     });
 }
 
+#[cfg(target_os = "windows")]
+#[ffi_export]
+pub fn loom_cursor_visible(visible: bool) {
+    winsafe::ShowCursor(visible);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

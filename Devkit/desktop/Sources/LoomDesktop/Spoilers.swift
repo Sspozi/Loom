@@ -40,6 +40,10 @@ final class Spoilers {
         reveals[ObjectIdentifier(e)] = Reveal(element: e, text: text, since: time)
     }
 
+    func forget(_ e: Element) {
+        if !reveals.isEmpty { reveals.removeValue(forKey: ObjectIdentifier(e)) }
+    }
+
     func shown(_ e: Element, _ text: LoomParsedSpans?, drawing: Bool) -> Double {
         let id = ObjectIdentifier(e)
         guard let reveal = reveals[id], reveal.element === e else { return 0 }

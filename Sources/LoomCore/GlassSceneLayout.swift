@@ -1,6 +1,6 @@
 import Foundation
 
-private extension CGRect {
+public extension CGRect {
     var glassBox: [Double] { [Double(minX), Double(minY), Double(width), Double(height)] }
 
     init(glassBox b: [Double]) {

@@ -8,6 +8,13 @@ struct GlassMember {
     var look: GlassLook
     var path: GlassPath?
     var press: MetalGlassPress.State?
+
+    func sharesPass(with other: GlassMember) -> Bool {
+        var shared = look
+        shared.radius = other.look.radius
+        let side = min(rect.width, rect.height), otherSide = min(other.rect.width, other.rect.height)
+        return shared == other.look && abs(side - otherSide) < 0.01 && path == nil && other.path == nil
+    }
 }
 
 struct GlassKey: Equatable {
@@ -77,13 +84,10 @@ final class GlassRenderer {
     static var visible: CGRect { CGRect(origin: .zero, size: GlassHost.size) }
 
     static func program(_ plan: MetalGlassPlan, _ build: (GlassProgramBuilder) -> Bool) -> [UInt8]? {
-        let builder = GlassProgramBuilder(frame: GlassProgramFrame.window(plan.rootPixels))
-        guard build(builder) else { return nil }
-        if builder.steps.isEmpty { return [] }
-        return builder.finish()?.encoded()
+        GlassProgramDrawing.encode(frame: GlassProgramFrame.window(plan.rootPixels), build: build)
     }
 
-    func glass(_ members: [GlassMember], id: ObjectIdentifier, spacing: Double?, opacity: Double) -> Bool {
+    func glass(_ members: [GlassMember], id: ObjectIdentifier, tier: Int = 0, spacing: Double?, opacity: Double) -> Bool {
         let members = Array(members.filter { $0.rect.width >= 1 && $0.rect.height >= 1 }.prefix(MetalGlassUniforms.maxElements))
         guard !members.isEmpty, GlassHost.size.width >= 1, GlassHost.size.height >= 1 else { return false }
         var key = GlassKey(numbers: [spacing ?? -2, opacity], text: [])
@@ -92,7 +96,7 @@ final class GlassRenderer {
             if let p = m.press { key.numbers += Self.glow(p) }
             key.paths.append(m.path)
         }
-        return draw(GlassCacheID(element: id, part: spacing == nil ? 0 : 1), key) {
+        return draw(GlassCacheID(element: id, part: spacing == nil ? 0 : tier == 0 ? 1 : 3 + tier), key) {
             Self.build(members, spacing: spacing, opacity: opacity)
         }
     }
@@ -100,10 +104,6 @@ final class GlassRenderer {
     private static func radius(_ m: GlassMember) -> Double {
         max(0, min(m.look.radius * (m.press?.scale ?? 1), Double(min(m.rect.width, m.rect.height)) / 2))
     }
-
-    private static func list(_ r: CGRect) -> [Double] { [Double(r.minX), Double(r.minY), Double(r.width), Double(r.height)] }
-
-    private static func imageRect(_ r: [Double]) -> CGRect { CGRect(x: r[0], y: r[1], width: r[2], height: r[3]) }
 
     static func build(_ members: [GlassMember], spacing: Double?, opacity: Double) -> [UInt8]? {
         var look = members[0].look
@@ -120,23 +120,28 @@ final class GlassRenderer {
             return layout.union.insetBy(dx: -64, dy: -64).intersects(visible) ? nil : []
         }
         let origin = CGPoint(x: plan.canvas[0], y: plan.canvas[1])
-        var shape = GlassProgramShape.analytic
+        let shape: GlassProgramShape
         if hasPath && !layout.single {
             guard let group else { return nil }
-            var parts: [GlassProgramMember] = []
-            for (member, box) in zip(members, group.rects) {
+            let parts: [(path: GlassPath?, rect: CGRect, rounded: MetalGlassElement?)] = zip(members, group.rects).map { member, box in
                 if let path = member.path {
-                    parts.append(.path(path.outline(rect: imageRect(box), origin: origin, scale: scale)))
-                } else {
-                    let element = MetalGlassElement(frame: list(member.rect), cornerRadius: radius(member))
-                    parts.append(.rounded(plan.roundedMember(element), rect: list(plan.localRect(box))))
+                    return (path, CGRect(glassBox: box), nil)
                 }
+                let element = MetalGlassElement(frame: member.rect.glassBox, cornerRadius: radius(member))
+                return (nil, plan.localRect(box), plan.roundedMember(element))
             }
-            shape = .group(parts, rect: list(plan.localRect(group.rect)), smoothness: layout.smoothness, clamp: group.clamp)
+            guard let built = GlassProgramDrawing.shape(path: Optional<GlassPath?>.none, rect: plan.localRect(group.rect), dark: look.dark,
+                                                        group: parts, smoothness: layout.smoothness, clamp: group.clamp,
+                                                        outline: { $0?.outline(rect: $1, origin: origin, scale: scale) }) else { return nil }
+            shape = built
         } else if members.count == 1, let path = members[0].path {
-            let image = imageRect(MetalGlassPathSDF.imageRect(box: list(path.box), dark: look.dark))
-            guard Double(image.width) * scale <= groupLimit, Double(image.height) * scale <= groupLimit else { return nil }
-            shape = .path(path.outline(rect: image, origin: origin, scale: scale), dark: look.dark)
+            let image = CGRect(glassBox: MetalGlassPathSDF.imageRect(box: path.box.glassBox, dark: look.dark))
+            guard Double(image.width) * scale <= groupLimit, Double(image.height) * scale <= groupLimit,
+                  let built = GlassProgramDrawing.shape(path: path, rect: image, dark: look.dark, group: [], smoothness: 0, clamp: 0,
+                                                        outline: { $0.outline(rect: $1, origin: origin, scale: scale) }) else { return nil }
+            shape = built
+        } else {
+            shape = .analytic
         }
         let presses = members.compactMap { m in
             m.press.map { GlassProgramPress(state: $0, frame: m.rect, radius: radius(m), dark: m.look.dark) }
