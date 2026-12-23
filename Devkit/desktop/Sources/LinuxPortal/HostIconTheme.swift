@@ -27,6 +27,7 @@ final class HostIconTheme {
             theme.parents.filter { $0 != "hicolor" }.forEach(add)
         }
         ([name].compactMap { $0 } + Self.fallbacks).forEach(add)
+        themes.append(folders.map { Folder(path: $0, pixels: 1...1024) })
         self.themes = themes
     }
 

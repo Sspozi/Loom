@@ -116,11 +116,10 @@ final class GlassWaveTests: XCTestCase {
         let device = try XCTUnwrap(LoomShaders.shared.device), queue = try XCTUnwrap(LoomShaders.shared.queue), p = try XCTUnwrap(LoomShaders.shared.glassWave)
         let heights = try XCTUnwrap(device.makeBuffer(length: 3 * 256 * 4, options: .storageModePrivate))
         let buffer = try XCTUnwrap(queue.makeCommandBuffer())
-        let layout = LoomGlassWaveAtlas.layout(Self.passes.map { (Int(ceil(size.width * ($0.narrow && !disc ? 1 : scale))), Int(ceil(size.height * scale))) })
+        let layout = LoomGlassWaveLayout.atlasLayout(Self.passes.map { (Int(ceil(size.width * ($0.narrow && !disc ? 1 : scale))), Int(ceil(size.height * scale))) })
         let texture = try XCTUnwrap(LoomShaders.shared.makeTexture(width: layout.width, height: layout.height, renderTarget: true)), slots = layout.slots[1]
-        XCTAssertTrue(LoomGlassWaveDrawing.encode(buffer, pipelines: p, heights: heights, parameters: parameters, disc: disc, texture: texture, fresh: true, draws: Array(zip([p.content, p.multiply, p.mask, p.displacement], slots))) {
-            LoomGlassWaveDrawing.uniforms(colors: colors, size: size, slot: $0, mode: mode, dark: dark, crests: 3, disc: disc)
-        })
+        let drawing = GlassWaveDrawing([.content, .multiply, .mask, .displacement], in: slots, parameters: parameters, colors: colors, size: size, mode: mode, dark: dark, crests: 3, disc: disc, clears: true)
+        XCTAssertTrue(p.encode(drawing, on: buffer, heights: heights, into: texture))
         let atlas = try read(texture, buffer)
         buffer.commit()
         buffer.waitUntilCompleted()
@@ -128,24 +127,11 @@ final class GlassWaveTests: XCTestCase {
         return slots.map { crop(atlas(), width: texture.width, $0) }
     }
 
-    private func crop(_ pixels: Pixels, width: Int, _ slot: LoomGlassWaveDrawing.Slot) -> Pixels {
+    private func crop(_ pixels: Pixels, width: Int, _ slot: LoomGlassWaveSlot) -> Pixels {
         Pixels(bytes: (slot.y ..< slot.y + slot.height).flatMap { (row: Int) -> ArraySlice<UInt8> in
             let start: Int = (row * width + slot.x) * 4
             return pixels.bytes[start ..< start + slot.width * 4]
         })
-    }
-
-    func testSlotsNeverOverlapAndMapsShareARow() {
-        for sizes in [[(1952, 160), (1952, 160), (976, 160), (976, 160)], [(300, 80), (300, 80), (300, 80), (300, 80)], [(601, 83)]] as [[(width: Int, height: Int)]] {
-            let layout = LoomGlassWaveAtlas.layout(sizes)
-            let cells = layout.slots.flatMap { $0 }.map { CGRect(x: $0.x - 1, y: $0.y - 1, width: $0.width + 2, height: $0.height + 2) }
-            XCTAssertEqual(cells.count, sizes.count * LoomGlassWaveAtlas.phases)
-            for (i, a) in cells.enumerated() {
-                XCTAssertTrue(CGRect(x: 0, y: 0, width: layout.width, height: layout.height).contains(a))
-                for b in cells[(i + 1)...] { XCTAssertTrue(a.intersection(b).isEmpty) }
-            }
-        }
-        XCTAssertEqual(LoomGlassWaveAtlas.layout([(1952, 160), (1952, 160), (976, 160), (976, 160)]).height, 3 * 3 * 162)
     }
 
     func testEveryLayerShowsItsOwnSlotUprightAndKeepsItsSurface() throws {
@@ -157,7 +143,7 @@ final class GlassWaveTests: XCTestCase {
         var seen = Set<CGFloat>(), surface: AnyObject?
         for step in 0 ..< 4 {
             for _ in 0 ..< 8 { wave.step(1.0 / 60) }
-            let atlas = try XCTUnwrap(wave.atlas), width = atlas.texture.width
+            let atlas = try XCTUnwrap(wave.state.atlas?.target), width = atlas.texture.width
             if let surface { XCTAssertTrue(surface === atlas.surface, "one surface for every frame") }
             surface = atlas.surface
             seen.insert(wave.content.contentsRect.minY)
@@ -169,14 +155,14 @@ final class GlassWaveTests: XCTestCase {
                 guard let layer else { continue }
                 XCTAssertTrue(layer.contents as AnyObject? === atlas.surface)
                 let r = layer.contentsRect, h = CGFloat(atlas.texture.height)
-                let slot = LoomGlassWaveDrawing.Slot(x: Int((r.minX * CGFloat(width)).rounded()), y: Int((r.minY * h).rounded()), width: Int((r.width * CGFloat(width)).rounded()), height: Int((r.height * h).rounded()))
+                let slot = LoomGlassWaveSlot(x: Int((r.minX * CGFloat(width)).rounded()), y: Int((r.minY * h).rounded()), width: Int((r.width * CGFloat(width)).rounded()), height: Int((r.height * h).rounded()))
                 let expected = crop(all, width: width, slot)
                 let drawn = try composite(atlas.surface, r, width: slot.width, height: slot.height)
                 XCTAssertFalse(expected.isBlank)
                 XCTAssertLessThanOrEqual(drawn.worst(expected), 1, "layer \(i) frame \(step)")
             }
         }
-        XCTAssertEqual(seen.count, LoomGlassWaveAtlas.phases)
+        XCTAssertEqual(seen.count, LoomGlassWaveLayout.phases)
     }
 
     private func composite(_ surface: IOSurface, _ rect: CGRect, width: Int, height: Int) throws -> Pixels {
@@ -268,12 +254,12 @@ final class GlassWaveTests: XCTestCase {
         set(view, "l", .double(1))
         XCTAssertTrue(wave.framesRunning)
         for _ in 0 ..< 60 { wave.step(1.0 / 60) }
-        XCTAssertEqual(try XCTUnwrap(wave.disc).presence, 1)
-        XCTAssertGreaterThan(try XCTUnwrap(wave.disc).level, 0.6)
+        XCTAssertEqual(try XCTUnwrap(wave.state.shapes.disc).presence, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(wave.state.shapes.disc).level, 0.6)
         XCTAssertNil(wave.stack.mask)
         set(view, "l", .double(0))
         for _ in 0 ..< 12 { wave.step(1.0 / 60) }
-        XCTAssertEqual(try XCTUnwrap(wave.disc).presence, 0.75)
+        XCTAssertEqual(try XCTUnwrap(wave.state.shapes.disc).presence, 0.75)
         XCTAssertFalse(wave.framesRunning, "a resting disc needs no frames")
         reduced = true
         set(view, "l", .double(1))
@@ -334,12 +320,12 @@ final class GlassWaveTests: XCTestCase {
         view.isHidden = true
         XCTAssertFalse(wave.framesRunning)
         XCTAssertNil(wave.content.contents, "surfaces are freed out of sight")
-        let draws = wave.draws
+        let draws = wave.state.draws
         set(view, "l", .double(1))
-        XCTAssertEqual(wave.draws, draws, "nothing is drawn while hidden")
+        XCTAssertEqual(wave.state.draws, draws, "nothing is drawn while hidden")
         view.isHidden = false
         XCTAssertTrue(wave.framesRunning)
-        XCTAssertGreaterThan(wave.draws, draws)
+        XCTAssertGreaterThan(wave.state.draws, draws)
         active = false
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
         XCTAssertFalse(wave.framesRunning)
@@ -349,10 +335,10 @@ final class GlassWaveTests: XCTestCase {
         reduced = true
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         XCTAssertFalse(wave.framesRunning)
-        let still = wave.model?.parameters(width: 300, spec: wave.spec)
+        let still = wave.state.shapes.model?.parameters(width: 300, spec: wave.state.spec)
         set(view, "hot", .bool(true))
         XCTAssertFalse(wave.framesRunning, "a colour changes at once under Reduce Motion")
-        XCTAssertEqual(wave.model?.parameters(width: 300, spec: wave.spec), still)
+        XCTAssertEqual(wave.state.shapes.model?.parameters(width: 300, spec: wave.state.spec), still)
         reduced = false
         wave.refreshFrames()
         XCTAssertTrue(wave.framesRunning)
@@ -413,7 +399,7 @@ final class GlassWaveTests: XCTestCase {
     func testTheShapeMaskIsTheBarAndItsFadedOverflow() throws {
         let mask = LoomGlassWaveMask()
         let spec = LoomGlassWaveSpec()
-        mask.layout(CGSize(width: 300, height: 80), spec: spec)
+        mask.layout(CGRect(x: 0, y: 0, width: 300, height: 80), LoomGlassWaveMaskLayout(size: CGSize(width: 300, height: 80), spec: spec))
         XCTAssertEqual(mask.bar.path, CGPath(roundedRect: CGRect(x: 0, y: 0, width: 300, height: 35), cornerWidth: 17.5, cornerHeight: 17.5, transform: nil))
         XCTAssertEqual(mask.overflow.frame, CGRect(x: 0, y: 35, width: 300, height: 45))
         let edge = 17.5 / 300

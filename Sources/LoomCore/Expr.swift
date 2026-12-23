@@ -1372,7 +1372,7 @@ public enum VM {
         a.utf8.count + b.utf8.count > stringLimit ? .null : .string(a + b)
     }
 
-    static func fill(_ format: String, _ values: [String]) -> String? {
+    public static func fill(_ format: String, _ values: [String]) -> String? {
         guard format.utf8.count <= stringLimit else { return nil }
         let bytes = Array(format.utf8)
         var out: [UInt8] = []
@@ -1387,21 +1387,24 @@ public enum VM {
             return j > from ? (n, j) : nil
         }
 
-        func isConversion(_ j: Int) -> Bool {
-            j < bytes.count && (bytes[j] == UInt8(ascii: "@") || bytes[j] == UInt8(ascii: "d"))
+        func conversion(_ from: Int) -> Int? {
+            var j = from
+            while j < bytes.count, j - from < 2, bytes[j] == UInt8(ascii: "l") { j += 1 }
+            guard j < bytes.count, bytes[j] == UInt8(ascii: "d") || j == from && bytes[j] == UInt8(ascii: "@") else { return nil }
+            return j + 1
         }
 
         func replacement(at i: Int) -> (text: String, end: Int)? {
             if bytes[i] == UInt8(ascii: "%"), i + 1 < bytes.count {
                 if bytes[i + 1] == UInt8(ascii: "%") { return ("%", i + 2) }
-                if isConversion(i + 1), next < values.count {
+                if next < values.count, let end = conversion(i + 1) {
                     let value = values[next]
                     next += 1
-                    return (value, i + 2)
+                    return (value, end)
                 }
-                if let (n, end) = number(i + 1), end < bytes.count, bytes[end] == UInt8(ascii: "$"),
-                   isConversion(end + 1), n >= 1, n <= values.count {
-                    return (values[n - 1], end + 2)
+                if let (n, dollar) = number(i + 1), dollar < bytes.count, bytes[dollar] == UInt8(ascii: "$"),
+                   let end = conversion(dollar + 1), n >= 1, n <= values.count {
+                    return (values[n - 1], end)
                 }
             } else if bytes[i] == UInt8(ascii: "{"), let (n, end) = number(i + 1),
                       end < bytes.count, bytes[end] == UInt8(ascii: "}"), n < values.count {

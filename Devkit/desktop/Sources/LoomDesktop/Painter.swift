@@ -968,7 +968,11 @@ final class Painter {
             picture(e, look, c, inner, s.clip ? radii : Radii(), blur: shown?.blur ?? look.blur)
             if !s.checkmark.isEmpty { checkmark(e, look, c, inner, turn: turn) }
         case .svg:
-            if let vector = s.vector { c.vector(vector, inner, current: palette.ink(e.effectiveForeground, "text"), tint: palette.ink(s.tint)) }
+            if let vector = s.vector {
+                let stockStroke = s.stroke == .null && s.lineCap.isEmpty && s.lineJoin.isEmpty
+                let stroke = stockStroke ? nil : VectorStroke(trim: StrokeTrim(s.stroke), capOverride: s.lineCap, joinOverride: s.lineJoin)
+                c.vector(vector, inner, current: palette.ink(e.effectiveForeground, "text"), tint: palette.ink(s.tint), stroke: stroke, clipToFrame: true)
+            }
         case .media: media(e, c, inner, radii)
         case .divider: divider(e, c, inner, shown?.dividerInk)
         case .toggle: toggle(e, c, bounds)

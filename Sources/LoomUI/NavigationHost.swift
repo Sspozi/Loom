@@ -29,7 +29,7 @@ extension LoomView: WindowTextEditor {
 public extension NSWindow {
     var bounds: NSRect { NSRect(origin: .zero, size: frame.size) }
     var hasEditableTextResponder: Bool { (firstResponder as? WindowTextEditor)?.isEditable == true }
-    var hasTextResponder: Bool { firstResponder is NSText || firstResponder is NSTextField }
+    var hasTextResponder: Bool { firstResponder is NSText || firstResponder is NSTextField || hasEditableTextResponder }
 }
 
 public protocol LoomAppearanceView: AnyObject {

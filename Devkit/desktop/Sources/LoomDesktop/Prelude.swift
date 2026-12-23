@@ -128,10 +128,12 @@ struct Prelude {
 
 final class Environment: LoomEnvironment {
     var strings: [String: String] = [:]
+    weak var type: Typesetter?
     var sizes: (String) -> CGSize? = { _ in nil }
     var symbols: (String) -> Bool = { _ in false }
 
     init(_ file: URL?) throws {
+        _ = TextQueries.install
         guard let file else { return }
         strings = try Self.parse(String(contentsOf: file, encoding: .utf8))
     }
@@ -181,29 +183,7 @@ final class Environment: LoomEnvironment {
         } else {
             template = count.flatMap({ strings[key + ($0 == 1 ? "_one" : "_other")] ?? strings[key + "_countable"] }) ?? strings[key]
         }
-        guard let format = template else { return nil }
-        var out = "", next = 0
-        var rest = format[...]
-        while let mark = rest.firstIndex(of: "%") {
-            out += rest[..<mark]
-            rest = rest[rest.index(after: mark)...]
-            if rest.first == "%" {
-                out += "%"
-                rest.removeFirst()
-                continue
-            }
-            var index = next
-            if let dollar = rest.firstIndex(of: "$"), let at = Int(rest[..<dollar]) {
-                index = at - 1
-                rest = rest[rest.index(after: dollar)...]
-            } else {
-                next += 1
-            }
-            while rest.first == "l" { rest.removeFirst() }
-            if rest.first == "@" || rest.first == "d" { rest.removeFirst() }
-            if args.indices.contains(index) { out += args[index].text }
-        }
-        return out + rest
+        return template.flatMap { VM.fill($0, args.map(\.text)) }
     }
 
     func imageSize(_ name: String) -> CGSize? { sizes(name) }

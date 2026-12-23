@@ -14,6 +14,7 @@ final class AccessibilityHostStub: LoomAccessibilityHost {
     var trust = LoomTrust.app
     var readsSensitive = false
     var natives: Set<String> = []
+    var ownParts: Set<String> = []
     var textActions: Set<String> = []
     var secrets: [String: String] = [:]
     var shown: LoomShownControl?
@@ -44,6 +45,7 @@ final class AccessibilityHostStub: LoomAccessibilityHost {
 
     func isInteractive(_ e: Element) -> Bool { e.isInteractive(nativeKinds: []) }
     func hasNativeView(_ e: Element) -> Bool { natives.contains(e.style.id) }
+    func hasOwnParts(_ e: Element) -> Bool { ownParts.contains(e.style.id) }
     func offersTextActions(_ e: Element) -> Bool { textActions.contains(e.style.id) }
     func secretText(_ e: Element) -> String? { secrets[e.style.secretText] }
     func shownControl(_ e: Element) -> LoomShownControl? { shown }

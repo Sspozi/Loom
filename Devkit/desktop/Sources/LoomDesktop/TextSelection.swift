@@ -44,11 +44,11 @@ struct TextSelection {
         if unit == .character { return place(index)..<place(index) }
         if index == text.endIndex, index > text.startIndex { index = text.index(before: index) }
         guard index < text.endIndex else { return 0..<0 }
-        let matches: (Character) -> Bool = unit == .paragraph ? { !$0.isNewline } : { $0.isLetter || $0.isNumber || $0 == "_" }
-        guard matches(text[index]) else { return place(index)..<place(text.index(after: index)) }
+        let matches: (String.Index) -> Bool = unit == .paragraph ? { !text[$0].isNewline } : { LoomTextEdit.isWord(text, $0) }
+        guard matches(index) else { return place(index)..<place(text.index(after: index)) }
         var low = index, high = text.index(after: index)
-        while low > text.startIndex, matches(text[text.index(before: low)]) { low = text.index(before: low) }
-        while high < text.endIndex, matches(text[high]) { high = text.index(after: high) }
+        while low > text.startIndex, matches(text.index(before: low)) { low = text.index(before: low) }
+        while high < text.endIndex, matches(high) { high = text.index(after: high) }
         return place(low)..<place(high)
     }
 }

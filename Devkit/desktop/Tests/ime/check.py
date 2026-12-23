@@ -152,8 +152,13 @@ def replay(app):
         kept = last[0] == 200 and up[1] == end[1] == home[1] < last[1] and 0 < home[0] < up[0] <= end[0] < 200
         failed |= not kept
         print("same" if kept else "DIFFERENT", "wrapped line", last, up, home, end)
+        menu_field = ["--click", "200,175", "--commit", "hello world"]
+        fifth_character = draw([*menu_field, "--key", "home", *(["--key", "right"] * 5)], 1)[-1]
+        menu_point = f"{fifth_character[7]},{float(fifth_character[8]) + float(fifth_character[10]) / 2}"
         for name, (steps, text, anchor, caret_at) in MENU.items():
-            last = draw(["--click", "200,175", "--commit", "hello world", *steps], 1)[-1]
+            if name in ("menu copy and paste", "menu click outside"):
+                steps = [menu_point if step == "54,175" else step for step in steps]
+            last = draw([*menu_field, *steps], 1)[-1]
             found = last[2], int(last[3]), int(last[4])
             failed |= found != (text, anchor, caret_at)
             print("same" if found == (text, anchor, caret_at) else "DIFFERENT", name, *found)
@@ -168,7 +173,7 @@ def replay(app):
             for keys in ([], ["up"] * 11, ["up"] * 11 + ["down"] * 7):
                 draw([*note, "\n".join(["abcd"] * 12), *(v for key in keys for v in ("--key", key))], scale)
                 failed |= caret(trace, image, scale)
-            for steps in (["--click", "200,133", "--commit", "東京", "--preedit", "にほん@1,1"],
+            for steps in (["--click", "200,133", "--wait", "0.25", "--commit", "東京", "--preedit", "にほん@1,1"],
                           ["--click", "200,175", "--commit", "one", "--key", "enter", "--preedit", "に"]):
                 draw(steps, scale)
                 failed |= caret(trace, image, scale)

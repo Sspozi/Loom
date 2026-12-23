@@ -92,6 +92,9 @@ final class TextLineGeometryTests: XCTestCase {
         ])
         XCTAssertEqual(line.visualSpans(NSRange(location: 1, length: 2)), [10 ... 20, 40 ... 50])
         XCTAssertEqual(line.visualSpans(NSRange(location: 0, length: 5)), [0 ... 50])
+        let split = [LoomLineRun(range: NSRange(location: 0, length: 1), extent: LoomLineExtent(minX: 0, maxX: 9), isRightToLeft: false),
+                     LoomLineRun(range: NSRange(location: 1, length: 4), extent: LoomLineExtent(minX: 11, maxX: 50), isRightToLeft: false)]
+        XCTAssertEqual(line.runSpans(NSRange(location: 1, length: 4), in: split), [11 ... 50])
         XCTAssertFalse(content("abc").breaker().line(at: 0, count: 3).mixesDirections)
     }
 

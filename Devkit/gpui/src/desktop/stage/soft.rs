@@ -260,7 +260,7 @@ impl Group {
                     let index = drawn.iter().position(|d| d.item == start + index)?;
                     group.add(item.clip, outline.area, Part::Path(index, outline.bounds, Ink::new(*fill, stops)));
                 }
-                Shape::Text(id, line, x, baseline, scale, opacity, ink) => {
+                Shape::Text(id, line, x, baseline, scale, _, opacity, ink) => {
                     for mark in text::block(*id)?.marks(*line as usize, *x, *baseline, *scale, *opacity, *ink)? {
                         match mark {
                             Mark::Rect(bounds, color) => {

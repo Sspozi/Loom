@@ -515,14 +515,14 @@ impl Painter<'_, '_> {
         let reach = (3. * sigma).ceil() + GUTTER as f32;
         let local = Transform::from_scale(drawn, drawn);
         let items = self.items;
-        let alone = (sigma < UNREDUCED_SIGMA)
-            .then(|| self.only_path(i, local))
-            .flatten();
+        let alone = self.only_path(i, local);
+        let whole = sigma < UNREDUCED_SIGMA;
+        let reduced_pixels = if whole { 0. } else { (sigma / 2.).ceil() };
         let outline = alone.map(|(index, m)| {
             let path = items.at(index);
-            self.cache.outline(&path, m, reach, || slice::Outline {
+            self.cache.outline(&path, m, sigma, || slice::Outline {
                 bounds: measure(items, index..index + 1, m),
-                slices: slice::slices(&path, m, reach),
+                slices: slice::slices(&path, m, reach + reduced_pixels, whole),
             })
         });
         let bounds = match &outline {
@@ -539,7 +539,7 @@ impl Painter<'_, '_> {
         let sliced = outline
             .as_ref()
             .and_then(|outline| outline.slices.as_ref().zip(alone))
-            .filter(|(slices, _)| !too_large(slices.shrink(source)));
+            .filter(|(slices, _)| !too_large(slices.shrink(bounds)));
         if sliced.is_none() && too_large(source) {
             source = cover(source.intersect(&visible.dilate(Px(reach))));
         }
@@ -562,8 +562,8 @@ impl Painter<'_, '_> {
         let mut repeated = [0.; 4];
         match (&sliced, &panel_record) {
             (Some((slices, _)), _) => {
-                raster = slices.shrink(shape);
-                repeated = slices.repeated(shape);
+                raster = slices.shrink(bounds).dilate(Px(reach));
+                repeated = slices.repeated(raster);
                 cache::write_slices_key(&mut self.cache.lookup_key, &slices.key, sigma, raster);
             }
             (None, Some(quad)) => {

@@ -33,7 +33,14 @@ final class FilesTests: XCTestCase {
     func testFoldersFollowTheBaseDirectoryRules() {
         XCTAssertEqual(HostFiles.dataFolders([:], home: "/home/me"), ["/home/me/.local/share", "/usr/local/share", "/usr/share"])
         XCTAssertEqual(HostFiles.dataFolders(["XDG_DATA_HOME": "data", "XDG_DATA_DIRS": "/a:b:/c"], home: "/home/me"), ["/home/me/.local/share", "/a", "/c"])
-        XCTAssertEqual(HostFiles.iconFolders(["XDG_DATA_HOME": "/data", "XDG_DATA_DIRS": "/a"], home: "/home/me"), ["/home/me/.icons", "/data/icons", "/a/icons"])
+        XCTAssertEqual(HostFiles.iconFolders(["XDG_DATA_HOME": "/data", "XDG_DATA_DIRS": "/a"], home: "/home/me"),
+                       ["/home/me/.icons", "/data/icons", "/a/icons", "/usr/share/pixmaps"])
+    }
+
+    func testDataHomeIsASinglePathEvenWhenItContainsAColon() {
+        let environment = ["XDG_DATA_HOME": "/data/chat:work", "XDG_DATA_DIRS": "/a:/b"]
+        XCTAssertEqual(HostFiles.dataFolders(environment), ["/data/chat:work", "/a", "/b"])
+        XCTAssertEqual(HostFiles.dataFolders(["XDG_DATA_HOME": "relative:/other"], home: "/home/me").first, "/home/me/.local/share")
     }
 
     func testFileTypesPreferWeightThenTheLongerPattern() throws {
@@ -148,6 +155,18 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(found("unknown", in: mine), ["system/hicolor/24/unknown.png 23-25"])
         XCTAssertEqual(found("unknown", in: theme(nil)), found("unknown", in: theme("Missing")))
         XCTAssertEqual(found("../48/mimetypes/text-plain", in: mine), [])
+    }
+
+    func testUnthemedIconsFollowBaseDirectoryOrderAfterHicolor() throws {
+        try write("[Icon Theme]\nDirectories=32\n[32]\nSize=32\nType=Fixed\n", to: "system/hicolor/index.theme")
+        try write("", to: "system/hicolor/32/image-png.png")
+        try write("", to: "home/image-png.svg")
+        try write("", to: "home/application-x-example.svg")
+        try write("", to: "system/application-x-example.png")
+        let icons = theme(nil)
+        XCTAssertEqual(found("image-png", in: icons), ["system/hicolor/32/image-png.png 32-32"])
+        XCTAssertEqual(found("application-x-example", in: icons), ["home/application-x-example.svg 1-1024", "system/application-x-example.png 1-1024"])
+        XCTAssertTrue(icons.icons(named: "missing").isEmpty)
     }
 
     func testAnIconIsDrawnAtTheRequestedSize() throws {

@@ -40,6 +40,33 @@ private struct ClipExtent {
 }
 
 extension VectorContent {
+    func fitsViewport(_ viewport: CGRect, at placement: Affine) -> Bool {
+        func fits(_ from: Int, _ to: Int, at parent: Affine) -> Bool {
+            var i = from
+            while i < to {
+                let node = nodes[i], at = affine(node.transform).then(parent)
+                if node.group {
+                    if !fits(i + 1, Int(node.end), at: at) { return false }
+                    i = Int(node.end)
+                    continue
+                }
+                if !node.fill.isNone || node.isStroked {
+                    var bounds = pathBounds(node, at: at)
+                    if !bounds.isNull {
+                        if node.isStroked {
+                            let reach = Double(node.strokeWidth) * max(4, Double(node.miter)) / 2
+                            bounds = bounds.insetBy(dx: -reach * hypot(at.a, at.c), dy: -reach * hypot(at.b, at.d))
+                        }
+                        if !viewport.contains(bounds) { return false }
+                    }
+                }
+                i += 1
+            }
+            return true
+        }
+        return fits(0, nodes.count, at: placement)
+    }
+
     func pathBounds(_ n: VectorNode, at transform: Affine, moves: Bool = false) -> CGRect {
         var x = ClipExtent(), y = ClipExtent()
         var last = (x: 0.0, y: 0.0), start = last
@@ -119,16 +146,13 @@ extension VectorContent {
                 continue
             }
             guard painted == nil, i >= hidden, node.stroke.isNone, !node.fill.isNone else { return nil }
-            if clip.userSpace {
-                guard let box = box(node), at.bounds(box).insetBy(dx: -1, dy: -1).contains(area) else { return nil }
-            } else if !coversClip(node, at: at, area: area) {
-                return nil
-            }
+            guard coversClip(node, at: at, area: area) else { return nil }
             painted = node
             opacity = fade
         }
         guard var painted else { return nil }
-        if case .gradient = painted.fill, !tinted { return nil }
+        if case let .gradient(index) = painted.fill,
+           !tinted || gradients[Int(index)].colors.contains(where: { $0 & 0xff < 0xff }) { return nil }
         (painted.verbStart, painted.verbCount, painted.pointStart, painted.evenOdd) = (outline.verbStart, outline.verbCount, outline.pointStart, outline.evenOdd)
         painted.transform = outline.transform
         return (painted, opacity)

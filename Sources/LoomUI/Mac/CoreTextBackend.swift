@@ -1007,6 +1007,7 @@ extension LoomCoreTextBackend {
                 applyFallbackInk(&attributes)
                 reconstructed.setAttributes(attributes, range: range)
             }
+            for ink in box.colorRanges { reconstructed.addAttribute(LoomCoreTextBackend.colorKey, value: ink.color, range: ink.range) }
             attributed = reconstructed
         }
 
@@ -1496,31 +1497,34 @@ struct GPUIGlyphRun {
     private static let plainAttributes = [NSAttributedString.Key.underlineStyle, .strokeWidth, .backgroundColor, .baselineOffset, .superscript].map { $0.rawValue as NSString }
 
     private let native: CTRun
-    let count: Int
+    private let glyphs: Range<Int>
+    let paint: CGColor?
     let attributes: NSDictionary
+    var count: Int { glyphs.count }
 
-    private init?(_ run: CTRun) {
-        let count = CTRunGetGlyphCount(run)
-        guard count > 0 else { return nil }
+    private init(_ run: CTRun, _ glyphs: Range<Int>, paint: CGColor? = nil) {
         native = run
-        self.count = count
-        attributes = CTRunGetAttributes(run) as NSDictionary
+        self.glyphs = glyphs
+        self.paint = paint
+        attributes = run.attributes
     }
 
     struct Runs: Sequence, IteratorProtocol {
         fileprivate var remaining: ArraySlice<CTRun>
+        fileprivate let colors: [(range: NSRange, color: CGColor)]
+        fileprivate var parts: ArraySlice<(run: CTRun, glyphs: Range<Int>, color: CGColor?)> = []
 
         mutating func next() -> GPUIGlyphRun? {
-            while let run = remaining.popFirst() {
-                if let glyphs = GPUIGlyphRun(run) { return glyphs }
+            while parts.isEmpty, let run = remaining.popFirst() {
+                if colors.isEmpty, run.glyphCount > 0 { return GPUIGlyphRun(run, 0..<run.glyphCount) }
+                parts = run.parts(of: colors)[...]
             }
-            return nil
+            return parts.popFirst().map { GPUIGlyphRun($0.run, $0.glyphs, paint: $0.color) }
         }
     }
 
-    static func runs(in line: CTLine) -> Runs {
-        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-        return Runs(remaining: runs[...])
+    static func runs(in line: CTLine, painted colors: [(range: NSRange, color: CGColor)] = []) -> Runs {
+        Runs(remaining: line.glyphRuns[...], colors: colors)
     }
 
     var hasDelegate: Bool { attributes[Self.delegateKey] != nil }
@@ -1538,7 +1542,7 @@ struct GPUIGlyphRun {
     var usesContextColor: Bool { (attributes[Self.contextKey] as? Bool) == true }
 
     func copy(glyphs: inout [CGGlyph], positions: inout [CGPoint]) {
-        let range = CFRange(location: 0, length: count)
+        let range = CFRange(location: self.glyphs.lowerBound, length: count)
         CTRunGetGlyphs(native, range, &glyphs)
         CTRunGetPositions(native, range, &positions)
     }

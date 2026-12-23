@@ -240,7 +240,7 @@ final class SegmentsIconTests: XCTestCase {
         XCTAssertEqual(v.accessibilityInfo(for: e, prefix: "").value, .text("Plush Pepe"))
         let actions = v.segmentActions(for: e)
         XCTAssertEqual(actions.map(\.name), ["My gifts", "Plush Pepe"])
-        XCTAssertEqual(actions.first?.handler?(), true)
+        XCTAssertEqual(actions.first?.handler(), true)
         v.updateNow()
         XCTAssertEqual(v.runtime.value(of: "tab"), .int(0))
         XCTAssertEqual(v.accessibilityInfo(for: e, prefix: "").value, .text("My gifts"))

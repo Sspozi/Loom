@@ -107,6 +107,35 @@ final class ListMovesTests: XCTestCase {
         }
     }
 
+    func testSnapshotUsesTheFirstAttachedLayerOfTheVisibleOutgoingRow() {
+        final class Layer {
+            var attached = true
+        }
+        let row = Element(node: 0, kind: .vstack, scope: .empty)
+        let group = Element(node: 1, kind: .group, scope: .empty)
+        let child = Element(node: 2, kind: .rect, scope: .empty)
+        let sibling = Element(node: 3, kind: .rect, scope: .empty)
+        row.children = [group, sibling]
+        group.children = [child]
+        let top = Layer(), nested = Layer(), last = Layer()
+        row.renderObject = top
+        child.renderObject = nested
+        sibling.renderObject = last
+        func target(_ outgoing: Element?, visible: Bool = true) -> Layer? {
+            let move = LoomListRowCrossfade(outgoing: outgoing, incoming: sibling, visibleOrigin: visible, scrollShift: 0)
+            return move.snapshotTarget(isAttached: { $0.attached })
+        }
+        XCTAssertNil(target(nil))
+        XCTAssertNil(target(row, visible: false))
+        XCTAssertTrue(target(row) === top)
+        top.attached = false
+        XCTAssertTrue(target(row) === nested)
+        nested.attached = false
+        XCTAssertTrue(target(row) === last)
+        last.attached = false
+        XCTAssertNil(target(row))
+    }
+
     func testARowThatStaysDoesNotMove() throws {
         let page = try Page()
         XCTAssertFalse(try travel(from: 21, to: 1, in: page).moves)

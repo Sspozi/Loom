@@ -127,4 +127,12 @@ final class SpanBackgroundTests: XCTestCase {
             }
         }
     }
+
+    func testABackgroundCoversANumberInARightToLeftLine() throws {
+        let number = try laidOut("Text(\"12\")").placed.block.widths[0], last = try laidOut("Text(\" דהו\")").placed.block.widths[0]
+        let made = try laidOut("Text { Span(\"אבג \"); Span(\"12\").background(.red); Span(\" דהו\") }").placed.backgrounds
+        guard made.count == 1, case let .rounded(rect, _) = made[0].figure else { return XCTFail("\(made)") }
+        XCTAssertEqual(rect.minX, CGFloat(last), accuracy: 0.5)
+        XCTAssertEqual(rect.width, CGFloat(number) + 8, accuracy: 0.5)
+    }
 }

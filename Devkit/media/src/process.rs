@@ -1,9 +1,13 @@
-use ffmpeg_sidecar::command::FfmpegCommand;
+use ffmpeg_sidecar::{child::FfmpegChild, command::FfmpegCommand};
 use std::{
+    io::Read,
     process::{ChildStderr, ChildStdout},
+    sync::mpsc::{Receiver, sync_channel},
     thread,
     time::{Duration, Instant},
 };
+
+const DEADLINE: Duration = Duration::from_secs(10);
 
 pub(super) fn command() -> FfmpegCommand {
     let mut command = FfmpegCommand::new();
@@ -23,7 +27,7 @@ pub(super) fn run<T: Send + 'static>(
     let mut child = command.spawn().ok()?;
     let stdout = child.take_stdout()?;
     let stderr = child.take_stderr()?;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + DEADLINE;
     let output = thread::Builder::new().spawn(move || output(stdout));
     let metadata = thread::Builder::new().spawn(move || metadata(stderr));
     let success = loop {
@@ -42,4 +46,38 @@ pub(super) fn run<T: Send + 'static>(
     let output = output.ok()?.join().ok()?;
     let metadata = metadata.ok()?.join().ok()?;
     success.then_some((output?, metadata?))
+}
+
+pub(super) struct Frames {
+    child: FfmpegChild,
+    ready: Receiver<Vec<u8>>,
+}
+
+impl Frames {
+    pub(super) fn start(mut command: FfmpegCommand, bytes: usize) -> Option<Self> {
+        let mut child = command.spawn().ok()?;
+        let (send, ready) = sync_channel(1);
+        let output = child.take_stdout();
+        let frames = Self { child, ready };
+        let mut output = output?;
+        let read = move || {
+            let mut frame = vec![0; bytes];
+            while output.read_exact(&mut frame).is_ok() && send.send(frame).is_ok() {
+                frame = vec![0; bytes];
+            }
+        };
+        thread::Builder::new().spawn(read).ok()?;
+        Some(frames)
+    }
+
+    pub(super) fn next(&self) -> Option<Vec<u8>> {
+        self.ready.recv_timeout(DEADLINE).ok()
+    }
+}
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }

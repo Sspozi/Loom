@@ -95,7 +95,7 @@ enum LoomHostedPlayback {
             }
             ancestor = parent.layoutParent
         }
-        return !rect(target).intersection(visible).isEmpty
+        return FlatLevels.overlaps(rect(target), visible)
     }
 
     static func attachedContent<Layer: AnyObject>(of layer: Layer, to root: Layer, parent: (Layer) -> Layer?, isHidden: (Layer) -> Bool, isContent: (Layer) -> Bool) -> Layer? {

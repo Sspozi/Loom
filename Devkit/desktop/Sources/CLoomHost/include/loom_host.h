@@ -40,6 +40,11 @@ uint32_t loom_text_breaks(const char *_Nonnull text);
 uint32_t loom_text_break(uint32_t index);
 void loom_text_features(uint32_t set, const char *_Nonnull tags);
 LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
+typedef struct {
+    float left, right;
+    uint32_t start, glyphs;
+    bool backwards;
+} LoomTextGlyph;
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, float gap, float kern);
 void loom_text_attachment(const char *_Nonnull text, float size, float width, float gap);
@@ -52,6 +57,7 @@ float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 LoomTextExtent loom_text_extent(uint32_t id, uint32_t line, uint32_t start, uint32_t end);
+LoomTextGlyph loom_text_glyph(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
 typedef struct {
     uint32_t id;
@@ -66,6 +72,9 @@ typedef struct {
 
 LoomTextPiece loom_text_piece(uint32_t id, uint32_t start, uint32_t end, bool token);
 LoomTextPass loom_text_pass(uint32_t id, uint32_t index);
+bool loom_text_right_to_left(uint32_t id, uint32_t line);
+uint32_t loom_text_extents(uint32_t id, uint32_t line, uint32_t from, uint32_t to);
+float loom_text_extent_edge(uint32_t id, uint32_t line, uint32_t from, uint32_t to, uint32_t index, bool end);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
 void loom_clip_push(float x, float y, float w, float h);
@@ -262,6 +271,10 @@ void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const cha
 void loom_access_action(const char *_Nonnull name);
 void loom_host_redraw(void);
 bool loom_host_active(void);
+void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
+void loom_host_activate(void);
+void loom_host_hide(void);
+void loom_host_attention(void);
 void loom_host_wake(double seconds);
 void loom_host_pace(double seconds);
 void loom_host_shield(bool wanted);

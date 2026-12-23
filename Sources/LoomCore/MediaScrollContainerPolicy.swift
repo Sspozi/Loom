@@ -28,4 +28,16 @@ package enum LoomMediaScrollContainerPolicy {
     package static func allowsRaisedHost(isVerticalScroll: Bool, attached: Bool, mediaFollowsScroll: Bool, hostedViewsFollowScroll: Bool) -> Bool {
         isVerticalScroll && attached && (mediaFollowsScroll || hostedViewsFollowScroll)
     }
+
+    @inlinable package static func syncRaised<Scroll: AnyObject, Layer, LiveScrolls: Sequence>(
+        scroll: Scroll?, liveScrolls: @autoclosure () -> LiveScrolls, attachedLayer: (Scroll) -> Layer?,
+        place: (Scroll, Layer) -> Void, prune: (Bool) -> Void
+    ) where LiveScrolls.Element == Scroll? {
+        guard let scroll, liveScrolls().contains(where: { $0 === scroll }) else {
+            prune(false)
+            return
+        }
+        if let layer = attachedLayer(scroll) { place(scroll, layer) }
+        prune(true)
+    }
 }

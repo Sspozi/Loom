@@ -384,3 +384,284 @@ final class SharedTextBoxTests: XCTestCase {
         XCTAssertTrue(pool.get(key) === replacement)
     }
 }
+
+final class TextHighlightTests: XCTestCase {
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state ^ state >> 29
+        }
+        mutating func pick<T>(_ values: [T]) -> T { values[Int.random(in: values.indices, using: &self)] }
+    }
+
+    private static let latin = ["the", "meeting", "To", "AVATAR", "office", "fi", "Wave,", "station", "(ok)", "12:45", "naïve", "it’s", "extraordinarily", "->", "привет", "завтра", "ТУ", "ǆə", "“q”", "·…·"]
+    private static let mixed = latin + ["عندما", "نلتقي", "שלום", "🎉", "👍🏽", "👨‍👩‍👧", "日本語", "テスト", "한국어", "नमस्ते", "e\u{301}cole", "a\u{200D}b", "\n", "\t", "สวัสดี"]
+
+    private func spans(_ text: String, _ highlight: Range<String.Index>, color: Value = "accent") -> Value {
+        .list([
+            .record(["text": .string(String(text[..<highlight.lowerBound]))]),
+            .record(["text": .string(String(text[highlight])), "color": color, "background": "accent@0.15", "backgroundPadding": 0]),
+            .record(["text": .string(String(text[highlight.upperBound...]))]),
+        ])
+    }
+
+    private func key(_ spans: Value, _ font: FontSpec = FontSpec(size: 13), limit: Int = 3) -> TextKey {
+        TextKey(text: "", font: font, lineLimit: limit, align: .start, strike: false, underline: false, ink: .token("secondary"), spans: spans)
+    }
+
+    private func pixels(_ box: TextBox, _ theme: LoomTheme) throws -> Data {
+        let size = CGSize(width: min(box.size.width, 460) + 12, height: box.size.height + 8)
+        let image = try XCTUnwrap(TextRasterizer.draw(box, color: theme.color(box.key.ink, default: "text"), size: size, scale: 2, inset: Insets(top: 4, leading: 4, bottom: 4, trailing: 4), align: .start, space: LoomRasterSpace.sRGB))
+        return try XCTUnwrap(image.dataProvider?.data as Data?)
+    }
+
+    private func assertSameFills(_ actual: TextBox, _ expected: TextBox, _ label: String) {
+        let actual = actual.backgroundFigures(), expected = expected.backgroundFigures()
+        XCTAssertEqual(actual.map(\.color), expected.map(\.color), label)
+        for (one, other) in zip(actual, expected) {
+            guard case let .rounded(a, _) = one.figure, case let .rounded(b, _) = other.figure else { return XCTFail(label) }
+            for (x, y) in [(a.minX, b.minX), (a.maxX, b.maxX), (a.minY, b.minY), (a.maxY, b.maxY)] { XCTAssertEqual(x, y, accuracy: 0.0001, label) }
+        }
+    }
+
+    func testOnlyTextColoursAndTightFillsMakeAHighlight() {
+        func highlights(_ fields: [String: Value], _ change: (inout TextKey) -> Void = { _ in }) -> Bool {
+            var key = key(.list([.record(["text": "a"]), .record(LoomRecord(["text": "b"].merging(fields) { $1 }))]))
+            change(&key)
+            return key.highlights != nil
+        }
+        let fill: [String: Value] = ["background": "accent", "backgroundPadding": 0], paint = fill.merging(["color": "red"]) { $1 }
+        XCTAssertTrue(highlights(fill))
+        XCTAssertTrue(highlights(paint))
+        XCTAssertFalse(highlights(["color": "red"]))
+        XCTAssertFalse(highlights(["background": "accent"]))
+        let others: [String: Value] = [
+            "backgroundPadding": 2, "weight": "bold", "italic": true, "mono": true, "rounded": true, "code": true, "size": 12, "name": "Menlo-Regular", "style": "title", "kern": 1, "link": "x",
+            "emoji": "1", "image": "x", "underline": true, "strike": true, "spoiler": true, "pill": true, "badge": true, "block": true, "quote": .record(["id": "1"]), "text": "",
+        ]
+        for (name, value) in others { XCTAssertFalse(highlights(paint.merging([name: value]) { $1 }), name) }
+        let changes: [(inout TextKey) -> Void] = [{ $0.kern = 1 }, { $0.strike = true }, { $0.underline = true }, { $0.markdown = "bold" }, { $0.truncation = 1 }, { $0.truncation = 2 }, { $0.secret = true }]
+        for change in changes { XCTAssertFalse(highlights(paint, change)) }
+    }
+
+    func testMovingAHighlightDoesNotShapeTheTextAgain() throws {
+        let text = "The meeting near the station moved to Thursday عندما نلتقي 🎉 so please bring photos and coffee for everyone"
+        for prepares in [false, true] {
+            let system = TextSystem(theme: .light)
+            system.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+            for word in ["me", "meet", "meeting", "s", "station", "Thursday", "photos and coffee", "The", "one"] {
+                let key = key(spans(text, try XCTUnwrap(text.range(of: word))))
+                if prepares { system.prepare([(key, [180])], exact: [0]) }
+                let box = try XCTUnwrap(system.box(for: key, width: 180))
+                XCTAssertGreaterThan(box.lines.count, 1)
+                XCTAssertFalse(box.inkRanges.isEmpty)
+            }
+            XCTAssertEqual(system.layouts, 1)
+        }
+    }
+
+    func testTypingInASearchShapesEachTextOnce() throws {
+        let document = try LoomCompiler.compile("""
+        state query = ""
+        func at(text, q) = q == "" ? -1 : indexOf(lower(text), q)
+        func marked(text, q) = at(text, q) < 0 ? [["text": text]] : [
+            ["text": substring(text, 0, at(text, q))],
+            ["text": substring(text, at(text, q), at(text, q) + count(q)), "color": "accent", "background": "accent@0.15", "backgroundPadding": 0],
+            ["text": substring(text, at(text, q) + count(q))]
+        ]
+        VStack(alignment: .leading) {
+            for text in ["Stations near the bridge", "The state of the station: they moved the meeting to Thursday, so please check your calendar"] {
+                Text(spans: marked(text, query)).font(size: 13).color(.secondary).lineLimit(3)
+            }
+        }
+        """)
+        LoomSharedTextBoxes.shared.removeAll()
+        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 220, height: 200))
+        view.updateNow()
+        func boxes() -> [TextBox] {
+            var found: [TextBox] = []
+            view.runtime.root.forEachDescendant { if let box = $0.textLayout as? TextBox { found.append(box) } }
+            return found
+        }
+        let shaped = view.textShapings
+        for query in ["s", "st", "sta", "stat", "state", "stat", "station", ""] {
+            view.runtime.set("query", .string(query))
+            view.updateNow()
+            XCTAssertEqual(boxes().map(\.backgrounds.isEmpty), [query == "" || query == "state", query == ""], query)
+        }
+        XCTAssertEqual(view.textShapings, shaped)
+    }
+
+    func testAHighlightedTextIsTheSameAsOneShapedWithItsColours() throws {
+        var random = Seeded(state: 5), painted = 0, rounds = 0
+        let highlight: [String: Value] = ["color": "accent", "background": "accent@0.15", "backgroundPadding": 0]
+        let paints: [[String: Value]] = [
+            highlight, highlight, highlight, highlight, highlight, highlight, ["background": "red", "backgroundPadding": 0], ["color": "red@0.4", "background": "#12345678", "backgroundPadding": 0],
+            ["color": "clear", "background": "accent", "backgroundPadding": 0], ["color": "accent", "background": "accent"], ["color": "red"], ["color": "accent", "background": "accent", "backgroundPadding": 0, "weight": "bold"],
+        ]
+        let fonts = [FontSpec(size: 13), FontSpec(size: 14, weight: "medium"), FontSpec(size: 12), FontSpec(style: "title"), FontSpec(size: 13, monospaced: true)]
+        for round in 0..<400 {
+            let words = random.pick([Self.latin, Self.mixed, Self.mixed])
+            let text = (0..<Int.random(in: 1...16, using: &random)).map { _ in random.pick(words) }.joined(separator: round % 9 == 0 ? "" : " ")
+            let cuts = Set((0..<random.pick([2, 2, 2, 4, 5])).map { _ in random.pick(Array(text.indices) + [text.endIndex]) }).union([text.startIndex, text.endIndex]).sorted()
+            let paint = random.pick(paints), theme = round.isMultiple(of: 2) ? LoomTheme.light : .dark
+            let pieces = zip(cuts, cuts.dropFirst()).enumerated().map { index, piece -> Value in
+                let fields = index.isMultiple(of: 2) ? [:] : index == 3 ? random.pick(paints) : paint
+                return .record(LoomRecord(fields.merging(["text": .string(String(text[piece.0..<piece.1]))]) { $1 }))
+            }
+            var key = key(.list(pieces), random.pick(fonts), limit: random.pick([0, 1, 1, 2, 3]))
+            key.truncation = random.pick([0, 0, 0, 0, 0, 1, 2, TextKey.balance, TextKey.clip])
+            key.align = random.pick([.start, .start, .center, .end])
+            key.naturalAlignment = random.pick([false, false, true])
+            key.firstLineIndent = random.pick([0, 0, 0, 14.5])
+            let warm = TextSystem(theme: theme), cold = TextSystem(theme: theme)
+            warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+            cold.sharedBoxes = nil
+            for width in [CGFloat.greatestFiniteMagnitude, CGFloat.random(in: 60...440, using: &random).rounded()] {
+                if round.isMultiple(of: 3) { warm.prepare([(key, [width])], exact: [0]) }
+                let actual = try XCTUnwrap(warm.box(for: key, width: width)), expected = try XCTUnwrap(cold.box(for: key, width: width))
+                let label = "\(key.spans) \(key.font) limit \(key.lineLimit) truncation \(key.truncation) width \(width)"
+                rounds += 1
+                if !actual.inkRanges.isEmpty { painted += 1 }
+                XCTAssertTrue(expected.inkRanges.isEmpty)
+                XCTAssertEqual(actual.size, expected.size, label)
+                XCTAssertEqual(actual.origins.map(\.y), expected.origins.map(\.y), label)
+                for (one, other) in zip(actual.origins, expected.origins) { XCTAssertEqual(one.x, other.x, accuracy: 0.0001, label) }
+                XCTAssertEqual(actual.truncated, expected.truncated, label)
+                XCTAssertEqual(actual.lines.map(\.characterRange), expected.lines.map(\.characterRange), label)
+                XCTAssertEqual(actual.drawnGlyphs, expected.drawnGlyphs, label)
+                XCTAssertEqual(actual.string, expected.string, label)
+                assertSameFills(actual, expected, label)
+                XCTAssertTrue(actual.inkRanges.isEmpty || !actual.backgrounds.isEmpty, label)
+                XCTAssertTrue(try pixels(actual, theme) == pixels(expected, theme) || pixels(actual, theme) == pixels(expected, theme), label)
+            }
+        }
+        XCTAssertGreaterThan(painted * 10, rounds)
+    }
+
+    func testAHighlightFollowsTheTheme() throws {
+        let text = "Bring photos to the station عندما نلتقي tomorrow, because everyone asked for them"
+        let key = key(spans(text, try XCTUnwrap(text.range(of: "station")), color: "red"), limit: 2)
+        let system = TextSystem(theme: .light), fresh = TextSystem(theme: .dark)
+        system.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+        fresh.sharedBoxes = nil
+        let light = try XCTUnwrap(system.box(for: key, width: 170)), before = try pixels(light, .light)
+        system.theme = .dark
+        let dark = try XCTUnwrap(system.box(for: key, width: 170))
+        XCTAssertTrue(dark === light)
+        XCTAssertEqual(try pixels(dark, .dark), try pixels(try XCTUnwrap(fresh.layout(key, width: 170, generation: nil)), .dark))
+        XCTAssertNotEqual(try pixels(dark, .dark), before)
+        var hidden = LoomTheme.dark
+        hidden.colors["red"] = .clear
+        system.theme = hidden
+        XCTAssertFalse(system.adopt(dark))
+        XCTAssertTrue(try XCTUnwrap(system.box(for: key, width: 170)).inkRanges.isEmpty)
+    }
+
+    func testAnEllipsisHasTheColourItHadBefore() throws {
+        for (text, word, width) in [("👨‍👩‍👧 b завтра b to the 12:45", " завтра", 100), ("bring photos to the station", "station", 120), ("bring photos to the station", "photos to the station", 120), ("bring photos\n \nto the station", "photos\n \nto", 200),
+                                    ("bring photos نلتقي\n \nto the station", "photos نلتقي\n \nto", 200),
+                                    ("bring photos نلتقي\nto the station\n \nat ten", "photos نلتقي\nto", 200)] as [(String, String, CGFloat)] {
+            for limit in 1...3 {
+                let key = key(spans(text, try XCTUnwrap(text.range(of: word)), color: "red"), limit: limit), warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+                warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+                cold.sharedBoxes = nil
+                let box = try XCTUnwrap(warm.box(for: key, width: width))
+                XCTAssertFalse(box.inkRanges.isEmpty)
+                XCTAssertEqual(try pixels(box, .light), try pixels(try XCTUnwrap(cold.box(for: key, width: width)), .light), "\(word) in \(limit)")
+            }
+        }
+    }
+
+    func testAnEllipsisFollowsTheTextColour() throws {
+        let marked = Value.list([.record(["text": "bring photos to the ", "color": "red"]), .record(["text": "station", "color": "accent", "background": "accent@0.15", "backgroundPadding": 0])])
+        var theme = LoomTheme.light
+        theme.colors["secondary"] = theme.colors["blue"]
+        for width in [120, 400] as [CGFloat] {
+            let key = key(marked, limit: 1), warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+            warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+            cold.sharedBoxes = nil
+            let box = try XCTUnwrap(warm.box(for: key, width: width)), expected = try XCTUnwrap(cold.box(for: key, width: width))
+            XCTAssertFalse(box.inkRanges.isEmpty)
+            XCTAssertEqual(box.truncated, width == 120)
+            XCTAssertEqual(box.keepsColors(theme), expected.keepsColors(theme))
+            XCTAssertEqual(box.keepsColors(theme), !box.truncated)
+        }
+    }
+
+    func testAHighlightIsNotTakenFromAnotherSpellingOfTheText() throws {
+        for (text, word) in [("Résumé final.pdf", "pdf"), ("한국어 photo.jpg", "photo"), ("é ok", "ok")] {
+            let composed = (text: text.precomposedStringWithCanonicalMapping, word: word.precomposedStringWithCanonicalMapping)
+            let decomposed = (text: text.decomposedStringWithCanonicalMapping, word: word.decomposedStringWithCanonicalMapping)
+            for (first, second) in [(decomposed, composed), (composed, decomposed)] {
+                let marked = key(spans(second.text, try XCTUnwrap(second.text.range(of: second.word)), color: "red"), limit: 1), warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+                warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+                cold.sharedBoxes = nil
+                _ = warm.box(for: key(.list([.record(["text": .string(first.text)])]), limit: 1), width: 300)
+                let box = try XCTUnwrap(warm.box(for: marked, width: 300)), expected = try XCTUnwrap(cold.box(for: marked, width: 300))
+                XCTAssertTrue(box.string.isEqual(to: second.text), second.text)
+                XCTAssertEqual(try pixels(box, .light), try pixels(expected, .light), second.text)
+            }
+        }
+    }
+
+    func testFillsStayInPlaceWhereverALineIsCut() throws {
+        let text = "สวัสดี photos to the station near the bridge", warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+        warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+        cold.sharedBoxes = nil
+        var painted = 0
+        for word in ["photos", "station", " near", "the bridge"] {
+            let key = key(spans(text, try XCTUnwrap(text.range(of: word))), limit: 1)
+            for width in stride(from: CGFloat(40), through: 280, by: 1) {
+                let box = try XCTUnwrap(warm.box(for: key, width: width)), label = "\(word) at \(width)"
+                if !box.inkRanges.isEmpty { painted += 1 }
+                assertSameFills(box, try XCTUnwrap(cold.box(for: key, width: width)), label)
+            }
+        }
+        XCTAssertGreaterThan(painted, 800)
+    }
+
+    func testFillsKeepTheirExactEdges() throws {
+        let paint: [String: Value] = ["color": "accent", "background": "accent@0.15", "backgroundPadding": 0], fill: [String: Value] = ["background": "red", "backgroundPadding": 0]
+        let pieces: [(String, [String: Value])] = [("To", [:]), (" пр", fill), ("ивет ", [:]), ("привет テスト สวัสดี завт", paint), ("ра ", [:]), ("fi it’s завтра ·…· station ТУ ТУ ·…·", fill)]
+        let key = key(.list(pieces.map { .record(LoomRecord($1.merging(["text": .string($0)]) { $1 })) }), FontSpec(style: "title"), limit: 0)
+        let warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+        warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+        cold.sharedBoxes = nil
+        let actual = warm.box(for: key), expected = cold.box(for: key)
+        XCTAssertEqual(actual.inkRanges.count, 3)
+        XCTAssertEqual(actual.backgroundFigures().map(\.figure), expected.backgroundFigures().map(\.figure))
+    }
+
+    func testOtherFontsAndClearColoursAreShapedWithTheirSpans() throws {
+        func isShared(_ theme: LoomTheme, _ font: FontSpec = FontSpec(size: 13), color: Value = "accent") throws -> Bool {
+            let system = TextSystem(theme: theme), text = "bring photos to the station"
+            system.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+            let box = try XCTUnwrap(system.box(for: key(spans(text, try XCTUnwrap(text.range(of: "photos")), color: color), font), width: 200))
+            XCTAssertEqual(box.backgrounds.count, 1)
+            return !box.inkRanges.isEmpty
+        }
+        XCTAssertTrue(try isShared(.light))
+        XCTAssertFalse(try isShared(.light, color: "clear"))
+        var family = LoomTheme.light, native = LoomTheme.light
+        family.fontFamily = LoomFontFamily(id: "Georgia", font: { size, _, _ in LoomFont.named("Georgia", size: size) ?? .systemFont(ofSize: size) })
+        native.nativeFonts["nativeCaption"] = LoomFont.systemFont(ofSize: 13)
+        XCTAssertFalse(try isShared(family))
+        XCTAssertFalse(try isShared(native, FontSpec(style: "nativeCaption")))
+        XCTAssertTrue(try isShared(native))
+    }
+
+    func testHighlightsOfOneTextDoNotContinueEachOther() throws {
+        let text = "Bring photos to the station tomorrow, because everyone asked for them and we forgot them last weekend"
+        let system = TextSystem(theme: .light)
+        system.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+        let boxes = try ["photos", "station", "weekend"].map { word in try XCTUnwrap(system.box(for: key(spans(text, try XCTUnwrap(text.range(of: word))), limit: 0), width: 120)) }
+        XCTAssertGreaterThan(boxes[0].lines.count, 2)
+        for (old, next) in zip(boxes, boxes.dropFirst()) {
+            XCTAssertTrue(next.lines[0] === old.lines[0])
+            XCTAssertFalse(next.continues(old))
+            XCTAssertNil(next.unchangedHeight(since: old))
+        }
+    }
+}

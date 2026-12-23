@@ -44,6 +44,21 @@ final class HostTypesTests: XCTestCase {
         XCTAssertTrue(window.hasTextResponder)
     }
 
+    func testAnEditableDocumentEditorCountsAsATextResponder() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app)
+        let editor = LoomTextKitEditor()
+        window.contentView?.addSubview(view)
+        window.makeFirstResponder(view)
+        XCTAssertFalse(window.hasTextResponder)
+        editor.attach(to: view)
+        window.makeFirstResponder(view)
+        XCTAssertTrue(window.hasTextResponder)
+        editor.isEditable = false
+        XCTAssertFalse(window.hasTextResponder)
+    }
+
     func testChangesOfAViewWithoutALayerCallTheirCompletion() {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         var completed: [Bool] = []

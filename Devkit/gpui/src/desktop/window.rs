@@ -39,6 +39,9 @@ struct Pending {
     url: Option<String>,
     shield: Option<bool>,
     title: Option<String>,
+    activate: bool,
+    attention: bool,
+    hide: bool,
 }
 
 #[derive(Default)]
@@ -61,6 +64,7 @@ thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static PRESENCE: Cell<Option<extern "C" fn(bool, bool)>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static LIFT: Cell<Option<extern "C" fn() -> bool>> = const { Cell::new(None) };
     static STEP: Cell<Option<extern "C" fn(f32, f32, f32, f32) -> bool>> = const { Cell::new(None) };
@@ -301,6 +305,15 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if let Some(title) = pending.title {
         window.set_window_title(&title);
     }
+    if pending.hide {
+        window.minimize_window();
+    }
+    if pending.activate {
+        window.activate_window();
+    }
+    if pending.attention {
+        window.request_attention();
+    }
     if pending.quit {
         cx.quit();
     }
@@ -418,7 +431,11 @@ impl Render for Screen {
                         let scale = window.scale_factor();
                         let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.scale == scale;
                         let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
-                        let Some(scene) = next.map(|n| n.scene).or_else(|| stage_frame(bounds, window, cx)) else {
+                        let staged = next.map(|n| n.scene).or_else(|| {
+                            stage::expect_single_frame();
+                            stage_frame(bounds, window, cx)
+                        });
+                        let Some(scene) = staged else {
                             if !window.is_visible() {
                                 return SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default();
                             }
@@ -591,6 +608,12 @@ pub fn load_fonts(cx: &mut App) {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn load_fonts(_: &mut App) {}
 
+fn report_presence(window: &Window) {
+    if let Some(changed) = PRESENCE.get() {
+        changed(window.is_window_active(), window.is_visible());
+    }
+}
+
 pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     surface::opened();
     surface::set_visible(window.is_visible());
@@ -602,11 +625,16 @@ pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     window.focus(&focus, cx);
     let visibility = window.observe_window_visibility(|visibility, window, _| {
         surface::set_visible(visibility.is_visible());
+        report_presence(window);
         if visibility.is_visible() {
             window.refresh();
         }
     });
-    let activation = cx.observe_window_activation(window, |_, window, _| window.refresh());
+    let activation = cx.observe_window_activation(window, |_, window, _| {
+        report_presence(window);
+        window.refresh();
+    });
+    report_presence(window);
     Screen { focus, _visibility: visibility, _activation: activation }
 }
 
@@ -973,6 +1001,29 @@ pub fn loom_host_active() -> bool {
 }
 
 #[ffi_export]
+pub fn loom_host_presence(changed: extern "C" fn(bool, bool)) {
+    PRESENCE.set(Some(changed));
+}
+
+#[ffi_export]
+pub fn loom_host_activate() {
+    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (true, false));
+    loom_host_signal();
+}
+
+#[ffi_export]
+pub fn loom_host_hide() {
+    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (false, true));
+    loom_host_signal();
+}
+
+#[ffi_export]
+pub fn loom_host_attention() {
+    PENDING.with_borrow_mut(|p| p.attention = true);
+    loom_host_signal();
+}
+
+#[ffi_export]
 pub fn loom_host_wake(seconds: f64) {
     if seconds.is_finite() {
         PENDING.with_borrow_mut(|p| p.wake = Some(p.wake.map_or(seconds, |w| w.min(seconds)).max(0.)));
@@ -1305,6 +1356,59 @@ mod tests {
         forget();
         surface::recycle();
         assert_eq!((TICKS.get(), counts), (7, vec![0, 0, 1, 0, 1, 0, 0]));
+    }
+
+    #[test]
+    fn a_text_is_staged_once_more_when_its_scale_stands_still() {
+        thread_local! {
+            static SCALE: Cell<f32> = const { Cell::new(1.) };
+            static STAGED: Cell<u32> = const { Cell::new(0) };
+        }
+        extern "C" fn zoom(_: f32, _: f32, _: f32, _: f64) {
+            STAGED.set(STAGED.get() + 1);
+            stage::loom_text_paint(1, 0, 10., 30., SCALE.get(), 1., false, 0);
+        }
+
+        let _guard = media::tests::exclusive();
+        forget();
+        surface::recycle();
+        install_hooks(zoom, mouse, scroll, key);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        visual.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        let staged = [1., 0.9, 0.9, 1.].map(|scale| {
+            SCALE.set(scale);
+            STAGED.set(0);
+            visual.update(|window, _| request_frame(window));
+            for _ in 0..5 {
+                visual.platform_window().simulate_frame_request(Default::default());
+                visual.run_until_parked();
+            }
+            STAGED.get()
+        });
+        assert_eq!(staged, [1, 2, 1, 1]);
+
+        SCALE.set(0.8);
+        STAGED.set(0);
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        for _ in 0..5 {
+            visual.platform_window().simulate_frame_request(Default::default());
+            visual.run_until_parked();
+        }
+        assert_eq!(STAGED.get(), 1, "a picture on its own is exact");
+
+        drop(visual);
+        drop(cx);
+        forget();
+        surface::recycle();
     }
 
     #[test]
@@ -1796,5 +1900,34 @@ mod tests {
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
         visual.update(settle);
         assert_eq!(visual.window_title().as_deref(), Some("Settings"));
+    }
+
+    #[test]
+    fn requests_reach_a_window_that_draws_no_frames() {
+        thread_local! { static SEEN: RefCell<Vec<(bool, bool)>> = const { RefCell::new(Vec::new()) }; }
+        extern "C" fn seen(active: bool, visible: bool) {
+            SEEN.with_borrow_mut(|s| s.push((active, visible)));
+        }
+        loom_host_presence(seen);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        let any = handle.into();
+        SEEN.take();
+        cx.simulate_window_visibility_change(any, gpui::WindowVisibility::Hidden);
+        gpui::VisualTestContext::from_window(any, &cx).deactivate_window();
+        assert_eq!(SEEN.take().last(), Some(&(false, false)));
+
+        loom_host_hide();
+        loom_host_activate();
+        loom_host_attention();
+        assert!(PENDING.with_borrow(|p| p.activate && p.attention && !p.hide && !p.redraw));
+        cx.update_window(any, |_, window, cx| settle(window, cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(SEEN.take(), [(true, false)]);
+        assert!(PENDING.with_borrow(|p| !p.activate && !p.attention && !p.hide));
+        cx.simulate_window_visibility_change(any, gpui::WindowVisibility::Visible);
+        assert_eq!(SEEN.take(), [(true, true)]);
+        PRESENCE.set(None);
     }
 }

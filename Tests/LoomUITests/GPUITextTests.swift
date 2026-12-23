@@ -239,6 +239,28 @@ final class GPUITextTests: XCTestCase {
         XCTAssertNil(mismatch?.offset, file: file, line: line)
     }
 
+    func testAHighlightPlacesTheGlyphsOfATextShapedWithItsColours() throws {
+        let warm = TextSystem(theme: .light), cold = TextSystem(theme: .light)
+        warm.sharedBoxes = LoomSharedTextBoxes(limit: 64)
+        cold.sharedBoxes = nil
+        let text = "Bring AVATAR photos to the office near the station عندما نلتقي 🎉 tomorrow, because everyone asked"
+        for word in ["AVA", "photos", "station", "tomorrow, because everyone", "Bring", "asked"] {
+            let range = try XCTUnwrap(text.range(of: word))
+            for limit in [0, 1, 2] {
+                var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: limit, align: .start, strike: false, underline: false, ink: .token("secondary"))
+                key.spans = .list([
+                    .record(["text": .string(String(text[..<range.lowerBound]))]),
+                    .record(["text": .string(word), "color": "accent", "background": "accent@0.15", "backgroundPadding": 0]),
+                    .record(["text": .string(String(text[range.upperBound...]))]),
+                ])
+                let highlighted = try XCTUnwrap(warm.box(for: key, width: 190)), shaped = try XCTUnwrap(cold.layout(key, width: 190, generation: nil))
+                XCTAssertFalse(highlighted.inkRanges.isEmpty)
+                XCTAssertTrue(shaped.inkRanges.isEmpty)
+                assertSameGlyphs(try renderText(highlighted), try renderText(shaped))
+            }
+        }
+    }
+
     func testAppendedSpansReusePlacedLinesAndMatchFreshGlyphs() throws {
         let incremental = TextSystem(theme: .light)
         incremental.sharedBoxes = nil

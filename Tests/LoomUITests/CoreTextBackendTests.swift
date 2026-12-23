@@ -1016,6 +1016,56 @@ final class CaretOffsetTests: XCTestCase {
         }
     }
 
+    func testColoursThatChangeBetweenPlainCharactersMoveNoGlyph() {
+        func glyphs(_ line: CTLine) -> [(name: [Int], place: [CGFloat])] {
+            line.glyphRuns.flatMap { run in
+                var names = [CGGlyph](repeating: 0, count: run.glyphCount)
+                CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &names)
+                return zip(names, run.glyphs).map { ([Int($0), $1.index], [$1.x, $1.advance]) }
+            }
+        }
+        var random = Seeded(state: 17), kept = 0, refused = 0
+        let fonts = Self.fonts.filter { $0.fontName.hasPrefix(".") }
+        XCTAssertGreaterThan(fonts.count, 20)
+        for _ in 0..<1_500 {
+            let pool = random.pick(Self.pools)
+            let string = (0..<Int.random(in: 1...12, using: &random)).map { _ in random.pick(random.pick(pool)) }.joined(separator: random.chance(0.9) ? " " : "")
+            let plain = NSAttributedString(string: string, attributes: [.font: random.pick(fonts)]), text = string as NSString
+            let borders = [Int.random(in: 0...plain.length, using: &random), Int.random(in: 0...plain.length, using: &random)].sorted()
+            guard borders[0] < borders[1] else { continue }
+            let painted = NSMutableAttributedString(attributedString: plain)
+            painted.addAttribute(LoomCoreTextBackend.colorKey, value: CGColor(gray: 0, alpha: 1), range: NSRange(location: 0, length: plain.length))
+            painted.addAttribute(LoomCoreTextBackend.colorKey, value: CGColor(gray: 1, alpha: 1), range: NSRange(location: borders[0], length: borders[1] - borders[0]))
+            let inside = borders.filter { $0 > 0 && $0 < plain.length }, width = Double.random(in: 40...400, using: &random)
+            guard LoomGlyphCaretRules.keepsGlyphs(recoloredAt: inside, in: string) else { refused += 1; continue }
+            let lines = wrapped(plain, width: width), expected = wrapped(painted, width: width)
+            guard lines.allSatisfy({ $0.keepsGlyphs(recoloredAt: inside, in: text) }) else { refused += 1; continue }
+            kept += 1
+            let label = "\(borders) of \(string.debugDescription) at \(width)", drawn = lines.flatMap(glyphs), colored = expected.flatMap(glyphs)
+            XCTAssertEqual(lines.map(\.characterRange), expected.map(\.characterRange), label)
+            XCTAssertEqual(drawn.map(\.name), colored.map(\.name), label)
+            for (one, other) in zip(drawn.flatMap(\.place), colored.flatMap(\.place)) { XCTAssertEqual(one, other, accuracy: 0.0001, label) }
+        }
+        XCTAssertGreaterThan(kept, 300)
+        XCTAssertGreaterThan(refused, 200)
+    }
+
+    func testColoursThatWouldBreakALigatureAreRefused() throws {
+        let helvetica = try XCTUnwrap(NSFont(name: "Helvetica", size: 14))
+        let line = LoomTypesetter.line("office", font: helvetica), text = "office" as NSString
+        XCTAssertLessThan(line.glyphCount, 6)
+        XCTAssertTrue(line.keepsGlyphs(recoloredAt: [1, 5], in: text))
+        XCTAssertFalse(line.keepsGlyphs(recoloredAt: [3], in: text))
+        let time = "meeting 12:45 ok" as NSString, whole = CTTypesetterCreateWithAttributedString(NSAttributedString(string: time as String, attributes: [.font: LoomFont.systemFont(ofSize: 14)]))
+        for (start, kept) in [(0, true), (8, true), (10, false), (14, true)] {
+            XCTAssertEqual(CTTypesetterCreateLine(whole, CFRange(location: start, length: 16 - start)).keepsGlyphs(recoloredAt: [15], in: time), kept, "\(start)")
+        }
+        XCTAssertTrue(LoomGlyphCaretRules.keepsGlyphs(recoloredAt: [1, 3], in: "office 👨‍👩‍👧 שלום\ntwo テスト"))
+        for (string, border) in [("a👍🏽", 1), ("שלום", 2), ("テスト", 1), ("e\u{301}x", 1), ("a\u{200D}b", 2), ("x\ny", 1), ("a", 0), ("a", 1), ("office\u{AD}", 1), ("office \u{FEFF}", 1), ("office\t", 1), ("office \u{301}", 1), ("office\u{200D}", 1), ("office \u{200D}🎉", 1), ("🎉 שלום office", 9), ("office\n1 שלום", 1)] {
+            XCTAssertFalse(LoomGlyphCaretRules.keepsGlyphs(recoloredAt: [border], in: string), string)
+        }
+    }
+
     func testAWiderWidthIsServedUntilAnotherWordFits() throws {
         let system = TextSystem(theme: .light)
         system.sharedBoxes = nil

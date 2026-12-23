@@ -571,7 +571,9 @@ public final class Model3DAsset {
         var animHi = bHi
         if let skel, !clipList.isEmpty {
             let jointCount = skel.joints.count
-            var jointRadii = [Float](repeating: 0, count: jointCount)
+            var jointRadii = [Float](repeating: -1, count: jointCount)
+            var minWeightSum: Float = 1, maxWeightSum: Float = 1
+            var cardReach: Float = 0
             var bindPos = [F3](repeating: .zero, count: jointCount)
             for j in 0 ..< jointCount {
                 let c = skel.bindGlobal[j].columns.3
@@ -582,12 +584,21 @@ public final class Model3DAsset {
                     let p = F3(v.px, v.py, v.pz)
                     let js = [Int(v.j0), Int(v.j1), Int(v.j2), Int(v.j3)]
                     let ws = [v.w0, v.w1, v.w2, v.w3]
-                    for k in 0 ..< 4 where ws[k] > 0.01 && js[k] < jointCount {
+                    let sum = v.w0 + v.w1 + v.w2 + v.w3
+                    minWeightSum = min(minWeightSum, sum)
+                    maxWeightSum = max(maxWeightSum, sum)
+                    if v.pad0 != 0 {
+                        let x = Float(Int16(truncatingIfNeeded: v.pad0)) / 1024
+                        let y = Float(Int16(truncatingIfNeeded: v.pad0 >> 16)) / 1024
+                        cardReach = max(cardReach, (x * x + y * y).squareRoot())
+                    }
+                    for k in 0 ..< 4 where ws[k] > 0 && js[k] < jointCount {
                         let d = simd_length(p - bindPos[js[k]])
                         if d > jointRadii[js[k]] { jointRadii[js[k]] = d }
                     }
                 }
             }
+            var cardLo = bLo, cardHi = bHi
             var gPose = [M4](repeating: M3D.identity, count: jointCount)
             for clip in clipList {
                 let sampleCount = 8
@@ -604,16 +615,38 @@ public final class Model3DAsset {
                         }
                         let local = M3D.tqs(lt, simd_quatf(vector: lr), ls)
                         gPose[j] = joint.parentIndex >= 0 ? gPose[joint.parentIndex] * local : local
-                        let pos = F3(gPose[j].columns.3.x, gPose[j].columns.3.y, gPose[j].columns.3.z)
-                        let s0 = simd_length(F3(gPose[j].columns.0.x, gPose[j].columns.0.y, gPose[j].columns.0.z))
-                        let s1 = simd_length(F3(gPose[j].columns.1.x, gPose[j].columns.1.y, gPose[j].columns.1.z))
-                        let s2 = simd_length(F3(gPose[j].columns.2.x, gPose[j].columns.2.y, gPose[j].columns.2.z))
-                        let r = jointRadii[j] * max(s0, max(s1, s2))
-                        let ext = F3(repeating: r)
+                        if cardReach > 0 {
+                            let (x, y, z, t) = gPose[j].columns
+                            let scale = max(simd_length(F3(x.x, x.y, x.z)),
+                                            simd_length(F3(y.x, y.y, y.z)), simd_length(F3(z.x, z.y, z.z)))
+                            let radius = F3(repeating: scale * max(0, jointRadii[j]))
+                            let jointPosition = F3(t.x, t.y, t.z)
+                            cardLo = simd_min(cardLo, jointPosition - radius)
+                            cardHi = simd_max(cardHi, jointPosition + radius)
+                        }
+                        guard jointRadii[j] >= 0 else { continue }
+                        let skin = gPose[j] * joint.inverseBindMatrix
+                        let center = skin * F4(bindPos[j], 1)
+                        let pos = F3(center.x, center.y, center.z)
+                        let (x, y, z, _) = skin.columns
+                        let ext = F3(
+                            simd_length(F3(x.x, y.x, z.x)),
+                            simd_length(F3(x.y, y.y, z.y)),
+                            simd_length(F3(x.z, y.z, z.z))
+                        ) * jointRadii[j]
                         animLo = simd_min(animLo, pos - ext)
                         animHi = simd_max(animHi, pos + ext)
                     }
                 }
+            }
+            if minWeightSum != 1 || maxWeightSum != 1 {
+                animLo = simd_min(animLo * minWeightSum, animLo * maxWeightSum)
+                animHi = simd_max(animHi * minWeightSum, animHi * maxWeightSum)
+            }
+            if cardReach > 0 {
+                let reach = F3(repeating: cardReach)
+                animLo = simd_min(cardLo, animLo - reach)
+                animHi = simd_max(cardHi, animHi + reach)
             }
         }
         lo = animLo
@@ -767,6 +800,7 @@ public final class AnimationPlayer3D {
                 localT[i] = skel.joints[i].bindTranslation
                 localR[i] = skel.joints[i].bindRotation
                 localS[i] = skel.joints[i].bindScale
+                skinMatrices[i] = globalPose[i] * skel.joints[i].inverseBindMatrix
             }
         }
         poseDirty = false

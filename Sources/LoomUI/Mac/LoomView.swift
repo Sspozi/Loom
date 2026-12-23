@@ -4532,36 +4532,39 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if event.keyCode == 53 { releasePointerLock() }
         if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
-        if routesKeys, let name = LoomView.keyName(event) ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(name),
-           handleTaking("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)], directInput: routesShortcutKeys && !event.isARepeat) { return }
+        let name = LoomView.keyName(event)
+        if routesKeys, let routed = name ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(routed),
+           handleTaking("key", [.string(routed), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)], directInput: routesShortcutKeys && !event.isARepeat) { return }
         if focused == nil, layerScrollMotion.keyDown(event) { return }
-        switch event.keyCode {
-        case 48:
+        if event.keyCode == 48 {
             moveFocus(forward: !event.modifierFlags.contains(.shift))
-        case 49, 36, 76:
-            if let e = focused, e.kind == .toggle {
-                activate(e, flipping: e, directInput: !event.isARepeat)
-            } else if let e = focused { activate(e, directInput: !event.isARepeat) } else { super.keyDown(with: event) }
-        case 123, 124:
-            if let e = focused, isBusy(e) { return }
-            let towardsMaximum = (event.keyCode == 124) != (focused?.style.flipsForRightToLeft == true)
-            if let e = focused, e.kind == .slider {
-                let step = sliderStep(e)
-                setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + (towardsMaximum ? step : -step))))
-            } else if let e = focused, e.kind == .stepSlider {
-                stepSlider(e, by: towardsMaximum ? 1 : -1)
-            } else { super.keyDown(with: event) }
-        case 125, 126:
-            if let e = focused, e.kind == .slider, e.style.vertical {
-                if isBusy(e) { return }
-                let step = event.keyCode == 126 ? sliderStep(e) : -sliderStep(e)
-                setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + step)))
-            } else { super.keyDown(with: event) }
-        case 53:
-            focus(nil)
-        default:
-            super.keyDown(with: event)
+            return
         }
+        if let e = focused, let name {
+            switch LoomFocusedControlKey.action(for: name, on: e) {
+            case .activate where e.kind == .toggle:
+                activate(e, flipping: e, directInput: !event.isARepeat)
+                return
+            case .activate:
+                activate(e, directInput: !event.isARepeat)
+                return
+            case let .adjust(direction):
+                if isBusy(e) { return }
+                if e.kind == .stepSlider {
+                    stepSlider(e, by: direction)
+                } else {
+                    let value = e.style.value + Double(direction) * sliderStep(e)
+                    setSlider(e, max(e.style.minValue, min(e.style.maxValue, value)))
+                }
+                return
+            case .clear:
+                focus(nil)
+                return
+            case nil:
+                if (name == "left" || name == "right"), isBusy(e) { return }
+            }
+        }
+        if name == "escape" { focus(nil) } else { super.keyDown(with: event) }
     }
 
     public override func smartMagnify(with event: NSEvent) {
@@ -5231,13 +5234,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func retireListMoveNatives(_ moves: [LoomListRowCrossfade]) {
         guard !moves.isEmpty, !natives.isEmpty else { return }
-        func projectedLayer(_ element: Element) -> CALayer? {
-            if let layer = element.renderObject as? CALayer, layer.superlayer != nil { return layer }
-            for child in element.children {
-                if let layer = projectedLayer(child) { return layer }
-            }
-            return nil
-        }
         var byRow: [ObjectIdentifier: LoomListRowCrossfade] = [:]
         for move in moves {
             if let row = move.outgoing { byRow[ObjectIdentifier(row)] = move }
@@ -5251,7 +5247,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             nativeExits.removeValue(forKey: id)
             followFast.removeValue(forKey: id)
             hostSlots.removeValue(forKey: id)
-            if move.visibleOrigin, let row = move.outgoing, let target = projectedLayer(row),
+            if let target = move.snapshotTarget(isAttached: { (layer: CALayer) in layer.superlayer != nil }),
                let layer = native.view.layer, let host = layer.superlayer,
                let pixels = LoomCardFlip.snapshot(layer) {
                 CATransaction.begin()

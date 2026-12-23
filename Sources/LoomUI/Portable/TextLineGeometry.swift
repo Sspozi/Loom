@@ -164,9 +164,9 @@ extension LoomLineGeometry {
         return [min(start, end)...max(start, end)]
     }
 
-    func runSpans(_ selection: NSRange, skipsTokens: Bool = false) -> [ClosedRange<CGFloat>] {
+    func runSpans(_ selection: NSRange, skipsTokens: Bool = false, in runs: [LoomLineRun]? = nil) -> [ClosedRange<CGFloat>] {
         var spans: [ClosedRange<CGFloat>] = []
-        for run in directionRuns {
+        for run in runs ?? directionRuns {
             let part = NSIntersectionRange(selection, run.range)
             guard part.length > 0, let extent = run.extent, !(skipsTokens && run.isToken) else { continue }
             let leading = run.isRightToLeft ? extent.maxX : extent.minX

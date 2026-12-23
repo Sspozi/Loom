@@ -3136,6 +3136,7 @@ dependencies = [
  "serde",
  "tiny-skia",
  "tiny-skia-path",
+ "unicode-bidi",
  "wayland-client",
  "wayland-protocols",
  "windows 0.62.2",

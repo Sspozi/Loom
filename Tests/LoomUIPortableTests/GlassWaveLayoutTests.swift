@@ -41,4 +41,17 @@ final class GlassWaveLayoutTests: XCTestCase {
         XCTAssertEqual(disc[43], 2.0, accuracy: 0.0001)
         XCTAssertEqual(disc[46], 1.0, accuracy: 0.0001)
     }
+
+    func testSlotsNeverOverlapAndMapsShareARow() {
+        for sizes in [[(1952, 160), (1952, 160), (976, 160), (976, 160)], [(300, 80), (300, 80), (300, 80), (300, 80)], [(601, 83)]] as [[(width: Int, height: Int)]] {
+            let layout = LoomGlassWaveLayout.atlasLayout(sizes)
+            let cells = layout.slots.flatMap { $0 }.map { CGRect(x: $0.x - 1, y: $0.y - 1, width: $0.width + 2, height: $0.height + 2) }
+            XCTAssertEqual(cells.count, sizes.count * LoomGlassWaveLayout.phases)
+            for (i, a) in cells.enumerated() {
+                XCTAssertTrue(CGRect(x: 0, y: 0, width: layout.width, height: layout.height).contains(a))
+                for b in cells[(i + 1)...] { XCTAssertTrue(a.intersection(b).isEmpty) }
+            }
+        }
+        XCTAssertEqual(LoomGlassWaveLayout.atlasLayout([(1952, 160), (1952, 160), (976, 160), (976, 160)]).height, 3 * 3 * 162)
+    }
 }

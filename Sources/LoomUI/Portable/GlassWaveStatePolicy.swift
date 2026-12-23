@@ -11,7 +11,6 @@ enum GlassWaveStatePolicy {
         available && enabled() && !flat
     }
 
-    static func shouldPlace(resized: Bool, changed: Bool) -> Bool { resized || changed }
     static func shouldRedraw(changed: Bool, recolored: Bool) -> Bool { changed || recolored }
 
     static func components(_ parts: [Float]) -> [Float] {

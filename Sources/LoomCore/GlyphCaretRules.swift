@@ -1,11 +1,28 @@
 import Foundation
 
-enum LoomGlyphCaretRules {
+package enum LoomGlyphCaretRules {
     static func isPlain(_ unit: UInt16) -> Bool {
         switch unit {
         case 0x20...0x7E, 0xA0...0xAC, 0xAE...0x2FF, 0x400...0x481, 0x2010...0x2027: return true
         default: return false
         }
+    }
+
+    package static func keepsGlyphs(recoloredAt borders: [Int], in text: String) -> Bool {
+        let units = Array(text.utf16)
+        guard borders.allSatisfy({ $0 > 0 && $0 < units.count && isPlain(units[$0 - 1]) && isPlain(units[$0]) }) else { return false }
+        var startsLeftToRight = false
+        for (index, unit) in units.enumerated() {
+            switch unit {
+            case 0x0A: startsLeftToRight = false
+            case 0x41...0x5A, 0x61...0x7A, 0xC0...0xD6, 0xD8...0xF6, 0xF8...0x24F, 0x400...0x481: startsLeftToRight = true
+            case 0x200D where index > 0 && index + 1 < units.count && min(units[index - 1], units[index + 1]) >= 0x2600: continue
+            case 0...0x1F, 0x7F...0x9F, 0xAD, 0x300...0x36F, 0x483...0x489, 0x61C, 0x180E, 0x200B...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0x20D0...0x20FF, 0xFEFF, 0xFFF9...0xFFFC: return false
+            case 0x590...0x8FF, 0xD802, 0xD803, 0xD83A, 0xD83B, 0xFB1D...0xFDFF, 0xFE70...0xFEFE: if !startsLeftToRight { return false }
+            default: continue
+            }
+        }
+        return true
     }
 
     static func startsVisibleCharacter(in text: NSString, at index: Int) -> Bool {

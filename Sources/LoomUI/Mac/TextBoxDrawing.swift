@@ -134,10 +134,18 @@ extension TextBox {
             if restore { ctx.restoreGState() }
             return
         }
-        let spans = visible != nil ? inkSpans() : []
+        let spans = visible != nil ? inkSpans() : [], colors = colorRanges
         for (i, (line, o)) in zip(lines, origins).enumerated() {
             if let visible, i < spans.count, spans[i].bottom < visible.lowerBound || spans[i].top > visible.upperBound { continue }
-            if recolored {
+            if !colors.isEmpty {
+                let leavesColor = TextBox.drifts(line)
+                if !leavesColor { ctx.saveGState() }
+                for part in line.glyphRuns.flatMap({ $0.parts(of: colors) }) {
+                    if let ink = part.color { ctx.setFillColor(ink) }
+                    part.run.draw(in: ctx, at: o, glyphs: part.glyphs)
+                }
+                if !leavesColor { ctx.restoreGState() }
+            } else if recolored {
                 line.draw(in: ctx, at: o) { runInk($0) ?? color }
                 ctx.setFillColor(color)
             } else if usesNativeFont && !inks.isEmpty || TextBox.drifts(line) {

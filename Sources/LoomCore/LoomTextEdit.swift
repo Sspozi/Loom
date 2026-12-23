@@ -97,11 +97,12 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     public func pasted(_ text: String) -> String { multiline ? text : LoomSingleLine.joined(text) ?? text }
 
-    private static func isWord(_ characters: [Character], _ at: Int) -> Bool {
+    public static func isWord<Text: BidirectionalCollection<Character>>(_ characters: Text, _ at: Text.Index) -> Bool {
         let c = characters[at]
         if c.isLetter || c.isNumber || c == "_" { return true }
-        guard "'\u{2019}.,;".contains(c), at > 0, at + 1 < characters.count else { return false }
-        let before = characters[at - 1], after = characters[at + 1]
+        let next = characters.index(after: at)
+        guard "'\u{2019}.,;".contains(c), at > characters.startIndex, next < characters.endIndex else { return false }
+        let before = characters[characters.index(before: at)], after = characters[next]
         return before.isNumber && after.isNumber || c != "," && c != ";" && before.isLetter && after.isLetter
     }
 

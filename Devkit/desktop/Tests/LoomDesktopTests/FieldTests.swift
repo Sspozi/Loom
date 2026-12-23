@@ -781,6 +781,19 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testDraggingIntoTrailingSpacesInARightToLeftFieldSelectsTheCaretRange() throws {
+        let (screen, field) = try noteScreen("שלום   ", ".lineLimit(4)")
+        let start = try XCTUnwrap(screen.caret(field.session, 3..<3))
+        let end = try XCTUnwrap(screen.caret(field.session, 5..<5))
+        let from = CGPoint(x: start.minX, y: start.midY)
+        let to = CGPoint(x: end.minX, y: end.midY)
+        XCTAssertEqual(screen.index(field.session, to), 5)
+        screen.down(from, button: 0, clicks: 1, modifiers: 0)
+        screen.move(to, held: true)
+        XCTAssertEqual(field.edit.selection, 3..<5)
+        screen.up(to, button: 0, clicks: 1, modifiers: 0)
+    }
+
     func testARightToLeftFieldScrollsTowardThePointerAndStopsAtItsStart() throws {
         let size = CGSize(width: 300, height: 400)
         for note in [String(repeating: "שלום עולם ", count: 30), String(repeating: "שלום abc עולם 123 def ", count: 14), String(repeating: "שלום abc ", count: 34) + "def"] {

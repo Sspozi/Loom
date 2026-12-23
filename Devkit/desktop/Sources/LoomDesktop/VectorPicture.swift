@@ -16,11 +16,11 @@ extension VectorNode {
 }
 
 extension VectorContent {
-    func needsPicture(at t: Affine, tinted: Bool) -> Bool {
-        needsPicture(0, nodes.count, at: t, tinted: tinted)
+    func needsPicture(at t: Affine, tinted: Bool, stroke: VectorStroke? = nil) -> Bool {
+        needsPicture(0, nodes.count, at: t, tinted: tinted, stroke: stroke)
     }
 
-    private func needsPicture(_ from: Int, _ to: Int, at t: Affine, tinted: Bool) -> Bool {
+    private func needsPicture(_ from: Int, _ to: Int, at t: Affine, tinted: Bool, stroke: VectorStroke?) -> Bool {
         var i = from
         while i < to {
             let n = nodes[i], index = i
@@ -32,8 +32,8 @@ extension VectorContent {
                 guard let placed = placedClip(clip, for: index, at: at), cutout(clip, placed.area, index, at: at, tinted: tinted) == nil else { continue }
                 if !clipContains(placed.area, for: index, at: at) { return true }
             }
-            if n.opacity < 1, overlaps(index, at: at) { return true }
-            if n.group ? needsPicture(index + 1, i, at: at, tinted: tinted) : needsPicture(n, at: at, tinted: tinted) { return true }
+            if n.opacity < 1, overlaps(index, at: at, stroke: stroke) { return true }
+            if n.group ? needsPicture(index + 1, i, at: at, tinted: tinted, stroke: stroke) : needsPicture(n, at: at, tinted: tinted) { return true }
         }
         return false
     }
@@ -53,7 +53,7 @@ extension VectorContent {
         }
     }
 
-    private func overlaps(_ index: Int, at t: Affine) -> Bool {
+    private func overlaps(_ index: Int, at t: Affine, stroke: VectorStroke?) -> Bool {
         var areas = VectorPaintAreas()
         func visit(_ index: Int, _ t: Affine) -> Bool {
             let n = nodes[index]
@@ -67,7 +67,8 @@ extension VectorContent {
             }
             guard !n.fill.isNone || n.isStroked else { return false }
             if !n.fill.isNone, n.isStroked { return true }
-            let reach = n.isStroked ? Double(n.strokeWidth) * t.magnitude * max(n.join == 0 ? Double(n.miter) : 1, 1.5) / 2 : 0
+            let join = stroke?.join(n) ?? UInt32(n.join)
+            let reach = n.isStroked ? Double(n.strokeWidth) * t.magnitude * max(join == 0 ? Double(n.miter) : 1, 1.5) / 2 : 0
             let area = pathBounds(n, at: t).insetBy(dx: -reach, dy: -reach)
             return areas.intersectsPreviousOrAppend(area)
         }
@@ -104,6 +105,7 @@ private struct PictureFrame {
 private struct VectorPicture {
     let c: VectorContent
     let current: Ink
+    let stroke: VectorStroke?
 
     func nodes(_ from: Int, _ to: Int, at t: Affine) {
         var i = from
@@ -128,10 +130,10 @@ private struct VectorPicture {
         return true
     }
 
-    private func trace(_ n: VectorNode, at t: Affine) {
+    private func trace(_ n: VectorNode, at t: Affine, trim: StrokeTrim? = nil) {
         loom_drawing_place(t.matrix)
         loom_path_begin()
-        Canvas().trace(c, n)
+        Canvas().trace(c, n, stroke: trim)
     }
 
     private func shape(_ n: VectorNode, at t: Affine, opacity: Double) {
@@ -140,9 +142,10 @@ private struct VectorPicture {
             loom_drawing_fill(ink.packed, n.evenOdd)
         }
         if n.isStroked, let ink = paint(n.stroke, on: n, opacity: opacity * Double(n.strokeOpacity)) {
-            trace(n, at: t)
+            trace(n, at: t, trim: stroke?.trim)
             for i in Int(n.dashStart)..<Int(n.dashStart + n.dashCount) { loom_path_dash(c.dashes[i]) }
-            loom_drawing_stroke(ink.packed, LoomStroke(width: n.strokeWidth, miter: n.miter, offset: n.dashOffset, cap: UInt32(n.cap), join: UInt32(n.join)))
+            loom_drawing_stroke(ink.packed, LoomStroke(width: n.strokeWidth, miter: n.miter, offset: n.dashOffset,
+                                                       cap: stroke?.cap(n) ?? UInt32(n.cap), join: stroke?.join(n) ?? UInt32(n.join)))
         }
     }
 
@@ -165,14 +168,17 @@ private struct VectorPicture {
 }
 
 extension Canvas {
-    func picture(_ v: LoomVector, _ rect: CGRect, at place: Affine, current: Ink, tint: Ink?) -> Bool {
-        if let tint, tint.packed & 0xff == 0 { return true }
+    func picture(_ v: LoomVector, _ rect: CGRect, at place: Affine, current: Ink, tint: Ink?, stroke: VectorStroke?) -> Bool {
         guard let frame = PictureFrame(t.area(rect), scale: scale) else { return true }
         let at = place.then(frame.place)
         var key = Hasher()
         key.combine(v.digest)
         key.combine([at.a, at.b, at.c, at.d, at.tx, at.ty].map(Float.init))
         key.combine([UInt32(frame.width), UInt32(frame.height), current.packed, tint?.packed ?? 0])
+        key.combine(stroke?.trim.start)
+        key.combine(stroke?.trim.end)
+        key.combine(stroke?.capOverride)
+        key.combine(stroke?.joinOverride)
         let id = UInt64(bitPattern: Int64(key.finalize()))
         var flat = self
         flat.t = Affine()
@@ -190,7 +196,7 @@ extension Canvas {
             loom_drawing_clip(false)
             loom_drawing_open_group(1, true)
         }
-        VectorPicture(c: v.content, current: current).nodes(0, v.content.nodes.count, at: at)
+        VectorPicture(c: v.content, current: current, stroke: stroke).nodes(0, v.content.nodes.count, at: at)
         return loom_drawing_end(id, tint?.packed ?? 0) && paint()
     }
 }

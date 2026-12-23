@@ -5,6 +5,10 @@ public enum LoomGlassWaveRuntimePlan {
     public static let sourceName = "loom.glassWave.displacement"
     public static let colorDuration = 0.3
 
+    static func step(_ seconds: Double) -> Double {
+        seconds > 0 ? min(0.05, seconds) : 1 / 60
+    }
+
     public static func shouldFadePalette(hadPalette: Bool, visible: Bool, reducesMotion: @autoclosure () -> Bool, hasDriver: Bool, hadShown: Bool) -> Bool {
         hadPalette && visible && !reducesMotion() && hasDriver && hadShown
     }

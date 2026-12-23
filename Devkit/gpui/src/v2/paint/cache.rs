@@ -113,7 +113,7 @@ pub(in crate::v2) struct Cache {
     recycled: Vec<((u32, u32), GpuTexture)>,
     pub(super) lookup_key: Vec<u8>,
     // Uncached layers by the frame they first appeared in and their last.
-    layer_seen: Map<Vec<u8>, (u64, u64)>,
+    layer_seen: Map<(u64, u64), (u64, u64)>,
     layers: Map<Vec<u8>, Layer>,
     layer_bytes: usize,
     pool: Map<(u32, u32), Vec<(Option<GpuTexture>, u64)>>,
@@ -128,7 +128,7 @@ pub(in crate::v2) struct Cache {
     gradient_key: Vec<u8>,
     pub(super) uniforms: Vec<f32>,
     // Uncached gradients by the frame they first appeared in and their last.
-    fresh: Map<Vec<u8>, (u64, u64)>,
+    fresh: Map<(u64, u64), (u64, u64)>,
     gradient_damage: Vec<[f32; 4]>,
     frame: u64,
     raster_budget: usize,
@@ -179,6 +179,14 @@ fn keep_exact(sized: &mut Vec<SizedTarget>, exact: (u32, u32), frame: u64) {
         last: frame,
         changed: false,
     });
+}
+
+fn digest_key(bytes: &[u8]) -> (u64, u64) {
+    let mut a = Fast(0);
+    a.write(bytes);
+    let mut b = Fast(0x9e37_79b9_7f4a_7c15);
+    b.write(bytes);
+    (a.finish(), b.finish())
 }
 
 impl Cache {
@@ -509,11 +517,12 @@ impl Cache {
     /// which case it is worth a texture of its own.
     pub(super) fn lookup_layer_stable(&mut self) -> bool {
         let frame = self.frame;
-        if let Some((first, last)) = self.layer_seen.get_mut(self.lookup_key.as_slice()) {
+        let digest = digest_key(self.lookup_key.as_slice());
+        if let Some((first, last)) = self.layer_seen.get_mut(&digest) {
             *last = frame;
             return *first < frame;
         }
-        self.layer_seen.insert(self.lookup_key.clone(), (frame, frame));
+        self.layer_seen.insert(digest, (frame, frame));
         false
     }
 
@@ -700,12 +709,12 @@ impl Cache {
         &mut self,
         item: &Record,
         m: Transform,
-        reach: f32,
+        sigma: f32,
         find: impl FnOnce() -> slice::Outline,
     ) -> Rc<slice::Outline> {
         let key = &mut self.outline_key;
         key.clear();
-        for v in [m.sx, m.ky, m.kx, m.sy, m.tx, m.ty, reach] {
+        for v in [m.sx, m.ky, m.kx, m.sy, m.tx, m.ty, sigma] {
             key.extend(v.to_le_bytes());
         }
         key.extend_from_slice(&item.p[16..]);
@@ -781,18 +790,19 @@ impl Cache {
             return Ok(Some(tex.tile));
         }
         let frame = self.frame;
+        let digest = digest_key(key.as_slice());
         let stable = self
             .fresh
-            .get(key.as_slice())
+            .get(&digest)
             .is_some_and(|(first, _)| *first < frame);
         if !force && !(stable && pixels <= MAX_GRADIENT_PIXELS && pixels <= self.raster_budget) {
             if isolated && pixels <= MAX_GRADIENT_PIXELS {
                 self.gradient_damage.push(bounds);
             }
-            match self.fresh.get_mut(key.as_slice()) {
+            match self.fresh.get_mut(&digest) {
                 Some((_, last)) => *last = frame,
                 None => {
-                    self.fresh.insert(key.clone(), (frame, frame));
+                    self.fresh.insert(digest, (frame, frame));
                 }
             }
             return Ok(None);
@@ -801,7 +811,7 @@ impl Cache {
             return Ok(None);
         }
         self.raster_budget = self.raster_budget.saturating_sub(pixels);
-        self.fresh.remove(key.as_slice());
+        self.fresh.remove(&digest);
         if stable {
             self.gradient_damage.push(bounds);
         }
@@ -888,6 +898,8 @@ fn write_records_key<'a>(
     skip_outer_alpha: bool,
 ) {
     out.clear();
+    let needed = 1 + parameters.len() * 4 + items.size_hint().0 * 8;
+    out.reserve(needed);
     out.push(tag);
     for v in parameters {
         out.extend_from_slice(&v.to_le_bytes());
@@ -987,8 +999,8 @@ mod tests {
         };
         let scale = Transform::from_scale;
         let mut found = 0;
-        let mut look = |cache: &mut Cache, item: Record, m: Transform, reach: f32| {
-            cache.outline(&item, m, reach, || {
+        let mut look = |cache: &mut Cache, item: Record, m: Transform, sigma: f32| {
+            cache.outline(&item, m, sigma, || {
                 found += 1;
                 slice::Outline {
                     bounds: rect(found as f32, 0., 1., 1.),
@@ -1059,6 +1071,48 @@ mod tests {
 
         cache.frame = 2;
         write_source_key(&mut cache.lookup_key, parent.iter().copied(), 1.0, area);
+        assert!(cache.lookup_layer_stable());
+    }
+
+    #[test]
+    fn digest_key_distinguishes_tags_lengths_and_bytes() {
+        let base = b"\x00abcdefg";
+        let same = b"\x00abcdefg";
+        let diff_tag = b"\x01abcdefg";
+        let diff_len = b"\x00abcdefgh";
+        let diff_byte = b"\x00abcdeff";
+        assert_eq!(digest_key(base), digest_key(same));
+        assert_ne!(digest_key(base), digest_key(diff_tag));
+        assert_ne!(digest_key(base), digest_key(diff_len));
+        assert_ne!(digest_key(base), digest_key(diff_byte));
+    }
+
+    #[test]
+    fn lookup_layer_stable_tracks_multiple_keys_across_frames() {
+        let mut cache = Cache::default();
+        let k1 = [Record::leaf(3, &[1, 0, 0, 0])];
+        let k2 = [Record::leaf(3, &[2, 0, 0, 0])];
+        let k3 = [Record::leaf(3, &[3, 0, 0, 0])];
+        let area = rect(0.0, 0.0, 16.0, 16.0);
+
+        cache.frame = 1;
+        write_source_key(&mut cache.lookup_key, k1.iter().copied(), 1.0, area);
+        assert!(!cache.lookup_layer_stable());
+        write_source_key(&mut cache.lookup_key, k2.iter().copied(), 1.0, area);
+        assert!(!cache.lookup_layer_stable());
+        cache.finish();
+
+        cache.frame = 2;
+        write_source_key(&mut cache.lookup_key, k1.iter().copied(), 1.0, area);
+        assert!(cache.lookup_layer_stable());
+        write_source_key(&mut cache.lookup_key, k3.iter().copied(), 1.0, area);
+        assert!(!cache.lookup_layer_stable());
+        write_source_key(&mut cache.lookup_key, k2.iter().copied(), 1.0, area);
+        assert!(cache.lookup_layer_stable());
+        cache.finish();
+
+        cache.frame = 3;
+        write_source_key(&mut cache.lookup_key, k3.iter().copied(), 1.0, area);
         assert!(cache.lookup_layer_stable());
     }
 }

@@ -19,17 +19,17 @@ final class AccessibilityGroupRefreshTests: XCTestCase {
         let updates = try XCTUnwrap(view.element(id: "updates"))
         let check = try XCTUnwrap(view.namedActions(for: updates).first)
         XCTAssertEqual(view.namedActions(for: updates).map(\.name), ["Check"])
-        XCTAssertEqual(check.handler?(), true)
+        XCTAssertEqual(check.handler(), true)
         XCTAssertEqual(view.runtime.value(of: "lastAction"), .int(1))
 
         view.runtime.set("canInstall", .bool(true))
         view.runtime.set("canCheck", .bool(false))
         view.updateNow()
-        XCTAssertEqual(check.handler?(), false)
+        XCTAssertEqual(check.handler(), false)
         XCTAssertEqual(view.runtime.value(of: "lastAction"), .int(1))
         let install = try XCTUnwrap(view.namedActions(for: updates).first)
         XCTAssertEqual(view.namedActions(for: updates).map(\.name), ["Install"])
-        XCTAssertEqual(install.handler?(), true)
+        XCTAssertEqual(install.handler(), true)
         XCTAssertEqual(view.runtime.value(of: "lastAction"), .int(0))
     }
 

@@ -291,7 +291,7 @@ extension Renderer {
                 }
                 hostedPlaybackChecks &+= 1
                 let area = LoomHostedPlayback.area(visible, playing: l.hostedPlaying && dwell == 0)
-                playable = !rect.isNull && rect.intersects(area)
+                playable = FlatLevels.overlaps(rect, area)
                 if !rect.isNull, l.hostedScrollID != nil {
                     let kept = LoomHostedPlayback.area(visible, playing: playable && dwell == 0)
                     (playable ? activeSlack : idleSlack)?.limit(rect, inside: playable, of: kept, content: l.hostedScrollContent, origin: origin)

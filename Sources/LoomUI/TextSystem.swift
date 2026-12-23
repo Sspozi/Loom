@@ -846,7 +846,8 @@ public final class TextSystem: TextMeasurer {
             b.paletteIdentity = current.identity
             return true
         }
-        guard b.recolorable, !b.backgroundInks.contains(where: { (current.colorOrNil($0)?.alpha ?? 0) == 0 }) else { return false }
+        guard b.recolorable, !b.backgroundInks.contains(where: { (current.colorOrNil($0)?.alpha ?? 0) == 0 }),
+              !b.inkRanges.contains(where: { current.color(b.inks[$0.ink].ref, default: "text").alpha == 0 }) else { return false }
         b.recolor(current)
         return true
     }
@@ -1054,11 +1055,23 @@ public final class TextSystem: TextMeasurer {
                 natural = ideal
             }
         }
-        guard let b = shape(k, width: width, generation: g, natural: natural) else { return nil }
+        guard let b = k.highlights.flatMap({ highlighted(k, $0, width: width, generation: g) }) ?? shape(k, width: width, generation: g, natural: natural) else { return nil }
         if b.images.isEmpty, !resizing || b.width == .greatestFiniteMagnitude {
             pool.set(b.width == .greatestFiniteMagnitude ? LoomSharedTextBoxes.Key(palette: palette, text: k, width: .greatestFiniteMagnitude) : shared, b)
         }
         return b
+    }
+
+    private func highlighted(_ k: TextKey, _ highlights: (text: LoomRichText, plain: TextKey), width: CGFloat, generation g: Int?) -> TextBox? {
+        let theme = theme, font = cachedFont(k.font), runs = highlights.text.runs
+        let borders = zip(runs, runs.dropFirst()).filter { $0.color != $1.color }.map(\.1.location)
+        guard theme.nativeFont(k.font) == nil, font.fontName.hasPrefix("."), runs.last.map({ NSMaxRange($0.range) }) ?? .max <= 1_024,
+              borders.isEmpty || LoomGlyphCaretRules.keepsGlyphs(recoloredAt: borders, in: highlights.text.string) else { return nil }
+        let plain = highlights.plain.hashingContentOnce()
+        if let box = cached(plain, width: width, generation: g) { return box.highlighted(k, highlights.text, font: font, theme: theme) }
+        guard let box = layout(plain, width: width, generation: g) else { return nil }
+        insert(box, generation: g)
+        return box.highlighted(k, highlights.text, font: font, theme: theme)
     }
 
     private func layoutGroup(_ k: TextKey, existingIdeal: TextBox?, needsIdeal: Bool, widths: [CGFloat], generation g: Int?) -> (ideal: TextBox?, boxes: [TextBox], aborted: Bool) {
@@ -1099,7 +1112,7 @@ public final class TextSystem: TextMeasurer {
             }
             pending.append(w)
         }
-        let needShapeIdeal = needsIdeal && ideal == nil
+        var needShapeIdeal = needsIdeal && ideal == nil
         guard needShapeIdeal || !pending.isEmpty else { return (ideal, boxes, false) }
         let usesNativeFont = theme.nativeFont(k.font) != nil
         let nativeTruncationInk = usesNativeFont && !k.spans.isNull ? k.font.style.flatMap(theme.nativeRichTruncationInk) : nil
@@ -1120,6 +1133,19 @@ public final class TextSystem: TextMeasurer {
                 let keyWidth = box.width == .greatestFiniteMagnitude ? CGFloat.greatestFiniteMagnitude : width
                 pool.set(LoomSharedTextBoxes.Key(palette: palette, text: k, width: keyWidth), box)
             }
+        }
+        if pool != nil, let highlights = k.highlights {
+            if needShapeIdeal, let box = highlighted(k, highlights, width: .greatestFiniteMagnitude, generation: g) {
+                (ideal, needShapeIdeal) = (box, false)
+                publish(box, for: .greatestFiniteMagnitude)
+            }
+            pending.removeAll { w in
+                if ideal?.serves(w) == true || boxes.contains(where: { $0.serves(w) }) { return true }
+                guard let box = highlighted(k, highlights, width: w, generation: g) else { return false }
+                publish(box, for: w)
+                return true
+            }
+            guard needShapeIdeal || !pending.isEmpty else { return (ideal, boxes, false) }
         }
         if usesNativeFont, k.lineLimit == 1, k.align == .start, k.truncation != TextKey.clip, !k.text.isEmpty,
            k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline, !k.text.contains(where: \.isNewline) {

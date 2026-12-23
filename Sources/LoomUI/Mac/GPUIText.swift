@@ -475,9 +475,10 @@ final class GPUIText: GPUIDrawing {
         let reused = placement?.reuse(previous, height: height, into: &spots) ?? 0
         var glyphs: [CGGlyph] = []
         var positions: [CGPoint] = []
+        let colors = box.colorRanges
         for index in reused ..< min(box.lines.count, box.origins.count) {
             let line = box.lines[index], origin = box.origins[index]
-            for run in GPUIGlyphRun.runs(in: line) {
+            for run in GPUIGlyphRun.runs(in: line, painted: colors) {
                 let count = run.count
                 if run.hasDelegate { continue }
                 if run.hasUnsupportedAttributes { return .attribute }
@@ -486,7 +487,7 @@ final class GPUIText: GPUIDrawing {
                 let ink: UInt32
                 if box.inkColors == nil, run.usesContextColor {
                     ink = base
-                } else if let own = box.runInk(run.attributes) {
+                } else if let own = run.paint ?? box.runInk(run.attributes) {
                     ink = GPUIColor.packed(own)
                 } else {
                     ink = box.inkColors == nil ? 0xFF : base

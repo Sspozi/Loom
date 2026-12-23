@@ -94,4 +94,21 @@ final class StringsTests: XCTestCase {
             XCTAssertEqual(try Environment.parse(text + ending), expected)
         }
     }
+
+    func testNumberedBracesTakeTheirArgument() throws {
+        let environment = try Environment(nil)
+        environment.strings = ["Reply": "{0} replied to {1}", "Range": "{0}-{1} of %@", "Text": "{2} {x} {} {0", "Files_one": "{0} file in {1}", "Files_other": "{0} files in {1}"]
+        XCTAssertEqual(environment.formatted("Reply", [.string("Ada"), .string("{0}")]), "Ada replied to {0}")
+        XCTAssertEqual(environment.formatted("Range", [.int(1), .int(9)]), "1-9 of 1")
+        XCTAssertEqual(environment.formatted("Text", [.string("a"), .string("b")]), "{2} {x} {} {0")
+        XCTAssertEqual(environment.formatted("Files_other", [.int(1), .string("Docs")]), "1 file in Docs")
+        XCTAssertEqual(environment.formatted("Files_other", [.int(3), .string("Docs")]), "3 files in Docs")
+    }
+
+    func testPlainPercentSignsStayAndLongIntegersAreFilled() throws {
+        let environment = try Environment(nil)
+        environment.strings = ["Used": "100% of %@", "Left": "%lld%% of %2$@"]
+        XCTAssertEqual(environment.formatted("Used", [.string("disk")]), "100% of disk")
+        XCTAssertEqual(environment.formatted("Left", [.int(5), .string("disk")]), "5% of disk")
+    }
 }

@@ -13,13 +13,13 @@ final class HostFiles {
     private let lock = NSLock()
 
     static func dataFolders(_ environment: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()) -> [String] {
-        let absolute = { (key: String) in (environment[key] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") } }
-        let shared = absolute("XDG_DATA_DIRS")
-        return [absolute("XDG_DATA_HOME").first ?? home + "/.local/share"] + (shared.isEmpty ? ["/usr/local/share", "/usr/share"] : shared)
+        let user = environment["XDG_DATA_HOME"] ?? ""
+        let shared = (environment["XDG_DATA_DIRS"] ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map(String.init)
+        return [user.hasPrefix("/") ? user : home + "/.local/share"] + (shared.isEmpty ? ["/usr/local/share", "/usr/share"] : shared)
     }
 
     static func iconFolders(_ environment: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()) -> [String] {
-        [home + "/.icons"] + dataFolders(environment, home: home).map { $0 + "/icons" }
+        [home + "/.icons"] + dataFolders(environment, home: home).map { $0 + "/icons" } + ["/usr/share/pixmaps"]
     }
 
     func mimeType(forFileName name: String) -> String? {

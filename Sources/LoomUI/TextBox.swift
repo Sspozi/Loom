@@ -35,6 +35,12 @@ final class TextBox {
     var imageNames: [String] = []
     var paletteIdentity = 0
     var inkColors: [CGColor]?
+    var inkRanges: [(range: NSRange, ink: Int)] = []
+    var inkBorders: [Int] { inkRanges.dropFirst().map(\.range.location) }
+    var colorRanges: [(range: NSRange, color: CGColor)] {
+        guard let inkColors else { return [] }
+        return inkRanges.map { ($0.range, inkColors[$0.ink]) }
+    }
     var inkVersion = 0
     var hasStrike = false
     var legacyStrikes: [LoomLegacyStrike] = []
@@ -114,6 +120,34 @@ final class TextBox {
         drawnColors = colors(theme)
         inkVersion &+= 1
         inkResolved = false
+    }
+
+    func highlighted(_ key: TextKey, _ text: LoomRichText, font: LoomFont, theme: LoomTheme) -> TextBox? {
+        guard string.isEqual(to: text.string) else { return nil }
+        let box = TextBox(key: key, width: width, lines: lines, origins: origins, size: size), runs = text.runs
+        if runs.contains(where: { $0.color != nil }) {
+            for run in runs {
+                let ink = TextSystem.ink(run.color ?? key.ink, "text", &box.inks), last = box.inkRanges.count - 1
+                if last >= 0, box.inkRanges[last].ink == ink { box.inkRanges[last].range.length += run.length } else { box.inkRanges.append((run.range, ink)) }
+            }
+            guard lines.allSatisfy({ $0.keepsGlyphs(recoloredAt: box.inkBorders, in: string) }) else { return nil }
+            if truncated { _ = TextSystem.ink(key.ink, "text", &box.inks) }
+            box.usedInks = Array(box.inks.indices)
+        }
+        for run in runs {
+            guard let ink = run.background else { continue }
+            guard let color = theme.colorOrNil(ink), color.alpha > 0 else { return nil }
+            box.backgrounds.append(LoomSpanBackground(run, range: run.range, color: color, ascent: font.lineAscent, descent: font.lineDescent))
+            box.backgroundInks.append(ink)
+        }
+        box.string = string
+        box.lineHeight = lineHeight
+        box.wrapped = wrapped
+        box.truncated = truncated
+        box.truncationSource = truncationSource
+        box.truncationInk = key.font.style.flatMap(theme.nativeRichTruncationInk)
+        box.recolor(theme)
+        return box.inkColors?.contains { $0.alpha == 0 } == true ? nil : box
     }
 
     enum SpoilerMode {
@@ -243,7 +277,7 @@ final class TextBox {
     }
 
     func continues(_ old: TextBox) -> Bool {
-        lines.count > 2 && old.lines.count > 2 && lines[0] === old.lines[0]
+        lines.count > 2 && old.lines.count > 2 && lines[0] === old.lines[0] && string !== old.string
     }
 
     func unchangedHeight(since old: TextBox) -> CGFloat? {

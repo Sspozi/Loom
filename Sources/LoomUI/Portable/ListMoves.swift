@@ -36,3 +36,22 @@ struct LoomListMove {
                       endsOnScreen: y < screen && y + list.rowHeightList[index] > 0)
     }
 }
+
+struct LoomListRowCrossfade {
+    let outgoing: Element?
+    let incoming: Element?
+    let visibleOrigin: Bool
+    let scrollShift: CGFloat
+
+    func snapshotTarget<Layer: AnyObject>(isAttached: (Layer) -> Bool) -> Layer? {
+        guard visibleOrigin, let outgoing else { return nil }
+        func projectedLayer(_ element: Element) -> Layer? {
+            if let layer = element.renderObject as? Layer, isAttached(layer) { return layer }
+            for child in element.children {
+                if let layer = projectedLayer(child) { return layer }
+            }
+            return nil
+        }
+        return projectedLayer(outgoing)
+    }
+}

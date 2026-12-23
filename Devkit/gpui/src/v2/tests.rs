@@ -2751,13 +2751,46 @@ fn bubble(list: &mut List, id: u32, [w, h]: [f32; 2], tail: f32) {
 }
 
 #[cfg(has_paths)]
+fn card(list: &mut List, id: u32, [w, h]: [f32; 2], r: f32, noise: f32, slant: f32) {
+    let mut path = vec![id, 0, 1, 0, 11];
+    let mut add = |op: u32, points: [f32; 6]| {
+        path.push(op);
+        path.extend(points.map(F));
+    };
+    let k = r * 0.45;
+    let (across, down) = ((w - 2. * r) / 3., (h - 2. * r) / 3.);
+    add(0, [w, h / 2., 0., 0., 0., 0.]);
+    add(3, [w, h / 2. + down / 2., w, h / 2. + down, w, h - r]);
+    add(3, [w, h - k, w - k, h, w - r, h]);
+    add(3, [w - r - across, h, r + across, h, r, h]);
+    add(3, [k, h, noise, h - k, 0., h - r]);
+    add(3, [noise, h - r - down, noise / 2., r + down, noise * 3. + slant, r]);
+    add(3, [noise * 3. + slant, k, k, -noise, r, 0.]);
+    add(3, [r + across, 0., w - r - across, noise * 4., w - r, 0.]);
+    add(3, [w - k, noise, w, k, w, r]);
+    add(1, [w, h / 2., 0., 0., 0., 0.]);
+    add(4, [0.; 6]);
+    list.push(15, &path);
+}
+
+#[cfg(has_paths)]
 fn bubble_frame(sizes: &[[f32; 2]], tail: f32, blur: f32, whole: bool) -> Vec<u8> {
+    outline_frame(sizes, blur, whole, |list, id, size| bubble(list, id, size, tail))
+}
+
+#[cfg(has_paths)]
+fn outline_frame(
+    sizes: &[[f32; 2]],
+    blur: f32,
+    whole: bool,
+    outline: impl Fn(&mut List, u32, [f32; 2]),
+) -> Vec<u8> {
     let mut list = List::new();
     list.quad([0., 0., 700., 900.], WHITE);
     let mut top = 20.;
     for (n, size) in sizes.iter().enumerate() {
-        let id = (n + 1) as u32 * 1000 + size[0] as u32;
-        bubble(&mut list, id, *size, tail);
+        let id = (n + 1) as u32 * 1_000_000 + (size[0] * 100.) as u32;
+        outline(&mut list, id, *size);
         moved(&mut list, 12.5, top);
         begin_shadow(&mut list, 0., 2., blur, 0x000000ff);
         moved(&mut list, 0., 0.);
@@ -2801,6 +2834,65 @@ fn a_resized_bubble_keeps_its_shadow() {
         assert!(close(&pixels, &fresh, 1), "step {step}");
     }
     assert_eq!(resized.cache.blurs, 1);
+}
+
+#[cfg(has_paths)]
+#[test]
+fn a_growing_card_keeps_its_wide_shadow() {
+    for (blur, radius, grown) in [
+        (8.5, 16., [7.37, 13.29]),
+        (10., 17.3, [7.37, 13.29]),
+        (10., 16., [0.5, 0.5]),
+        (24., 16.4, [0.7, 0.7]),
+        (40., 16., [7.37, 13.29]),
+    ] {
+        let frame = |step: usize, whole: bool| {
+            let size = [470. + step as f32 * grown[0], 420. + step as f32 * grown[1]];
+            outline_frame(&[size], blur, whole, |list, id, size| {
+                card(list, id, size, radius, 7.7e-15, 0.)
+            })
+        };
+        let mut growing = surface(700, 900);
+        for step in 0..20 {
+            let pixels = growing.read(&frame(step, false)).unwrap();
+            let expected = surface(700, 900).read(&frame(step, true)).unwrap();
+            assert!(close(&pixels, &expected, 2), "blur {blur}, step {step}");
+        }
+        assert_eq!(growing.cache.blurs, 1, "blur {blur}, radius {radius}");
+        assert!(growing.cache.target_bytes().0 < 700 * 900 * 4 / 2);
+    }
+}
+
+#[cfg(has_paths)]
+#[test]
+fn nearly_straight_sides_are_sliced_both_ways() {
+    let sizes = [[300., 150.], [421., 250.], [512., 333.]];
+    let list = |noise, whole| {
+        outline_frame(&sizes, 3., whole, |list, id, size| card(list, id, size, 16., noise, 0.))
+    };
+    let expected = surface(700, 900).read(&list(0., true)).unwrap();
+    for noise in [0., 7.7e-15, -2.4e-14, 1e-6] {
+        let mut sliced = surface(700, 900);
+        let pixels = sliced.read(&list(noise, false)).unwrap();
+        assert!(close(&pixels, &expected, 1), "noise {noise}");
+        assert_eq!(sliced.cache.blurs, 1, "noise {noise}");
+    }
+}
+
+#[cfg(has_paths)]
+#[test]
+fn a_slanted_side_is_not_sliced() {
+    for slant in [0.5, 6.] {
+        let list = |whole| {
+            outline_frame(&[[300., 250.], [300., 333.]], 3., whole, |list, id, size| {
+                card(list, id, size, 16., 0., slant)
+            })
+        };
+        let mut sliced = surface(700, 900);
+        let pixels = sliced.read(&list(false)).unwrap();
+        assert!(close(&pixels, &surface(700, 900).read(&list(true)).unwrap(), 1), "slant {slant}");
+        assert_eq!(sliced.cache.blurs, 2);
+    }
 }
 
 #[cfg(has_paths)]

@@ -112,6 +112,17 @@ final class GlyphRangeTests: XCTestCase {
         XCTAssertEqual(second.texts.first?.block.size, whole.texts.first?.block.size)
     }
 
+    func testRightToLeftPiecesKeepTheUnderlineAndStrike() throws {
+        let text = "Text(\"אבגדה\")"
+        let plain = try shot(text).picture
+        for bar in [".underline()", ".strikethrough()"] {
+            let decorated = text + bar
+            XCTAssertNotEqual(try shot(decorated).picture, plain)
+            try stacked(decorated, [0..<2, 2..<5])
+            XCTAssertNotEqual(try shot(decorated + ".glyphRange(0, 2)").picture, try shot(text + ".glyphRange(0, 2)").picture)
+        }
+    }
+
     func testMixedDirectionPieces() throws {
         let value = "ABC مرحبا 12 שלום XYZ"
         let text = "Text(\"\(value)\")"

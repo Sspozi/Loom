@@ -3,13 +3,6 @@ import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
 
-struct LoomListRowCrossfade {
-    let outgoing: Element?
-    let incoming: Element?
-    let visibleOrigin: Bool
-    let scrollShift: CGFloat
-}
-
 extension ImageLayer: LoomPostponableImage {
     var showsPicture: Bool { contents != nil }
 }
@@ -420,7 +413,7 @@ final class Renderer {
 
     func adopt(_ w: GlassWaveLayer) {
         glassWaves.add(w)
-        w.frameDriver = hostView as? LoomFrameDriver
+        w.state.frameDriver = hostView as? LoomFrameDriver
         w.visible = fireTimersVisible
     }
 

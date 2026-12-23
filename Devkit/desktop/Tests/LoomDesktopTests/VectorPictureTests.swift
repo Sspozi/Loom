@@ -67,10 +67,23 @@ final class VectorPictureTests: XCTestCase {
         XCTAssertTrue(try needsPicture("<rect width='100' height='100' fill='url(#clear)'/>", tinted: true))
     }
 
+    func testATintedTranslucentGradientKeepsItsAlphaThroughAClip() throws {
+        let body = "<rect width='100' height='100' fill='url(#clear)' clip-path='url(#circle)'/>"
+        let opaque = body.replacingOccurrences(of: "#clear", with: "#across")
+        XCTAssertTrue(try needsPicture(body, tinted: true))
+        XCTAssertNotEqual(try shot(body, ".tint(\"red\")"), try shot(opaque, ".tint(\"red\")"))
+    }
+
     func testAClippedGroupKeepsTheOutlineOfItsClip() throws {
         let round = try shot("<g clip-path='url(#circle)'>\(sides)</g>")
         XCTAssertEqual(round, try shot("<g clip-path='url(#circle)'>\(rows)</g>"))
         XCTAssertNotEqual(round, try shot("<g clip-path='url(#box)'>\(sides)</g>"))
+    }
+
+    func testAClipCannotFillAHoleInItsSourcePath() throws {
+        let hole = "<path d='M0 0 H100 V100 H0 Z M5 5 H95 V95 H5 Z' fill-rule='evenodd' fill='red' clip-path='url(#circle)'/>"
+        XCTAssertTrue(try needsPicture(hole))
+        XCTAssertEqual(try shot(hole), try shot(""))
     }
 
     func testAClipOnAClipPathCutsAsWell() throws {
@@ -102,5 +115,34 @@ final class VectorPictureTests: XCTestCase {
         let exact = "<rect width='100' height='100' fill='url(#same)'/>"
         let same = "<defs><radialGradient id='same' gradientUnits='userSpaceOnUse' cx='50' cy='50' r='100'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></radialGradient></defs>"
         XCTAssertEqual(try shot(same + exact, ".rotation(90)"), try shot(same + wide.replacingOccurrences(of: "#round", with: "#same"), ".rotation(90)"))
+    }
+
+    func testADirectDrawingStaysInsideItsFrame() throws {
+        let wide = "<rect x='-20' width='140' height='100' fill='red'/>"
+        let exact = "<rect width='100' height='100' fill='red'/>"
+        XCTAssertFalse(try needsPicture(wide))
+        XCTAssertEqual(try shot(wide), try shot(exact))
+    }
+
+    func testAContainedStrokeCanKeepDrawingDirectlyWhenTurned() throws {
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let svg = "<svg viewBox='0 0 100 100'><path fill='none' stroke='red' stroke-width='8' d='M25 25 H75'/></svg>"
+        let content = try LoomSVG.compile(svg).vector.content
+        XCTAssertTrue(content.fitsViewport(frame, at: Affine()))
+        XCTAssertFalse(content.fitsViewport(frame, at: .translation(0, -25)))
+    }
+
+    func testSvgStrokeTrimAndCapOverrideTheSourceStroke() throws {
+        let full = "<path d='M10 50 H90' stroke='red' stroke-width='8' fill='none'/>"
+        let half = "<path d='M10 50 H50' stroke='red' stroke-width='8' stroke-linecap='round' fill='none'/>"
+        XCTAssertNotEqual(try shot(full), try shot(half))
+        XCTAssertEqual(try shot(full, ".stroke(start: 0, end: 0.5).lineCap(\"round\")"), try shot(half))
+    }
+
+    func testSvgLineJoinOverridesTheSourceStrokeInThePicture() throws {
+        let path = "<path d='M10 85 L50 15 L90 85' stroke='red' stroke-width='10' fill='none'/>"
+        let bevel = path.replacingOccurrences(of: "fill=", with: "stroke-linejoin='bevel' fill=")
+        XCTAssertNotEqual(try shot(path, size: (100, 50)), try shot(bevel, size: (100, 50)))
+        XCTAssertEqual(try shot(path, size: (100, 50), ".lineJoin(\"bevel\")"), try shot(bevel, size: (100, 50)))
     }
 }

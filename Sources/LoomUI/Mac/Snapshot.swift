@@ -65,7 +65,8 @@ extension LoomView {
         ctx.setFillColor(theme.color(nil, default: "background"))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.scaleBy(x: scale, y: scale)
-        if content.isGeometryFlipped == false && isFlipped {
+        let flippedSpace = !content.isGeometryFlipped && isFlipped
+        if flippedSpace {
             ctx.translateBy(x: 0, y: size.height)
             ctx.scaleBy(x: 1, y: -1)
         }
@@ -87,71 +88,53 @@ extension LoomView {
             for (layer, sublayers) in reordered { layer.sublayers = sublayers }
             CATransaction.commit()
         }
-        var raisedViews: [NSView] = []
-        if let raisedView { raisedViews.append(raisedView) }
-        for container in mediaContainers.values where container.superview === self {
-            if let raised = container.document.raised, raised.superview === container.document { raisedViews.append(raised) }
-        }
-        for v in scrollRaisedViews.values {
-            if let container = v.superview?.superview, container.superview === self { raisedViews.append(v) }
-        }
-        if drawsNativeControls { drawNativeControls(in: ctx, scale: scale) { view in !raisedViews.contains { view.isDescendant(of: $0) } } }
-        if let raisedView {
-            raisedView.content.render(in: ctx)
-            if drawsNativeControls { drawNativeControls(in: ctx, scale: scale) { $0.isDescendant(of: raisedView) } }
-        }
+        var composition = LoomSnapshotComposition(raised: raisedView)
         for container in mediaContainers.values where container.superview === self {
             guard let raised = container.document.raised, raised.superview === container.document else { continue }
-            let origin = CGPoint(x: container.frame.minX + container.document.frame.minX, y: container.frame.minY + container.document.frame.minY)
-            ctx.saveGState()
-            ctx.clip(to: container.frame)
-            ctx.translateBy(x: origin.x, y: origin.y)
-            raised.content.render(in: ctx)
-            ctx.restoreGState()
-            if drawsNativeControls { drawNativeControls(in: ctx, scale: scale) { $0.isDescendant(of: raised) } }
+            composition.addMedia(raised, container: container.frame, document: container.document.frame)
         }
-        for v in scrollRaisedViews.values {
-            guard let container = v.superview?.superview, container.superview === self else { continue }
-            let origin = v.convert(CGPoint.zero, to: self)
-            ctx.saveGState()
-            ctx.clip(to: container.frame)
-            ctx.translateBy(x: origin.x, y: origin.y)
-            v.content.render(in: ctx)
-            ctx.restoreGState()
-            if drawsNativeControls { drawNativeControls(in: ctx, scale: scale) { $0.isDescendant(of: v) } }
+        for view in scrollRaisedViews.values {
+            guard let container = view.superview?.superview, container.superview === self else { continue }
+            composition.addScroll(view, origin: view.convert(CGPoint.zero, to: self), clip: container.frame)
         }
+        let controls = drawsNativeControls ? natives.values.map(\.view) + fields.values.map { $0 as NSView } : []
+        composition.render(controls: controls, belongsTo: { $0.isDescendant(of: $1) }, drawLayer: { view, origin, clip in
+            ctx.saveGState()
+            if let clip { ctx.clip(to: clip) }
+            ctx.translateBy(x: origin.x, y: origin.y)
+            view.content.render(in: ctx)
+            ctx.restoreGState()
+        }, drawControl: { view in
+            drawNativeControl(view, in: ctx, scale: scale, flippedSpace: flippedSpace)
+        })
         return ctx.makeImage()
     }
 
-    private func drawNativeControls(in ctx: CGContext, scale: CGFloat, where included: (NSView) -> Bool) {
-        let flippedSpace = content.isGeometryFlipped == false && isFlipped
-        var seen = Set<ObjectIdentifier>()
-        let views = natives.values.map(\.view) + fields.values.map { $0 as NSView }
-        for view in views where included(view) && seen.insert(ObjectIdentifier(view)).inserted {
-            guard !view.isHiddenOrHasHiddenAncestor, view.alphaValue > 0, view.isDescendant(of: self), view.bounds.width > 0, view.bounds.height > 0 else { continue }
-            let visible = view.visibleRect
-            guard !visible.isEmpty, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((view.bounds.width * scale).rounded(.up)),
-                                                               pixelsHigh: Int((view.bounds.height * scale).rounded(.up)), bitsPerSample: 8, samplesPerPixel: 4,
-                                                               hasAlpha: true, isPlanar: false, colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0)
-            else { continue }
-            rep.size = view.bounds.size
-            view.cacheDisplay(in: view.bounds, to: rep)
-            guard let image = rep.cgImage else { continue }
-            let frame = view.convert(view.bounds, to: self)
-            let clip = view.convert(visible, to: self)
-            ctx.saveGState()
-            ctx.clip(to: clip)
-            ctx.setAlpha(view.alphaValue)
-            if flippedSpace == view.isFlipped {
-                ctx.translateBy(x: frame.minX, y: frame.maxY)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(image, in: CGRect(origin: .zero, size: frame.size))
-            } else {
-                ctx.draw(image, in: frame)
-            }
-            ctx.restoreGState()
+    private func drawNativeControl(_ view: NSView, in ctx: CGContext, scale: CGFloat, flippedSpace: Bool) {
+        guard !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: self),
+              let capture = LoomSnapshotCapture(bounds: view.bounds, visible: view.visibleRect.intersection(view.bounds),
+                                                scale: scale, alpha: view.alphaValue,
+                                                hostFlipped: isFlipped, spaceFlipped: flippedSpace, viewFlipped: view.isFlipped,
+                                                convert: { view.convert($0, to: self) }),
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: capture.width, pixelsHigh: capture.height,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+        rep.size = capture.source.size
+        view.cacheDisplay(in: capture.source, to: rep)
+        guard let image = rep.cgImage else { return }
+        ctx.saveGState()
+        ctx.clip(to: capture.clip)
+        ctx.setAlpha(capture.alpha)
+        if capture.flipped {
+            ctx.translateBy(x: capture.frame.minX, y: capture.frame.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(image, in: CGRect(origin: .zero, size: capture.frame.size))
+        } else {
+            ctx.draw(image, in: capture.frame)
         }
+        ctx.restoreGState()
     }
+
     @_spi(LoomTools) public func automationKey(_ name: String) -> Bool {
         guard let chord = LoomKeyChord(name) else { return false }
         guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: chord.modifiers.rawValue), timestamp: 0,

@@ -96,7 +96,7 @@ final class SegmentsFitMenuTintTests: XCTestCase {
         view.runtime.set("titles", .list([.string("All"), .string("Missed"), .string("Incoming")]))
         view.updateNow()
         XCTAssertFalse(outgoing())
-        XCTAssertTrue(view.segmentActions(for: element).last?.handler?() ?? false)
+        XCTAssertTrue(view.segmentActions(for: element).last?.handler() ?? false)
         XCTAssertEqual(view.runtime.value(of: "filter")?.asInt, 2)
     }
 

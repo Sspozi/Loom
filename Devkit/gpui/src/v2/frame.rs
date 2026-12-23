@@ -35,7 +35,7 @@ fn check_floats(bytes: &[u8]) -> Result<()> {
             .as_chunks::<4>()
             .0
             .iter()
-            .all(|f| scalar(f, 0).abs() <= 1e9),
+            .all(|f| u32::from_le_bytes(*f) & 0x7fff_ffff <= 1e9_f32.to_bits()),
         "invalid geometry"
     );
     Ok(())
@@ -48,36 +48,71 @@ pub(super) struct Kept {
     pub y: Range<usize>,
 }
 
-fn filled(part: &[[u8; 4]]) -> bool {
-    part.iter().fold(0, |bits, p| bits | u32::from_ne_bytes(*p)) != 0
+fn filled(block: &[[u8; 4]; 32]) -> bool {
+    block
+        .as_flattened()
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .fold(0, |bits, pair| bits | u64::from_ne_bytes(*pair))
+        != 0
 }
 
 fn first_filled(row: &[[u8; 4]]) -> Option<usize> {
-    let start = row.chunks(16).position(filled)? * 16;
-    Some(start + row[start..].iter().position(|pixel| *pixel != [0; 4])?)
+    let (blocks, _) = row.as_chunks::<32>();
+    let start = blocks.iter().position(filled).unwrap_or(blocks.len()) * 32;
+    Some(start + row[start..].iter().position(|p| *p != [0; 4])?)
 }
 
 fn last_filled(row: &[[u8; 4]]) -> Option<usize> {
-    let end = row.len() - row.rchunks(16).position(filled)? * 16;
-    row[..end].iter().rposition(|pixel| *pixel != [0; 4])
+    let (_, blocks) = row.as_rchunks::<32>();
+    let end = row.len() - blocks.iter().rev().position(filled).unwrap_or(blocks.len()) * 32;
+    row[..end].iter().rposition(|p| *p != [0; 4])
 }
 
 impl Kept {
     fn of(w: usize, h: usize, stride: usize, bgra: &[u8]) -> Option<Self> {
-        let rows = || bgra.chunks_exact(stride).map(|bytes| bytes[..w * 4].as_chunks::<4>().0);
-        let top = rows().position(|row| first_filled(row).is_some())?;
-        let bottom = h - rows().rev().position(|row| first_filled(row).is_some())?;
-        let (mut left, mut right) = (w, 0);
-        for row in rows().take(bottom).skip(top) {
-            left = first_filled(&row[..left]).unwrap_or(left);
-            right += last_filled(&row[right..]).map_or(0, |last| last + 1);
+        let mut rows = bgra
+            .chunks_exact(stride)
+            .map(|bytes| bytes[..w * 4].as_chunks::<4>().0)
+            .enumerate();
+        let (top, first, mut left) =
+            rows.find_map(|(i, row)| first_filled(row).map(|x| (i, row, x)))?;
+        let mut right = left + 1;
+        if let Some(last) = last_filled(&first[right..]) {
+            right += last + 1;
         }
-        let kept = Self {
-            full: [w, h],
-            x: left.saturating_sub(1)..(right + 1).min(w),
-            y: top.saturating_sub(1)..(bottom + 1).min(h),
+        let mut bottom = top;
+        if let Some((i, row, last)) = rows
+            .by_ref()
+            .rev()
+            .find_map(|(i, row)| last_filled(row).map(|x| (i, row, x)))
+        {
+            bottom = i;
+            right = right.max(last + 1);
+            left = left.min(last);
+            if left != 0 {
+                left = first_filled(&row[..left]).unwrap_or(left);
+            }
+        }
+        let y = top.saturating_sub(1)..(bottom + 2).min(h);
+        let x = loop {
+            let x = left.saturating_sub(1)..(right + 1).min(w);
+            if x.len() * y.len() * 8 > w * h * 7 {
+                return None;
+            }
+            if left == 0 && right == w {
+                break x;
+            }
+            let Some((_, row)) = rows.next() else { break x };
+            if left != 0 {
+                left = first_filled(&row[..left]).unwrap_or(left);
+            }
+            if right != w {
+                right += last_filled(&row[right..]).map_or(0, |last| last + 1);
+            }
         };
-        (kept.x.len() * kept.y.len() * 8 <= w * h * 7).then_some(kept)
+        Some(Self { full: [w, h], x, y })
     }
 }
 

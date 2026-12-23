@@ -81,6 +81,14 @@ final class HostedPlaybackRulesTests: XCTestCase {
         XCTAssertEqual(LoomHostedPlayback.area(CGRect(x: 0, y: 0, width: 100, height: 600), playing: true), CGRect(x: -50, y: -300, width: 200, height: 1200))
     }
 
+    func testViewportEdgesWithoutVisiblePixelsDoNotStartPlayback() {
+        let element = Element(node: 0, kind: .text, scope: .empty)
+        for touching in [cell(-40, 0), cell(400, 0), cell(0, -40), cell(0, 300), .null] {
+            XCTAssertFalse(LoomHostedPlayback.shows(element, in: visible) { _ in touching })
+        }
+        XCTAssertTrue(LoomHostedPlayback.shows(element, in: visible) { _ in cell(399, 0) })
+    }
+
     func testTheRangeEndsWhereALayerWouldChangeItsVisibility() {
         let start = CGPoint(x: 7, y: -90)
         for x in stride(from: CGFloat(-60), through: 420, by: 30) {

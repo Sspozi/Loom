@@ -349,14 +349,16 @@ final class TextMorph {
         clock.fromValue = 1
         clock.toValue = 1
         clock.duration = total
-        clock.delegate = LoomAnimationCompletion { [weak self] _ in
-            let end = { [weak self] () -> Void in self?.end() }
-            if !LoomFrameCommit.inNextFrame(end) { end() }
-        }
+        clock.delegate = LoomAnimationCompletion { [weak self] _ in self?.endInFrame() }
         container.add(clock, forKey: "morph.clock")
         DispatchQueue.main.asyncAfter(deadline: .now() + total + 0.25) { [weak self] in
-            self?.end()
+            self?.endInFrame()
         }
+    }
+
+    private func endInFrame() {
+        guard !ended else { return }
+        if !LoomFrameCommit.inNextFrame({ [weak self] in self?.end() }) { end() }
     }
 
     func end() {

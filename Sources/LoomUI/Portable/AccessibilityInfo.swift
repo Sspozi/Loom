@@ -28,6 +28,7 @@ protocol LoomAccessibilityHost: AnyObject {
     var readsSensitive: Bool { get }
     func isInteractive(_ e: Element) -> Bool
     func hasNativeView(_ e: Element) -> Bool
+    func hasOwnParts(_ e: Element) -> Bool
     func offersTextActions(_ e: Element) -> Bool
     func styledText(_ e: Element) -> LoomAccessibilityText?
     func secretText(_ e: Element) -> String?

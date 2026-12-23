@@ -12,12 +12,9 @@ final class HostSounds: LinuxSoundHost {
     }
 
     static func themeFolders(environment: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()) -> [URL] {
-        func paths(_ name: String, or fallback: String) -> [Substring] {
-            let value = environment[name].flatMap { $0.isEmpty ? nil : $0 } ?? fallback
-            return value.split(separator: ":").filter { $0.hasPrefix("/") }
+        HostFiles.dataFolders(environment, home: home).map {
+            URL(fileURLWithPath: $0).appendingPathComponent("sounds/freedesktop/stereo")
         }
-        return (paths("XDG_DATA_HOME", or: home + "/.local/share").prefix(1) + paths("XDG_DATA_DIRS", or: "/usr/local/share:/usr/share"))
-            .map { URL(fileURLWithPath: String($0)).appendingPathComponent("sounds/freedesktop/stereo") }
     }
 
     func isAudible(_ output: PlatformSoundOutput) -> Bool { loom_sound_audible() }

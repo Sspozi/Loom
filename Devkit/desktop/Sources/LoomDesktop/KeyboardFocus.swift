@@ -19,23 +19,8 @@ enum KeyboardFocus {
         }
     }
 
-    static func takes(_ name: String, _ e: Element) -> Bool {
-        switch name {
-        case "space", "enter", "escape": return true
-        case "left", "right": return e.kind == .slider || e.kind == .stepSlider
-        case "up", "down": return e.kind == .slider && e.style.vertical
-        default: return false
-        }
-    }
-
     static func presses(_ e: Element) -> Bool {
         ![.slider, .stepSlider, .segments, .chart, .chartPreview, .chartLegend, .pieChart].contains(e.kind) && !(e.kind == .button && e.style.disabled)
-    }
-
-    static func change(_ name: String, _ e: Element) -> Double {
-        let s = e.style, forward = name == "up" || name == "right" && !s.flipsForRightToLeft || name == "left" && s.flipsForRightToLeft
-        let step = e.kind == .stepSlider ? 1 : s.step.flatMap { $0 > 0 ? $0 : nil } ?? (s.maxValue - s.minValue) / 20
-        return forward ? step : -step
     }
 }
 
@@ -62,19 +47,25 @@ extension Screen {
 
     func operate(_ name: String) -> Bool {
         guard let e = focused else { return nestedScreens.contains { $0.operate(name) } }
-        guard KeyboardFocus.takes(name, e) else { return false }
+        guard let action = LoomFocusedControlKey.action(for: name, on: e) else { return false }
         hideTooltips()
         loom_host_redraw()
-        if name == "escape" {
+        switch action {
+        case .clear:
             unfocus()
-        } else if isBusy(e) {
+        case _ where isBusy(e):
             return true
-        } else if name == "space" || name == "enter" {
+        case .activate:
             guard KeyboardFocus.presses(e) else { return true }
             let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
             activate(e, center, window(e).apply(center), 0, flipping: e.kind == .toggle ? e : nil)
-        } else if !e.style.disabled {
-            step(e, to: (e.kind == .stepSlider ? Double(shownStep(e)) : currentValue(e.style)) + KeyboardFocus.change(name, e))
+        case let .adjust(direction):
+            guard !e.style.disabled else { return true }
+            let style = e.style
+            let isStepSlider = e.kind == .stepSlider
+            let current = isStepSlider ? Double(shownStep(e)) : currentValue(style)
+            let increment = isStepSlider ? 1 : style.step.flatMap { $0 > 0 ? $0 : nil } ?? (style.maxValue - style.minValue) / 20
+            step(e, to: current + Double(direction) * increment)
         }
         return true
     }

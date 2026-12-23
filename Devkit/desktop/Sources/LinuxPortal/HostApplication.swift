@@ -1,83 +1,116 @@
+import CLoomHost
 import Foundation
 import PlatformLinux
 import PlatformServices
 
-final class HostApplication: PlatformApplication {
+struct HostWindowControl {
+    var watch: (@escaping (Bool, Bool) -> Void) -> Void = { changed in
+        HostApplication.presence = changed
+        loom_host_presence { HostApplication.presence?($0, $1) }
+    }
+    var activate: () -> Void = loom_host_activate
+    var hide: () -> Void = loom_host_hide
+    var requestAttention: () -> Void = loom_host_attention
+    var quit: () -> Void = {
+        loom_host_quit()
+        HostMainQueue.wake()
+    }
+}
+
+final class HostApplication: LinuxWindowWatchHost {
+    fileprivate static var presence: ((Bool, Bool) -> Void)?
+
+    private final class Window {}
+
     private let base: PlatformApplication
     private let status: StatusNotifierBus?
-    private let launcher: LinuxLauncherBadge?
-    private let displayAwake: PortalDisplayAwake?
     private let appearance: PortalAppearance?
+    private let control: HostWindowControl
+    private let window = Window()
+    private let watch = LinuxWindowWatch()
+    private var loop: (() -> Void)?
+    private weak var application: LinuxApplication?
+    private var isFocused = false
+    private var isShown = false
+    private var isHiding = false
+    private var attentionRequests = 0
 
-    init(base: PlatformApplication, status: StatusNotifierBus?, portal: PortalInhibitBus?, launcher: LinuxLauncherBadge?, appearance: PortalAppearance?) {
+    init(base: PlatformApplication, status: StatusNotifierBus?, appearance: PortalAppearance?, control: HostWindowControl = HostWindowControl()) {
         self.base = base
         self.status = status
-        self.launcher = launcher
         self.appearance = appearance
-        displayAwake = portal.map { PortalDisplayAwake(bus: $0) }
-        launcher?.update(base.dockBadgeLabel)
+        self.control = control
     }
+
+    func run(_ application: LinuxApplication, _ loop: @escaping () -> Bool) -> Bool {
+        var finished = false
+        self.loop = { finished = loop() }
+        application.run()
+        self.loop = nil
+        return finished
+    }
+
+    func run(_ application: LinuxApplication) {
+        self.application = application
+        control.watch { [weak self] in self?.follow(active: $0, visible: $1) }
+        loop?()
+        self.application = nil
+        watch.close()
+    }
+
+    private func follow(active: Bool, visible: Bool) {
+        let appeared = visible && !isShown
+        if appeared || active && !isFocused { isHiding = false }
+        let changed = isShown != visible
+        (isFocused, isShown) = (active, visible)
+        let hidden = isHiding && !visible
+        watch.update(LinuxWindowWatch.Snapshot(focused: active, mapped: true, minimized: hidden, occluded: !visible))
+        application?.update(active: active, hidden: hidden)
+        if changed { application?.occlusionChanged() }
+    }
+
+    func activate(force: Bool) {
+        if isShown { isHiding = false }
+        control.activate()
+    }
+    func hide() {
+        isHiding = true
+        control.hide()
+        follow(active: isFocused, visible: isShown)
+    }
+    func quit() { control.quit() }
+    func requestAttention(critical: Bool) -> Int {
+        control.requestAttention()
+        attentionRequests += 1
+        return attentionRequests
+    }
+
+    var windows: [AnyObject] { loop == nil ? [] : [window] }
+    func windowWatch(for window: AnyObject) -> LinuxWindowWatch? { window === self.window ? watch : nil }
 
     func makeStatusItem() -> PlatformStatusItem? {
         status.map { LinuxStatusItem(bus: $0, id: "telegram", title: "Telegram") } ?? base.makeStatusItem()
     }
 
-    func keepDisplayAwake(reason: String) -> PlatformObservation? {
-        displayAwake?.request(reason: reason) ?? base.keepDisplayAwake(reason: reason)
-    }
-
-    var isRunning: Bool { base.isRunning }
-    var isRightToLeft: Bool { base.isRightToLeft }
-    var isVisible: Bool { base.isVisible }
-    var isActive: Bool { base.isActive }
-    var isHidden: Bool { base.isHidden }
-    var keyWindow: AnyObject? { base.keyWindow }
-    var activeWindowColorSpace: PlatformColorSpace? { base.activeWindowColorSpace }
-    var deviceModelName: String { base.deviceModelName }
     var effectiveAppearance: PlatformAppearance { appearance?.effectiveAppearance ?? base.effectiveAppearance }
     var accentColor: PlatformDeviceRGBA? { appearance.map(\.platformAccentColor) ?? base.accentColor }
-    var signingCertificateDigest: String? { base.signingCertificateDigest }
-    var delegate: AnyObject? {
-        get { base.delegate }
-        set { base.delegate = newValue }
+    func observeAppearance(_ handler: @escaping () -> Void) -> PlatformObservation { appearance?.observeAppearance(handler) ?? base.observeAppearance(handler) }
+
+    var badge: String? {
+        get { base.dockBadgeLabel }
+        set { base.dockBadgeLabel = newValue }
     }
     var icon: PlatformApplicationIcon? {
         get { base.icon }
         set { base.icon = newValue }
     }
-    var dockBadgeLabel: String? {
-        get { base.dockBadgeLabel }
-        set {
-            base.dockBadgeLabel = newValue
-            launcher?.update(newValue)
-        }
-    }
-
-    func restrictImageFormats(to types: [String]) -> Bool { base.restrictImageFormats(to: types) }
-    func competingWindow(excluding window: AnyObject?) -> PlatformWindow? { base.competingWindow(excluding: window) }
-    func runModal(for window: AnyObject) -> Int { base.runModal(for: window) }
-    func stopModal(code: Int?) { base.stopModal(code: code) }
-    func abortModal() { base.abortModal() }
+    var isRightToLeft: Bool { base.isRightToLeft }
+    var deviceModelName: String { base.deviceModelName }
+    func dispatchModalEvent(for window: AnyObject) -> Bool { false }
     func sendAction(named name: String, from sender: AnyObject?) -> Bool { base.sendAction(named: name, from: sender) }
     func setActivationPolicy(_ policy: PlatformActivationPolicy) { base.setActivationPolicy(policy) }
-    func run() { base.run() }
-    func notification(_ event: PlatformApplicationEvent) -> Notification.Name { base.notification(event) }
-    func observeAppearance(_ handler: @escaping () -> Void) -> PlatformObservation { appearance?.observeAppearance(handler) ?? base.observeAppearance(handler) }
-    func windowState(_ window: AnyObject) -> PlatformWindowState { base.windowState(window) }
-    func windowHit(at screenPoint: CGPoint) -> PlatformWindowHit? { base.windowHit(at: screenPoint) }
-    func observeWindow(_ window: AnyObject, _ events: [PlatformWindowEvent], _ handler: @escaping (PlatformWindowEvent) -> Void) -> PlatformObservation {
-        base.observeWindow(window, events, handler)
-    }
-    func activate(ignoringOtherApps: Bool) { base.activate(ignoringOtherApps: ignoringOtherApps) }
-    func activateCooperatively() { base.activateCooperatively() }
-    func hide() { base.hide() }
-    func terminate() { base.terminate() }
+    func windowHit(at point: CGPoint) -> PlatformWindowHit? { base.windowHit(at: point) }
+    func competingWindow(excluding window: AnyObject?) -> PlatformWindow? { base.competingWindow(excluding: window) }
     func relaunchAfterExit() throws { try base.relaunchAfterExit() }
-    func requestUserAttention(_ request: PlatformAttentionRequest) -> Int { base.requestUserAttention(request) }
-    func systemColor(_ color: PlatformSystemColor, appearance: PlatformAppearance?) -> PlatformColor { base.systemColor(color, appearance: appearance ?? effectiveAppearance) }
-    func hasWindow(named name: String) -> Bool { base.hasWindow(named: name) }
-    func showDefinition(_ text: String, at pointInWindow: CGPoint, in window: AnyObject) { base.showDefinition(text, at: pointInWindow, in: window) }
-    func openWindow(showing content: AnyObject, title: String, size: CGSize, onClose: @escaping () -> Void) -> PlatformContentWindow? {
-        base.openWindow(showing: content, title: title, size: size, onClose: onClose)
-    }
+    func systemColor(_ color: PlatformSystemColor, appearance: PlatformAppearance) -> PlatformColor { base.systemColor(color, appearance: appearance) }
 }

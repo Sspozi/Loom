@@ -48,6 +48,8 @@ final class SoundTests: XCTestCase {
         let end = "/sounds/freedesktop/stereo"
         XCTAssertEqual(folders([:]), ["/home/me/.local/share", "/usr/local/share", "/usr/share"].map { $0 + end })
         XCTAssertEqual(folders(["XDG_DATA_HOME": "/data", "XDG_DATA_DIRS": "relative:/app/share"]), ["/data", "/app/share"].map { $0 + end })
+        XCTAssertEqual(folders(["XDG_DATA_HOME": "relative", "XDG_DATA_DIRS": "/app/share"]), ["/home/me/.local/share", "/app/share"].map { $0 + end })
+        XCTAssertEqual(folders(["XDG_DATA_HOME": "/data", "XDG_DATA_DIRS": "relative:other"]), ["/data", "/usr/local/share", "/usr/share"].map { $0 + end })
     }
 
     func testMissingEmptyAndOversizedFilesMakeNoSound() throws {
