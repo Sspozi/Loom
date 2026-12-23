@@ -288,9 +288,9 @@ impl Stage {
         self.frame.items.push(Item { clip, shape });
     }
 
-    fn push_cut(&mut self, shape: Shape, style: Option<PathStyleKey>) {
+    fn push_cut(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape, style: Option<PathStyleKey>) {
         let count = self.frame.items.len();
-        self.push(None, shape);
+        self.push(bounds, shape);
         if self.frame.items.len() > count {
             soft::cut(self, style);
         }
@@ -745,7 +745,7 @@ pub fn loom_shadow(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f3
         spread_radius: px(finite(spread)),
         inset,
     };
-    stage(|s| s.push_cut(Shape::Shadow(rect(x, y, w, h), corners(a, b, c, d), shadow), None));
+    stage(|s| s.push_cut(None, Shape::Shadow(rect(x, y, w, h), corners(a, b, c, d), shadow), None));
 }
 
 #[ffi_export]
@@ -895,7 +895,7 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
         if let Some(path) = path {
             let fill = s.fill(color);
             s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
-            s.push_cut(Shape::Path(path, fill), Some(style));
+            s.push_cut(None, Shape::Path(path, fill), Some(style));
         } else {
             s.clear_stops(s.stops.len());
         }
@@ -923,7 +923,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         if let Some(path) = path {
             let fill = s.fill(color);
             s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
-            s.push_cut(Shape::Path(path, fill), Some(style));
+            s.push_cut(None, Shape::Path(path, fill), Some(style));
         } else {
             s.clear_stops(s.stops.len());
         }
@@ -933,7 +933,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
 #[ffi_export]
 pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, opacity: f32, tinted: bool, color: u32) {
     let ink = tinted.then(|| rgba(color).into());
-    stage(|s| s.push_cut(Shape::Text(id, line, finite(x), finite(baseline), finite(scale), finite(opacity), ink), None));
+    stage(|s| s.push_cut(None, Shape::Text(id, line, finite(x), finite(baseline), finite(scale), finite(opacity), ink), None));
 }
 
 #[ffi_export]

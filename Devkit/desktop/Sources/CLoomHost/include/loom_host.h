@@ -123,6 +123,8 @@ void loom_blur_begin(void);
 bool loom_blur_end(float sigma);
 void loom_round_push(float x, float y, float w, float h, float tl, float tr, float br, float bl);
 void loom_round_pop(void);
+void loom_shade_begin(void);
+bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);

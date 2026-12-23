@@ -418,6 +418,12 @@ struct Canvas {
                     Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
     }
 
+    func shaded(dx: Double, dy: Double, radius: Double, _ ink: Ink, _ body: () -> Void) {
+        loom_shade_begin()
+        body()
+        _ = loom_shade_end(Float(dx * t.a + dy * t.c), Float(dx * t.b + dy * t.d), Float(radius * t.magnitude), ink.packed)
+    }
+
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
         let ink = (tint ?? .clear).packed, rise = (block.ascent - block.descent) / 2
         for line in 0..<block.lines {

@@ -4,7 +4,7 @@ use crate::desktop::{
     text::{self, Mark},
     turn::{MAX_CLIPS, Turned},
 };
-use gpui::{BgraImage, Bounds, Corners, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, SUBPIXEL_VARIANTS_X, point, px};
+use gpui::{BgraImage, Bounds, Corners, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, SUBPIXEL_VARIANTS_X, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -25,6 +25,7 @@ const MAX_TURNED_SIDE: f32 = 4096.;
 const MAX_TURNED_AREA: f32 = 8_388_608.;
 const MAX_COMPARED: usize = 32;
 const BOUNDLESS: f32 = 65_536.;
+const MIN_SIGMA: f32 = 0.25;
 const KAPPA: f32 = 0.552_284_8;
 const GRID: f32 = 64.;
 
@@ -872,6 +873,7 @@ pub(super) fn cut(s: &mut super::Stage, style: Option<PathStyleKey>) {
             area
         }
         Shape::Shadow(bounds, _, shadow) => (*bounds + shadow.offset).dilate(shadow.spread_radius + shadow.blur_radius * blur::REACH),
+        Shape::Image(draw) => draw.bounds.intersect(&draw.image),
         _ => return,
     };
     let area = area.intersect(&item.clip);
@@ -936,6 +938,72 @@ fn picture(s: &mut super::Stage, start: usize, mut group: Group, t: Transform, c
     let turned = Turned { place, picture, clips, opacity };
     s.push(Some(turned.bounds()), Shape::Turned(Rc::new(turned)));
     true
+}
+
+fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color: Hsla) -> Option<media::Draw> {
+    let group = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn).filter(|group| !group.parts.is_empty())?;
+    let size = [group.bounds.size.width, group.bounds.size.height].map(f32::from);
+    let resolution = (CELLS_PER_SIGMA / sigma).min(s.scale.max(1.)).min(MAX_SIDE / size[0].max(size[1]));
+    let mut key = group.key(resolution, sigma, &s.layers.drawn);
+    key.extend([8, u32::from(Rgba::from(color))]);
+    let data = if let Some(held) = s.layers.held.get_mut(&key) {
+        held.painted = true;
+        held.image.clone()
+    } else {
+        let shape = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)?;
+        let map = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, false)?;
+        let mut soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
+        let [red, green, blue, opacity] = channels(color);
+        for pixel in soft.pixels.as_chunks_mut::<4>().0 {
+            let alpha = f32::from(pixel[3]) * opacity;
+            *pixel = [red, green, blue, 1.].map(|v| (v * alpha).round() as u8);
+        }
+        let image = bitmap(soft.width, soft.height, soft.pixels)?;
+        s.layers.held.insert(key, Held { image: image.clone(), pictures: group.pictures(), painted: true });
+        image
+    };
+    let place = group.bounds.dilate(px(blur::REACH * sigma)) + point(px(offset[0]), px(offset[1]));
+    Some(media::Draw::whole(place, data))
+}
+
+#[ffi_export]
+pub fn loom_shade_begin() {
+    begin_layer(false);
+    stage(|s| {
+        if let Some(capture) = s.layers.open.last_mut() {
+            capture.outer = Some((std::mem::replace(&mut s.clips, vec![boundless()]), s.rounds.clone()));
+        }
+    });
+}
+
+#[ffi_export]
+pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
+    stage(|s| {
+        if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
+            return false;
+        }
+        let Some(Capture { start, outer: Some((clips, rounds)) }) = s.layers.open.pop() else { return false };
+        (s.clips, s.rounds) = (clips, rounds);
+        let valid = [dx, dy, sigma].into_iter().all(f32::is_finite) && start < s.frame.items.len();
+        let shadow = if valid { shade(s, start, [dx, dy], sigma.max(MIN_SIGMA), rgba(color).into()) } else { None };
+        let clip = s.clips.last().copied().unwrap_or_default();
+        let mut content = s.frame.items.split_off(start.min(s.frame.items.len()));
+        let mut drawn = s.layers.drawn.split_off(s.layers.drawn.iter().position(|drawn| drawn.item >= start).unwrap_or(s.layers.drawn.len()));
+        let done = shadow.is_some();
+        if let Some(draw) = shadow {
+            s.push_cut(Some(draw.bounds), Shape::Image(draw), None);
+        }
+        let moved = s.frame.items.len() - start;
+        for item in &mut content {
+            item.clip = item.clip.intersect(&clip);
+        }
+        s.frame.items.append(&mut content);
+        if !s.layers.open.is_empty() {
+            drawn.iter_mut().for_each(|drawn| drawn.item += moved);
+            s.layers.drawn.append(&mut drawn);
+        }
+        done
+    })
 }
 
 #[ffi_export]
@@ -1554,6 +1622,64 @@ mod tests {
         loom_round_pop();
         loom_round_pop();
         loom_round_pop();
+        reset();
+    }
+
+    #[test]
+    fn a_shadow_takes_the_shape_of_the_content_and_moves_without_a_new_blur() {
+        let _guard = exclusive();
+        reset();
+        let frame = |x: f32| {
+            start();
+            loom_clip_push(0., 0., 300., 300.);
+            loom_shade_begin();
+            block(x, 100., 20., 60.);
+            block(x + 60., 100., 20., 60.);
+            loom_clip_push(x, 100., 80., 10.);
+            square(x, 100.);
+            loom_clip_pop();
+            assert!(loom_shade_end(0., 5., 2., 0x0000ff80));
+            loom_clip_pop();
+            assert_eq!(count(), 4);
+            STAGE.with_borrow(|s| {
+                assert!(matches!(s.frame.items[0].shape, Shape::Image(_)) && s.layers.drawn.is_empty() && s.clips.len() == 1);
+                assert_eq!([1, 3].map(|i| s.frame.items[i].clip), [rect(0., 0., 300., 300.), rect(x, 100., 80., 10.)]);
+            });
+            sweep();
+            images().pop().unwrap()
+        };
+        let (bounds, image) = frame(100.);
+        assert_eq!(bounds, rect(93., 98., 94., 74.));
+        let [b, g, r, a] = at(&image, 17. / 94., 0.7);
+        assert!(b > 250 && g == 0 && r == 0 && a.abs_diff(128) < 3, "{b} {g} {r} {a}");
+        assert_eq!(at(&image, 0.5, 0.7), [0; 4]);
+        let (moved, same) = frame(140.);
+        assert_eq!(moved, rect(133., 98., 94., 74.));
+        assert!(Arc::ptr_eq(&image, &same));
+        reset();
+    }
+
+    #[test]
+    fn content_without_a_shadow_stays_and_a_captured_path_keeps_its_steps() {
+        let _guard = exclusive();
+        reset();
+        start();
+        assert!(!loom_shade_end(0., 0., 2., 0xff));
+        loom_shade_begin();
+        assert!(!loom_shade_end(0., 0., 2., 0xff));
+        loom_shade_begin();
+        square(10., 10.);
+        assert!(!loom_shade_end(f32::NAN, 0., 2., 0xff));
+        assert_eq!((count(), images().len()), (1, 0));
+        loom_blur_begin();
+        loom_shade_begin();
+        block(100., 100., 40., 40.);
+        assert!(loom_shade_end(60., 0., 0., 0x0000ffff));
+        assert!(loom_blur_end(1.));
+        let (bounds, image) = images().pop().unwrap();
+        assert_eq!(count(), 2);
+        let pixel = |x: f32, y: f32| at(&image, (x - f32::from(bounds.origin.x)) / f32::from(bounds.size.width), (y - f32::from(bounds.origin.y)) / f32::from(bounds.size.height));
+        assert_eq!((pixel(120., 120.), pixel(180., 120.), pixel(150., 120.)), ([0, 255, 0, 255], [255, 0, 0, 255], [0; 4]));
         reset();
     }
 }
