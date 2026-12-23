@@ -426,6 +426,8 @@ void loom_file_icon_theme(void (*_Nonnull found)(const char *_Nonnull name));
 bool loom_thumbnails_connect(void (*_Nonnull finished)(uint32_t id));
 bool loom_thumbnails_queue(uint32_t id, const char *_Nonnull uri, const char *_Nonnull type, const char *_Nonnull flavor);
 void loom_thumbnails_cancel(uint32_t id);
+bool loom_previewer_connect(void (*_Nonnull changed)(bool visible));
+bool loom_previewer_show(const char *_Nonnull uri);
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;

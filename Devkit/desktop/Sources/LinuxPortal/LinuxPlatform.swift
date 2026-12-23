@@ -11,6 +11,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let notifications: PlatformNotifications
     public let workspace: PlatformWorkspace
     public let screens: PlatformScreens
+    public let filePreviews: PlatformFilePreviews?
     public let input: PlatformInput
     public let mediaControls: PlatformMediaControls
     public let location: PlatformLocation
@@ -34,10 +35,11 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, previewer: LinuxPreviewerBus? = nil) {
         base = Platform.current
         cursor = HostCursor(over: base.cursor)
-        workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace) } ?? base.workspace
+        workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace, deliver: HostMainQueue.async) } ?? base.workspace
+        filePreviews = previewer.map { [workspace] in LinuxFilePreviews(bus: $0, workspace: workspace, deliver: HostMainQueue.async) } ?? base.filePreviews
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         location = portal.map { PortalLocation(bus: $0) } ?? base.location
         capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
@@ -73,10 +75,11 @@ public final class LinuxPlatform: PlatformServicing {
         let status = HostStatusBus.connect()
         let launcher = HostLauncher.connect()
         let secrets = HostSecretBus.connect()
+        let previewer = HostPreviewer.connect()
         let idle = systemIdleTime()
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
-        Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets))
-        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil
+        Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, previewer: previewer))
+        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil || previewer != nil
     }
 }

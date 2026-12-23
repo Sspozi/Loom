@@ -14,6 +14,7 @@ import dbus.service
 from gi.repository import GLib
 
 PORTAL = "org.freedesktop.portal.Desktop"
+PREVIEWER = "org.gnome.NautilusPreviewer"
 THUMBNAILER = "org.freedesktop.thumbnails.Thumbnailer1"
 SIZES = {"normal": (128, 90), "large": (256, 180), "x-large": (512, 360), "xx-large": (1024, 720)}
 GREEN = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#0a0"/></svg>'
@@ -65,11 +66,33 @@ class Thumbnailer(dbus.service.Object):
         return False
 
 
+class Previewer(dbus.service.Object):
+    shown = []
+
+    @dbus.service.method(PREVIEWER + "2")
+    def ShowFile(self, uri, parent, close, token=None):
+        if token is not None:
+            raise dbus.DBusException("expected (ssb)", name="org.freedesktop.DBus.Error.InvalidArgs")
+        assert (parent, close) == ("", False), (parent, close)
+        Previewer.shown.append(GLib.filename_from_uri(str(uri))[0])
+        self.change(True)
+        if len(Previewer.shown) == 2:
+            GLib.timeout_add(100, self.change, False)
+
+    @dbus.service.signal(dbus.PROPERTIES_IFACE, signature="sa{sv}as")
+    def PropertiesChanged(self, interface, changed, removed):
+        pass
+
+    def change(self, visible):
+        self.PropertiesChanged(PREVIEWER + "2", {"Visible": dbus.Boolean(visible)}, dbus.Array([], signature="s"))
+        return False
+
+
 def serve(command):
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
-    names = [dbus.service.BusName(name, bus) for name in (PORTAL, THUMBNAILER)]
-    services = [Portal(bus, "/org/freedesktop/portal/desktop"), Thumbnailer(bus, "/org/freedesktop/thumbnails/Thumbnailer1")]
+    names = [dbus.service.BusName(name, bus) for name in (PORTAL, THUMBNAILER, PREVIEWER)]
+    services = [Portal(bus, "/org/freedesktop/portal/desktop"), Thumbnailer(bus, "/org/freedesktop/thumbnails/Thumbnailer1"), Previewer(bus, "/org/gnome/NautilusPreviewer")]
     loop, codes = GLib.MainLoop(), []
 
     def run():
@@ -80,6 +103,7 @@ def serve(command):
     loop.run()
     assert codes == [0], codes
     assert Thumbnailer.requests == 1, f"{Thumbnailer.requests} requests, expected 1"
+    assert len(Previewer.shown) == 2 and Previewer.shown[0].endswith("Отчёт #1.pdf"), Previewer.shown
     assert len(names) == len(services)
     print("files: ok")
 
