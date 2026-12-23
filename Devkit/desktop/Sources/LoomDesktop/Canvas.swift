@@ -78,6 +78,7 @@ struct Canvas {
     var blend: Blend?
     var frame: Affine?
     var fade = 1.0
+    var mixing: Element?
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
@@ -433,6 +434,13 @@ struct Canvas {
         var canvas = self
         (canvas.alpha, canvas.fade) = (1, fade * alpha)
         return loom_fade_end(body(canvas) ? Float(alpha) : 0)
+    }
+
+    func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
+        guard t.isStraight, frame == nil, loom_fade_begin() else { return false }
+        var canvas = self
+        (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)
+        return loom_mix_end(blend.mode, blend.linear, body(canvas) ? Float(alpha) : 0)
     }
 
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {

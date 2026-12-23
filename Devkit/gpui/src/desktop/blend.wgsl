@@ -118,10 +118,12 @@ fn mixed(mode: u32, b: vec3f, s: vec3f, image: bool) -> vec3f {
 }
 
 fn blended(pos: vec2f, color: vec4f) -> vec4f {
+    return over(textureLoad(frame, vec2i(pos), 0), color, cover(pos));
+}
+
+fn over(below: vec4f, color: vec4f, area: f32) -> vec4f {
     let mode = u32(P.look.x);
     let image = P.look.y > 0.5;
-    let below = textureLoad(frame, vec2i(pos), 0);
-    let area = cover(pos);
     var base = clamp(below.rgb / max(below.a, 1e-6), vec3f(0.0), vec3f(1.0));
     var top = clamp(color.rgb, vec3f(0.0), vec3f(1.0));
     let opaque_base = below.a > 0.999;

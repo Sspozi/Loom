@@ -200,6 +200,7 @@ void loom_round_begin(void);
 void loom_round_end(float x, float y, float w, float h, float tl, float tr, float br, float bl, bool smooth);
 bool loom_fade_begin(void);
 bool loom_fade_end(float opacity);
+bool loom_mix_end(uint32_t mode, bool linear, float opacity);
 void loom_shade_begin(void);
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
 bool loom_turn_begin(void);

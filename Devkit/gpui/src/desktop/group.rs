@@ -1,4 +1,4 @@
-use super::blend::area;
+use super::blend::{Blend, MIX, area};
 use gpui::{
     BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectContents, EffectFormat, EffectImage,
     EffectShader, EffectStep, EffectTarget, EffectTexture, Pixels, ScaledPixels, Window,
@@ -21,6 +21,7 @@ pub enum Group {
     Over(f32),
     Erase,
     Outside,
+    Mix(Blend, f32),
 }
 
 impl Group {
@@ -32,7 +33,7 @@ impl Group {
         match self {
             Self::Keep { .. } => 0,
             Self::Mask => 2,
-            Self::Over(_) | Self::Erase | Self::Outside => 1,
+            Self::Over(_) | Self::Erase | Self::Outside | Self::Mix(..) => 1,
         }
     }
 
@@ -43,6 +44,7 @@ impl Group {
             Self::Over(_) => "over_frag",
             Self::Erase => "erase_frag",
             Self::Outside => "outside_frag",
+            Self::Mix(..) => "mix_frag",
         }
     }
 }
@@ -89,10 +91,10 @@ pub fn reset() {
     KEPT.with_borrow_mut(|kept| *kept = Kept::default());
 }
 
-fn draw(fragment: &'static str, bindings: Vec<EffectBinding>, target: EffectTarget, area: Option<Bounds<ScaledPixels>>) -> EffectStep {
+fn draw((shader, vertex): (EffectShader, &'static str), fragment: &'static str, bindings: Vec<EffectBinding>, target: EffectTarget, area: Option<Bounds<ScaledPixels>>) -> EffectStep {
     EffectStep::Draw {
-        shader: SHADER,
-        vertex: "group_vert",
+        shader,
+        vertex,
         fragment,
         bindings,
         target,
@@ -106,15 +108,20 @@ impl Group {
     pub fn paint(self, bounds: Bounds<Pixels>, window: &mut Window) {
         let Some(area) = area(bounds, window.scale_factor()) else { return };
         let [x, y, w, h] = [area.origin.x, area.origin.y, area.size.width, area.size.height].map(ScaledPixels::as_f32);
-        let look = if let Self::Over(opacity) = self { opacity } else { 1. };
-        let mut bindings = vec![EffectBinding::Frame, EffectBinding::Uniform([x, y, w, h, look, 0., 0., 0.].into())];
+        let (shader, params) = match self {
+            Self::Mix(blend, opacity) => (MIX, blend.over(area.map(|v| v.as_f32()), opacity)),
+            Self::Over(opacity) => (SHADER, vec![x, y, w, h, opacity, 0., 0., 0.]),
+            _ => (SHADER, vec![x, y, w, h, 1., 0., 0., 0.]),
+        };
+        let vertex = if shader.label == MIX.label { "blend_vert" } else { "group_vert" };
+        let mut bindings = vec![EffectBinding::Frame, EffectBinding::Uniform(params.into())];
         let steps = KEPT.with_borrow_mut(|kept| {
             if let Self::Keep { clears } = self {
                 let image = kept.take([w, h].map(|side| (side as u32).max(1).next_multiple_of(SIDE_STEP)));
                 kept.stack.push(Rc::clone(&image));
-                let clear = clears.then(|| draw("clear_frag", bindings.clone(), EffectTarget::Frame, Some(area)));
+                let clear = clears.then(|| draw((shader, vertex), "clear_frag", bindings.clone(), EffectTarget::Frame, Some(area)));
                 bindings.push(EffectBinding::Image(image));
-                let keep = draw(self.fragment(), bindings, EffectTarget::Kept, None);
+                let keep = draw((shader, vertex), self.fragment(), bindings, EffectTarget::Kept, None);
                 return Some([keep].into_iter().chain(clear).collect());
             }
             let first = kept.stack.len().checked_sub(self.reads())?;
@@ -123,7 +130,7 @@ impl Group {
                 bindings.push(EffectBinding::Image(Rc::clone(&image)));
                 kept.drawn.push(image);
             }
-            Some(vec![draw(self.fragment(), bindings, EffectTarget::Frame, Some(area))])
+            Some(vec![draw((shader, vertex), self.fragment(), bindings, EffectTarget::Frame, Some(area))])
         });
         if let Some(steps) = steps {
             window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds: area, textures: Vec::new(), steps }));

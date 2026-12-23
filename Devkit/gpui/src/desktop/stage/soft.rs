@@ -273,6 +273,7 @@ impl Group {
                 }
                 Shape::Turned(turned) => group.add(item.clip, turned.bounds(), Part::Turned(Rc::clone(turned))),
                 Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
+                Shape::Group(Layer::Mix(..), _) => return None,
                 Shape::Group(layer, bounds) => group.parts.push((item.clip, Part::Layer(*layer, *bounds))),
             }
             if group.parts.len() > MAX_PARTS {
@@ -373,7 +374,7 @@ impl Group {
                         Layer::Mask => (2, 0.),
                         Layer::Over(opacity) => (3, *opacity),
                         Layer::Erase => (4, 0.),
-                        Layer::Outside => (5, 0.),
+                        Layer::Outside | Layer::Mix(..) => (5, 0.),
                     };
                     key.extend([8, kind, opacity.to_bits()]);
                     place(bounds, &mut key);
@@ -519,7 +520,7 @@ fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
         let alpha = f32::from(drawn[3]) / 255.;
         *drawn = [0, 1, 2, 3].map(|i| {
             let v = match layer {
-                Layer::Keep { .. } => f32::from(drawn[i]),
+                Layer::Keep { .. } | Layer::Mix(..) => f32::from(drawn[i]),
                 Layer::Mask => share(first[i], 1. - alpha) + share(second[i], alpha),
                 Layer::Over(opacity) => share(drawn[i], opacity) + share(first[i], 1. - alpha * opacity),
                 Layer::Erase => share(first[i], 1. - alpha),

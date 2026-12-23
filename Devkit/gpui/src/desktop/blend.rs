@@ -14,6 +14,11 @@ const PATTERN: EffectShader = EffectShader {
     source: concat!(include_str!("blend.wgsl"), include_str!("pattern.wgsl")),
     half_source: None,
 };
+pub const MIX: EffectShader = EffectShader {
+    label: "mix",
+    source: concat!(include_str!("blend.wgsl"), include_str!("mix.wgsl")),
+    half_source: None,
+};
 const MODES: u32 = 19;
 pub const MAX_STOPS: usize = 16;
 
@@ -110,6 +115,12 @@ fn draw(
 impl Blend {
     pub fn new(mode: u32, linear: bool) -> Option<Self> {
         (1..=MODES).contains(&mode).then_some(Self { mode, linear })
+    }
+
+    pub fn over(self, area: Bounds<f32>, opacity: f32) -> Vec<f32> {
+        let mut params = self.params(area, Corners::default(), 0., &[]);
+        params[11] = opacity;
+        params
     }
 
     fn params(
