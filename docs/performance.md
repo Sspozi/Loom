@@ -144,6 +144,7 @@ Caches that hold memory while values keep changing are bounded and are emptied b
 | Images (`LoomImagePipeline`) | 4,096 images, 64 MB; partial stages 1,024, 16 MB |
 | `ImageLayer` tinted images | 512, 16 MB |
 | Vector rasters | 512, 32 MB |
+| Chart labels (`ChartTextCache`) | 1,024 labels, 8 MB; the least recently used go first |
 | Drawn boxes, flattened drawings, progress paints, toggle knobs, story rings | 256 / 2 MB, 256 / 2 MB, 256 / 4 MB, 32 / 1 MB, 128 / 2 MB |
 
 Purging also drops the shared spinner frame sets and wallpaper stills and transitions. Layers that are already displaying an image keep it until their contents change.

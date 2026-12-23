@@ -3285,3 +3285,236 @@ extension DevInspectorTree {
     }
 }
 #endif
+
+extension LoomEditorView {
+    static func accessibilityTree(_ preview: LoomView) -> String {
+        DemoAccessibilityRow.outline(preview.accessibilityChildren() ?? [], redactor: preview.runtime.redactor()) { ($0 as? DemoAccessibilityNode)?.row }
+    }
+
+    var demoSnapshotPNG: Data? {
+        snapshot.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+    }
+
+    public func captureDemoSnapshot() {
+        if let view = preview {
+            let scale = rasterScale ?? window?.backingScaleFactor ?? 2
+            snapshot = view.snapshotImage(scale: scale, drawsNativeControls: true)
+        }
+        snapshotStatus = snapshot.map { "Captured \($0.width)×\($0.height) pixels" } ?? "Snapshot failed"
+        refreshDemoTool()
+    }
+
+    public func setDemoGolden() {
+        guard let snapshot else { return }
+        goldenLoad?.cancel()
+        goldenLoad = nil
+        golden = snapshot
+        snapshotStatus = "Current capture is the golden"
+        refreshDemoTool()
+    }
+
+    public func compareDemoSnapshot() {
+        if let snapshot, let golden {
+            do { snapshotStatus = try DemoArtifacts.compare(snapshot, golden: golden).text }
+            catch { snapshotStatus = String(describing: error) }
+        } else {
+            snapshotStatus = "Capture a preview and choose a golden first"
+        }
+        refreshDemoTool()
+    }
+
+    func export(_ data: Data, name: String) {
+        guard let window else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do { try data.write(to: url, options: .atomic) }
+            catch { self?.toolPane.text = String(describing: error) }
+        }
+    }
+
+    func openGolden() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        if #available(macOS 11.0, *) {
+            panel.allowedContentTypes = [.png]
+        } else {
+            panel.allowedFileTypes = ["png"]
+        }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            self.goldenLoad?.cancel()
+            self.goldenLoad = nil
+            let finish: (CGImage?, Bool) -> Void = { [weak self] image, pending in
+                guard let self, !pending else { return }
+                if let image { self.golden = image }
+                self.snapshotStatus = image == nil ? "Unable to decode PNG" : "Loaded golden"
+                self.refreshDemoTool()
+            }
+            if let decode = Self.decodeExternalImage {
+                self.snapshotStatus = "Loading golden"
+                self.refreshDemoTool()
+                self.goldenLoad = decode(url, finish)
+            } else {
+                let data = try? LoomToolJSON.readBytes(url, limit: 64 << 20)
+                let image = data.flatMap { NSBitmapImageRep(data: $0)?.cgImage }
+                finish(image, false)
+            }
+        }
+    }
+}
+
+private protocol DemoAccessibilityNode: AnyObject {
+    func accessibilityRole() -> NSAccessibility.Role?
+    func accessibilityLabel() -> String?
+    func accessibilityValue() -> Any?
+    func accessibilityHelp() -> String?
+    func accessibilityFrame() -> NSRect
+    func accessibilityChildren() -> [Any]?
+}
+
+extension DemoAccessibilityNode {
+    fileprivate var row: DemoAccessibilityRow {
+        DemoAccessibilityRow(id: ObjectIdentifier(self), role: accessibilityRole()?.rawValue, label: accessibilityLabel(), value: accessibilityValue(),
+                             help: accessibilityHelp(), frame: accessibilityFrame()) { self.accessibilityChildren() ?? [] }
+    }
+}
+
+extension NSView: DemoAccessibilityNode {}
+extension NSAccessibilityElement: DemoAccessibilityNode {}
+
+extension DemoArtifacts {
+    static func compare(_ current: CGImage, golden: CGImage) throws -> PixelDifference {
+        func rgba(_ image: CGImage) -> Data? {
+            let width = image.width, height = image.height
+            guard (1...8192).contains(width), (1...8192).contains(height), width * height <= 16_777_216,
+                  let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let bytes = context.makeImage()?.dataProvider?.data, CFDataGetLength(bytes) == width * height * 4 else { return nil }
+            return bytes as Data
+        }
+        guard current.width == golden.width, current.height == golden.height else {
+            throw LoomToolError("Different pixel dimensions (\(current.width)×\(current.height) vs \(golden.width)×\(golden.height))")
+        }
+        guard let actual = rgba(current), let expected = rgba(golden) else { throw LoomToolError("Unable to read snapshot pixels") }
+        return try comparePixels(actual, golden: expected)
+    }
+}
+
+final class DemoReplay {
+    typealias Step = DemoReplayLog.Step
+
+    private var monitor: Any?
+    private var generation = 0
+    private var pressedID: String?
+    private weak var view: LoomView?
+    private weak var runtime: LoomRuntime?
+    private var document: Document?
+    private var log = DemoReplayLog()
+    var steps: [Step] { log.steps }
+    var onChange: (() -> Void)?
+    var recording: Bool { log.recording }
+
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+    func start(_ view: LoomView) {
+        stop()
+        self.view = view
+        runtime = view.runtime
+        document = view.runtime.document
+        log.start(state: DemoReplayLog.state(view.runtime), scrollStarts: Dictionary(view.elements(where: { $0.kind.isScroll && !$0.style.id.isEmpty }).map { ($0.style.id, $0.scrollOffset) }, uniquingKeysWith: { first, _ in first }))
+        view.onFieldSubmit = { [weak self] element in
+            guard !element.style.id.isEmpty, !element.style.secure else { return }
+            self?.append(.tap(element.style.id))
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .scrollWheel, .keyDown]) { [weak self] event in
+            self?.record(event)
+            return event
+        }
+        onChange?()
+    }
+
+    func stop() {
+        generation += 1
+        guard recording else { return }
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        view?.onFieldSubmit = nil
+        pressedID = nil
+        let runtime = runtime
+        log.stop { runtime.map(DemoReplayLog.state) }
+        onChange?()
+    }
+
+    func append(_ step: Step) {
+        if log.append(step) { onChange?() }
+    }
+
+    func record(_ event: NSEvent) {
+        guard let view, let runtime, view.runtime === runtime, event.window === view.window, !view.isHiddenOrHasHiddenAncestor else { return }
+        let point = view.convert(event.locationInWindow, from: nil)
+        switch event.type {
+        case .leftMouseDown:
+            pressedID = view.bounds.contains(point) ? view.developerTapTarget(at: point)?.style.id : nil
+        case .leftMouseDragged:
+            pressedID = nil
+        case .leftMouseUp:
+            let previous = pressedID
+            pressedID = nil
+            guard view.bounds.contains(point), let id = previous, view.developerTapTarget(at: point)?.style.id == id else { return }
+            append(.tap(id))
+        case .scrollWheel:
+            guard view.bounds.contains(point),
+                  let element = view.deepestRenderedElement(at: point, where: DemoReplayLog.recordsScrolling) else { return }
+            let distance = LoomLayerScrolling.wheelDistance(event, strip: element.kind == .hscroll ? element : nil)
+            if distance != 0 { append(.scroll(element.style.id, distance)) }
+        case .keyDown:
+            if let id = view.focusedFieldId, let element = view.element(id: id), !element.style.secure, element.style.secretField.isEmpty,
+               let binding = element.style.binding, runtime.document.state.indices.contains(Int(binding)) {
+                let slot = runtime.document.state[Int(binding)].name
+                guard !runtime.secretSlotNames.contains(slot) else { return }
+                let before = runtime.value(of: slot)
+                let revision = generation
+                let recorded = steps.count
+                let isReturn = event.keyCode == 36 || event.keyCode == 76
+                DispatchQueue.main.async { [weak self, weak runtime] in
+                    guard let self, self.generation == revision, let value = runtime?.value(of: slot), value != before, !(isReturn && self.steps.count != recorded) else { return }
+                    self.append(.set(slot, value))
+                }
+            } else if view.window?.firstResponder === view {
+                let flags = event.modifierFlags
+                guard let step = Step.pressed(event.keyCode, shift: flags.contains(.shift), command: flags.contains(.command), control: flags.contains(.control), option: flags.contains(.option)) else { return }
+                append(step)
+            }
+        default:
+            break
+        }
+    }
+
+    func play(_ view: LoomView) throws {
+        stop()
+        guard !steps.isEmpty else { throw LoomToolError("Record at least one interaction first") }
+        let runtime = view.runtime
+        guard runtime.document == document else { throw LoomToolError("The preview source changed since recording") }
+        runtime.cancelScheduledActions()
+        runtime.cancelPendingAwaits()
+        view.focus(nil)
+        for (key, value) in log.startingState { runtime.set(key, value) }
+        view.updateNow()
+        for (id, offset) in log.scrollStarts {
+            guard let element = view.element(id: id) else { continue }
+            if element.kind == .hscroll { view.scroll(element, byX: offset.x - element.scrollOffset.x) }
+            else { view.scroll(element, by: offset.y - element.scrollOffset.y) }
+        }
+        for (index, step) in steps.enumerated() {
+            guard step.apply(view, runtime: runtime) else { throw LoomToolError("Step \(index + 1) could not run: \(step.code)") }
+            view.updateNow()
+        }
+    }
+
+    var test: String? { log.test }
+}

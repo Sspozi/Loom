@@ -1,5 +1,7 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
+import LoomGeometry
 
 final class LoomGlassLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
@@ -9,62 +11,8 @@ final class LoomGlassOutlineMask: CAShapeLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-enum LoomGlassTemplates {
-    static let side: CGFloat = LoomGlassTemplatePlan.side
+enum LoomGlassTemplates: GlassTemplateSource {
     static var cache: [LoomGlassKey: Data] = [:]
-
-    static var available: Bool = {
-        #if arch(x86_64)
-        return false
-        #else
-        return NSClassFromString("NSGlassEffectView") != nil
-        #endif
-    }()
-
-    static func data(_ key: LoomGlassKey) -> Data? {
-        if let d = cache[key] { return d }
-        guard available, let cls = NSClassFromString("NSGlassEffectView") as? NSView.Type else { return nil }
-        let rect = NSRect(x: 0, y: 0, width: side, height: side)
-        let origin = (NSApp?.keyWindow?.screen ?? NSScreen.main)?.frame.origin ?? .zero
-        let window = NSWindow(contentRect: rect.offsetBy(dx: origin.x, dy: origin.y), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.colorSpace = .sRGB
-        let glass = cls.init(frame: rect)
-        glass.setValue(side / 2, forKey: "cornerRadius")
-        if #available(macOS 10.14, *) {
-            glass.appearance = NSAppearance(named: key.dark ? .darkAqua : .aqua)
-        }
-        let adaptive = Selector(("set_adaptiveAppearance:"))
-        if glass.responds(to: adaptive) {
-            glass.setValue(LoomGlassTemplatePlan.adaptiveAppearanceValue(dark: key.dark), forKey: "_adaptiveAppearance")
-        }
-        if key.tint.count == 4 {
-            glass.setValue(NSColor(srgbRed: key.tint[0], green: key.tint[1], blue: key.tint[2], alpha: key.tint[3]), forKey: "tintColor")
-        }
-        window.contentView = glass
-        glass.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        defer { window.contentView = nil }
-        guard let layer = glass.layer, let sdf = find(layer), let parts = sdf.sublayers, !parts.isEmpty else { return nil }
-        strip(sdf)
-        guard let data = try? NSKeyedArchiver.archivedData(withRootObject: Array(sdf.sublayers ?? []), requiringSecureCoding: false) else { return nil }
-        if LoomGlassTemplatePlan.shouldEvictCache(count: cache.count) { cache.removeAll() }
-        cache[key] = data
-        return data
-    }
-
-    private static func find(_ l: CALayer) -> CALayer? {
-        let name = NSStringFromClass(type(of: l))
-        if LoomGlassTemplatePlan.isCustomSDFLayer(className: name) { return l }
-        for s in l.sublayers ?? [] { if let f = find(s) { return f } }
-        return nil
-    }
-
-    private static func strip(_ l: CALayer) {
-        for s in l.sublayers ?? [] {
-            if LoomGlassTemplatePlan.isPortalLayer(className: NSStringFromClass(type(of: s))) { s.removeFromSuperlayer() } else { strip(s) }
-        }
-    }
 
     static func clone(_ key: LoomGlassKey) -> [CALayer]? {
         guard let d = data(key) else { return nil }
@@ -80,8 +28,7 @@ final class LoomGlass {
     private var sized: [CALayer] = []
     private var rounded: [CALayer] = []
     private var backdrop: CALayer?
-    private var size: CGSize = .zero
-    private var radius: CGFloat = -1
+    private var layerLayout = LoomGlassLayerLayout()
     private var fallback = false
     private var fill: CAShapeLayer?
 
@@ -99,8 +46,7 @@ final class LoomGlass {
         sized = []
         rounded = []
         backdrop = nil
-        size = .zero
-        radius = -1
+        layerLayout = LoomGlassLayerLayout()
         if !key.shaped, let parts = LoomGlassTemplates.clone(key) {
             fallback = false
             root.backgroundColor = nil
@@ -128,51 +74,38 @@ final class LoomGlass {
         }
     }
 
-    static func metrics(_ size: CGSize) -> (bleed: CGFloat, refraction: CGFloat, refractionHeight: CGFloat) {
-        LoomGlassMetrics.metrics(size)
-    }
-
     func layout(size: CGSize, radius: CGFloat, curve: LoomCurve?) {
-        let r = max(0, min(radius, min(size.width, size.height) / 2))
-        guard size != self.size || r != self.radius else { return }
-        let fromSize = self.size, fromRadius = self.radius
-        let animate = curve != nil && fromSize != .zero
-        self.size = size
-        self.radius = r
-        let rect = CGRect(origin: .zero, size: size)
-        root.frame = rect
+        guard let update = layerLayout.update(size: size, radius: radius, animated: curve != nil, includesBackdrop: !fallback && backdrop != nil) else { return }
+        let animationCurve = update.animationStartRadius == nil ? nil : curve
+        root.frame = update.frame
         if fallback {
-            if animate, let c = curve {
-                root.add(c.animation(keyPath: "cornerRadius", from: fromRadius), forKey: "cornerRadius")
+            if let c = animationCurve, let start = update.animationStartRadius {
+                root.add(c.animation(keyPath: "cornerRadius", from: start), forKey: "cornerRadius")
             }
-            root.cornerRadius = r
+            root.cornerRadius = update.radius
             return
         }
         for l in sized {
-            if animate, let c = curve {
+            if let c = animationCurve {
                 let from = l.presentation() ?? l
                 l.add(c.animation(keyPath: "bounds", from: NSValue(rect: from.bounds)), forKey: "bounds")
                 l.add(c.animation(keyPath: "position", from: NSValue(point: from.position)), forKey: "position")
             }
-            l.frame = rect
+            l.frame = update.frame
         }
         for l in rounded {
-            if animate, let c = curve {
+            if let c = animationCurve {
                 l.add(c.animation(keyPath: "cornerRadius", from: (l.presentation() ?? l).cornerRadius), forKey: "cornerRadius")
             }
-            l.cornerRadius = r
+            l.cornerRadius = update.radius
         }
-        if let b = backdrop {
-            let m = LoomGlass.metrics(size)
-            let values: [(String, CGFloat)] = [("inputBleedAmount", m.bleed), ("inputBleedHeight", m.bleed), ("inputInnerRefractionAmount", m.refraction), ("inputInnerRefractionHeight", m.refractionHeight)]
-            let old = animate ? LoomGlass.metrics(fromSize) : m
-            let oldValues: [CGFloat] = [old.bleed, old.bleed, old.refraction, old.refractionHeight]
-            for (i, (name, v)) in values.enumerated() {
+        if let b = backdrop, let parameters = update.backdrop {
+            parameters.forEachParameter { name, value, start in
                 let path = "filters.glassBackground.\(name)"
-                if animate, let c = curve, oldValues[i] != v {
-                    b.add(c.animation(keyPath: path, from: oldValues[i]), forKey: path)
+                if let c = animationCurve, let start {
+                    b.add(c.animation(keyPath: path, from: start), forKey: path)
                 }
-                b.setValue(v, forKeyPath: path)
+                b.setValue(value, forKeyPath: path)
             }
         }
     }
@@ -212,15 +145,15 @@ final class LoomGlass {
 }
 
 final class LoomRootLayer: CALayer {
-    var pinned = Set<ObjectIdentifier>()
+    var pinned = LoomPinnedLayers()
 
     func isPinned(_ layer: CALayer) -> Bool {
-        !pinned.isEmpty && pinned.contains(ObjectIdentifier(layer))
+        pinned.contains(layer)
     }
 
     override var sublayers: [CALayer]? {
         get { super.sublayers }
-        set { super.sublayers = pinned.isEmpty ? newValue : newValue?.filter { !isPinned($0) } }
+        set { super.sublayers = pinned.unpinned(newValue) }
     }
 
     override func addSublayer(_ layer: CALayer) {
@@ -254,86 +187,11 @@ final class LoomRootLayer: CALayer {
 
 final class LoomGlassHostLayer: CALayer {}
 
-final class LoomGlassHostView: NSView {
-    override var isFlipped: Bool { true }
-    override func makeBackingLayer() -> CALayer { LoomGlassHostLayer() }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {}
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func menu(for event: NSEvent) -> NSMenu? { nil }
-    override func isAccessibilityElement() -> Bool { false }
-    override func accessibilityChildren() -> [Any]? { nil }
-}
-
-final class LoomHostedGlassSlot {
-    private(set) var standaloneHost: LoomGlassHostView?
-    private(set) weak var layer: CALayer?
-    let glass: LoomHostedGlass
-    let poolKey: String
-    var spec: LoomGlassSpec?
-    var backdrop = Value.null
-    var cornerRadius: CGFloat = 0
-    var size: CGSize = .zero
-    var generation = -1
-    weak var group: LoomGlassTier?
-    weak var owner: CALayer?
-    var placed: CGRect = .null
-    var placedLayers: [CALayer] = []
-    var pendingPlacement: (work: DispatchWorkItem, heldFrame: CGRect, pressAnchors: [ObjectIdentifier: CGPoint])?
-    var refreshPlacement = false
-    var pressTransform: CATransform3D?
-    var placementPressScale: CGFloat = 1
-    var placementPressAnchor: CGPoint = .zero
-    var heldSize: CGSize?
-    var settleGeneration = 0
-
-    init(_ glass: LoomHostedGlass, poolKey: String) {
-        self.glass = glass
-        self.poolKey = poolKey
-    }
-
-    private(set) lazy var host = glass.providesHost ? glass.view : makeStandaloneHost()
-
-    private func makeStandaloneHost() -> LoomGlassHostView {
-        let wrapper = LoomGlassHostView(frame: .zero)
-        standaloneHost = wrapper
-        return wrapper
-    }
-
-    func mount(in renderer: Renderer, owner: LoomLayer) -> CALayer? {
-        guard let view = renderer.hostView?.appKitView, let root = view.layer as? LoomRootLayer else { return nil }
-        let surface = glass.view
-        if layer == nil {
-            if #available(macOS 14.0, *) { host.clipsToBounds = false }
-            host.wantsLayer = true
-            host.layer?.masksToBounds = false
-            host.layerContentsRedrawPolicy = .never
-            host.autoresizesSubviews = false
-            layer = host.layer
-        }
-        guard let layer else { return nil }
-        if let wrapper = standaloneHost, surface.superview !== wrapper { wrapper.addSubview(surface) }
-        root.pinned.insert(ObjectIdentifier(layer))
-        if host.superview !== view { view.addSubview(host) }
-        if layer.superlayer !== owner || owner.sublayers?.first !== layer { owner.insertSublayer(layer, at: 0) }
-        return layer
-    }
-
-    func resizeWrapper(_ size: CGSize) {
-        standaloneHost?.frame = CGRect(origin: .zero, size: size)
-    }
-
-    func unmount(from root: LoomRootLayer?) {
-        guard let layer else { return }
-        root?.pinned.remove(ObjectIdentifier(layer))
-        host.removeFromSuperview()
-        layer.removeFromSuperlayer()
-        if standaloneHost == nil {
-            layer.mask = nil
-            layer.cornerRadius = 0
-            layer.masksToBounds = false
-        }
-        self.layer = nil
+extension CALayer: GlassMountLayer {
+    func clearGlassClipping() {
+        mask = nil
+        cornerRadius = 0
+        masksToBounds = false
     }
 }
 
@@ -683,54 +541,7 @@ extension Renderer {
     }
 }
 
-final class LoomPressedGlass {
-    weak var element: Element?
-    weak var layer: CALayer?
-    var press: CATransform3D
-    let views = NSHashTable<NSView>.weakObjects()
-
-    init(element: Element, layer: CALayer, press: CATransform3D) {
-        self.element = element
-        self.layer = layer
-        self.press = press
-    }
-}
-
 extension LoomView {
-    func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
-        let id = ObjectIdentifier(glass)
-        let entry: LoomPressedGlass?
-        let inside: [NSView]
-        if let press, let layer = glass.renderObject as? CALayer {
-            let pressed: LoomPressedGlass
-            if let existing = pressedGlass[id], existing.element === glass {
-                pressed = existing
-            } else {
-                pressed = LoomPressedGlass(element: glass, layer: layer, press: press)
-                for e in renderer.controls.values where LoomView.isInside(e, glass) {
-                    if let view = nativeView(for: e) { pressed.views.add(view) }
-                }
-            }
-            pressed.layer = layer
-            pressed.press = press
-            pressedGlass[id] = pressed
-            entry = pressed
-            inside = pressed.views.allObjects
-        } else {
-            guard let removed = pressedGlass.removeValue(forKey: id) else { return }
-            entry = nil
-            inside = removed.views.allObjects
-        }
-        for view in inside { followPress(view, entry, spring: spring) }
-    }
-
-    func dropReleasedGlass() {
-        for (key, entry) in pressedGlass where entry.element == nil || entry.layer == nil {
-            pressedGlass[key] = nil
-            for view in entry.views.allObjects { followPress(view, nil, spring: nil) }
-        }
-    }
-
     static func isInside(_ e: Element, _ ancestor: Element) -> Bool {
         LoomGlassPressGeometry.isInside(e, ancestor)
     }
@@ -757,10 +568,10 @@ extension LoomView {
         return (c, GlassInteractionPlan.pressOffset(origin: o, moved: m))
     }
 
-    func followPress(_ view: NSView, _ glass: LoomPressedGlass?, spring: LoomSpring?) {
-        guard let layer = view.layer else { return }
+    func followPress(_ layer: CALayer?, fallback: @autoclosure () -> CALayer?, _ glass: LoomPressedGlass?, spring: LoomSpring?) {
+        guard let layer else { return }
         var target = CATransform3DIdentity
-        if let glass, let l = glass.layer, let parent = l.superlayer, let space = layer.superlayer ?? view.superview?.layer {
+        if let glass, let l = glass.layer, let parent = l.superlayer, let space = layer.superlayer ?? fallback() {
             let p = glass.press
             let (c, t) = LoomView.pressGeometry(l, parent, p, in: space)
             let translation = LoomGlassPressGeometry.translation(position: layer.position, center: c, offset: t, scaleX: p.m11, scaleY: p.m22)
@@ -782,27 +593,5 @@ extension LoomView {
             layer.add(a, forKey: LoomGlassTouch.key)
         }
         CATransaction.commit()
-    }
-}
-
-extension LoomHostedSubviewPressModel.Change {
-    func animate(in view: LoomView, key: String) {
-        let center = view.convertToLayer(CGPoint(x: region.rect.midX, y: region.rect.midY))
-        for subview in view.subviews where region.rect.contains(subview.frame) {
-            guard let layer = subview.layer else { continue }
-            let target = CATransform3D(region.transform(center: center, anchor: layer.position))
-            let spring = LoomView.pressSpring(keyPath: "transform", on: pressed)
-            let values = GlassPressDispatchPolicy.endpoints(pressed: pressed, identity: CATransform3DIdentity, target: target)
-            spring.fromValue = NSValue(caTransform3D: values.from)
-            spring.toValue = NSValue(caTransform3D: values.to)
-            layer.add(spring, forKey: key)
-        }
-    }
-}
-
-extension LoomView {
-    public func hostedGlassView(id: String) -> NSView? {
-        guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
-        return l.surface?.hostedGlass?.glass.view
     }
 }

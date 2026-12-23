@@ -111,7 +111,7 @@ final class CacheTests: XCTestCase {
 
     func testPurgeReleasesCachedAnimationImages() throws {
         let color = CGColor(gray: 0.5, alpha: 1)
-        let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: 24, height: 24, scale: 2)
+        let key = LoomSpinnerKey(color: ImageLayer.colorKey(color), width: 24, height: 24, scale: 2)
         let colors: [[Float]] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0]]
         let size = CGSize(width: 16, height: 12)
         func images() throws -> [CGImage] {
@@ -150,6 +150,14 @@ final class CacheTests: XCTestCase {
         XCTAssertEqual(RadialRaster.cache.bytes, 0)
         XCTAssertEqual(BarLayer.knobs.count, 0)
         XCTAssertEqual(BarLayer.knobs.bytes, 0)
+    }
+
+    func testChartLabelsCountAsImagesAndLeaveWithAPurge() throws {
+        LoomCaches.purge()
+        let label = try XCTUnwrap(ChartTextCache.label("12.5K", size: 11, weight: .regular, color: CGColor(gray: 1, alpha: 1), scale: 2, space: LoomRasterSpace.sRGB))
+        XCTAssertEqual(LoomCaches.imageBytes, label.image.bytesPerRow * label.image.height)
+        LoomCaches.purge()
+        XCTAssertEqual(LoomCaches.imageBytes, 0)
     }
 
     func testPurgeEmptiesSharedCaches() {

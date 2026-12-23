@@ -3,10 +3,10 @@ import LoomCore
 
 final class LoomSpriteView: SKView {
     private var observer: NSObjectProtocol?
-    private var signature: Value = .null
+    private var look: SpriteLook?
     private var emitterNode: SKEmitterNode?
     private var fieldNode: SKFieldNode?
-    private var origin = CGPoint(x: 0.5, y: 0.5)
+    private var origin = SpritePlace()
     private var playback = LoomSpritePlayback()
 
     override init(frame: NSRect) {
@@ -54,27 +54,23 @@ final class LoomSpriteView: SKView {
     }
 
     func configure(_ e: Element, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) {
-        let v = e.style.particles
-        let ramp = LoomSurfaceValues.field(v, "colors")?.asList ?? []
-        let tint = LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground
-        let refs: [ColorRef?] = ramp.isEmpty ? [tint] : ramp.map { ColorRef($0) }
-        let archived = e.style.image.hasSuffix(".sks")
-        let colors = archived ? "" : String(describing: refs.map { theme.color($0, default: "white").components ?? [] })
-        let signature: Value = .list([LoomSurfaceValues.unplaced(v), .string(e.style.image), .bool(theme.isDark), .string(colors)])
-        if signature != self.signature {
-            self.signature = signature
-            build(e, theme: theme, limits: limits, scale: scale)
+        let particles = SpriteParticles(e.style.particles, image: e.style.image, foreground: e.style.foreground)
+        let look = SpriteLook(options: LoomSurfaceValues.unplaced(e.style.particles), image: e.style.image, isDark: theme.isDark,
+                              colors: particles.shownColors.map { theme.color($0, default: "white").components ?? [] })
+        if look != self.look {
+            self.look = look
+            build(particles, theme: theme, limits: limits, scale: scale)
         }
-        origin = CGPoint(x: LoomSurfaceValues.number(v, "x", default: 0.5), y: LoomSurfaceValues.number(v, "y", default: 0.5))
+        origin = particles.place
         place()
         guard let emitter = emitterNode,
-              let change = playback.update(v, particleCount: emitter.numParticlesToEmit, archived: archived)
+              let change = playback.update(particles.options, particleCount: emitter.numParticlesToEmit, archived: particles.isFile)
         else { return }
         if change.reset { emitter.resetSimulation() }
         emitter.particleBirthRate = change.birthRate
     }
 
-    private func build(_ e: Element, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) {
+    private func build(_ particles: SpriteParticles, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) {
         emitterNode = nil
         fieldNode = nil
         playback = LoomSpritePlayback()
@@ -82,7 +78,7 @@ final class LoomSpriteView: SKView {
         scene.backgroundColor = .clear
         scene.scaleMode = .resizeFill
         scene.anchorPoint = .zero
-        guard let emitter = LoomSpriteView.emitter(e, theme: theme, limits: limits, scale: scale) else {
+        guard let emitter = LoomSpriteView.emitter(particles, theme: theme, limits: limits, scale: scale) else {
             presentScene(nil)
             return
         }
@@ -90,7 +86,7 @@ final class LoomSpriteView: SKView {
         playback.birthRate = emitter.particleBirthRate
         emitter.targetNode = scene
         scene.addChild(emitter)
-        if let field = LoomSpriteView.field(e.style.particles) {
+        if let field = LoomSpriteView.field(particles.options) {
             fieldNode = field
             field.categoryBitMask = 1
             emitter.fieldBitMask = 1
@@ -101,68 +97,58 @@ final class LoomSpriteView: SKView {
     }
 
     private func place() {
-        let point = CGPoint(x: bounds.width * origin.x, y: bounds.height * (1 - origin.y))
+        let point = origin.position(in: bounds.size)
         emitterNode?.position = point
         fieldNode?.position = point
     }
 
-    static func emitter(_ e: Element, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) -> SKEmitterNode? {
-        let v = e.style.particles
-        let name = e.style.image
-        let node: SKEmitterNode
-        if name.hasSuffix(".sks") {
-            guard let n = SKEmitterNode(fileNamed: name) else { return nil }
-            node = n
-        } else {
-            node = SKEmitterNode()
-            func n(_ key: String, _ d: CGFloat) -> CGFloat { LoomSurfaceValues.number(v, key, default: d) }
-            let size = n("size", 8)
-            let imageName = LoomSurfaceValues.field(v, "image")?.text ?? name
-            let image = imageName.isEmpty ? Renderer.dot(size: size, scale: scale) : (theme.images?(imageName) ?? ImageLayer.render(imageName, size: CGSize(width: size, height: size), color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
-            if let image = image {
-                let texture = SKTexture(cgImage: image)
-                node.particleTexture = texture
-                node.particleSize = CGSize(width: size, height: size)
-            }
-            node.particleBirthRate = n("birthRate", 10)
-            node.particleLifetime = n("lifetime", 2)
-            node.particleLifetimeRange = n("lifetimeRange", 0)
-            node.particleSpeed = n("velocity", 40)
-            node.particleSpeedRange = n("velocityRange", 0)
-            node.emissionAngle = -n("direction", -90) * .pi / 180
-            node.emissionAngleRange = n("emissionRange", 0) * .pi / 180
-            node.particleRotationSpeed = n("spin", 0) * .pi / 180
-            node.particleRotationRange = n("spinRange", 0) * .pi / 180
-            node.particleScale = n("scale", 1)
-            node.particleScaleRange = n("scaleRange", 0)
-            node.particleScaleSpeed = n("scaleSpeed", 0)
-            node.particleAlphaSpeed = n("alphaSpeed", 0)
-            node.particleAlphaRange = n("alphaRange", 0)
-            node.xAcceleration = n("xAcceleration", 0)
-            node.yAcceleration = -n("yAcceleration", 0)
-            node.particlePositionRange = CGVector(dx: n("rangeX", 0), dy: n("rangeY", 0))
-            node.numParticlesToEmit = Int(max(0, min(n("count", 0), 1_000_000)))
-            node.particleColorBlendFactor = 1
-            node.particleBlendMode = LoomSurfaceValues.field(v, "renderMode")?.text == "additive" ? .add : .alpha
-            let color = theme.color(LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground, default: "white")
-            node.particleColor = NSColor(cgColor: color) ?? .white
-            let times = list(v, "times")
-            if let colors = LoomSurfaceValues.field(v, "colors"), case let .list(items) = colors, !items.isEmpty {
-                let values = items.map { NSColor(cgColor: theme.color(ColorRef($0), default: "white")) ?? .white }
-                node.particleColorSequence = SKKeyframeSequence(keyframeValues: values, times: keyTimes(times, values.count))
-            }
-            let scales = list(v, "scales")
-            if !scales.isEmpty { node.particleScaleSequence = SKKeyframeSequence(keyframeValues: scales.map { NSNumber(value: Double($0)) }, times: keyTimes(times, scales.count)) }
-            let alphas = list(v, "alphas")
-            if !alphas.isEmpty { node.particleAlphaSequence = SKKeyframeSequence(keyframeValues: alphas.map { NSNumber(value: Double($0)) }, times: keyTimes(times, alphas.count)) }
-        }
-        let live = node.particleBirthRate * max(node.particleLifetime, 0.01)
-        if live > CGFloat(limits.particles) { node.particleBirthRate *= CGFloat(limits.particles) / live }
-        if limits.particles < 1000 {
-            let cap = Int(limits.particles) * 100
-            if node.numParticlesToEmit == 0 || node.numParticlesToEmit > cap { node.numParticlesToEmit = cap }
-        }
+    static func emitter(_ particles: SpriteParticles, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) -> SKEmitterNode? {
+        guard let node = particles.isFile ? SKEmitterNode(fileNamed: particles.image) : drawn(particles, theme: theme, scale: scale) else { return nil }
+        let limit = SpriteLimit(particles: limits.particles)
+        node.particleBirthRate = limit.birthRate(node.particleBirthRate, lifetime: node.particleLifetime)
+        node.numParticlesToEmit = limit.count(node.numParticlesToEmit)
         return node
+    }
+
+    private static func drawn(_ particles: SpriteParticles, theme: LoomTheme, scale: CGFloat) -> SKEmitterNode {
+        let node = SKEmitterNode(), emission = particles.emission, side = particles.textureSize, name = particles.texture
+        let size = CGSize(width: side, height: side)
+        let image = name.isEmpty ? Renderer.dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
+        if let image {
+            node.particleTexture = SKTexture(cgImage: image)
+            node.particleSize = size
+        }
+        node.particleBirthRate = emission.birthRate
+        node.particleLifetime = emission.lifetime
+        node.particleLifetimeRange = emission.lifetimeRange
+        node.particleSpeed = emission.speed
+        node.particleSpeedRange = emission.speedRange
+        node.emissionAngle = emission.angle
+        node.emissionAngleRange = emission.angleRange
+        node.particleRotationSpeed = emission.spin
+        node.particleRotationRange = emission.spinRange
+        node.particleScale = emission.scale
+        node.particleScaleRange = emission.scaleRange
+        node.particleScaleSpeed = emission.scaleSpeed
+        node.particleAlphaSpeed = emission.alphaSpeed
+        node.particleAlphaRange = emission.alphaRange
+        node.xAcceleration = emission.acceleration.x
+        node.yAcceleration = emission.acceleration.y
+        node.particlePositionRange = CGVector(dx: emission.spread.width, dy: emission.spread.height)
+        node.numParticlesToEmit = emission.count
+        node.particleColorBlendFactor = 1
+        node.particleBlendMode = particles.isAdditive ? .add : .alpha
+        let color = { (ref: ColorRef?) in NSColor(cgColor: theme.color(ref, default: "white")) ?? .white }
+        node.particleColor = color(particles.tint)
+        let ramp = particles.ramp
+        if !ramp.isEmpty { node.particleColorSequence = sequence(ramp.map(color), particles.times(ramp.count)) }
+        node.particleScaleSequence = particles.scales.map { sequence($0.values.map { NSNumber(value: $0) }, $0.times) }
+        node.particleAlphaSequence = particles.alphas.map { sequence($0.values.map { NSNumber(value: $0) }, $0.times) }
+        return node
+    }
+
+    private static func sequence(_ values: [Any], _ times: [Double]) -> SKKeyframeSequence {
+        SKKeyframeSequence(keyframeValues: values, times: times.map { NSNumber(value: $0) })
     }
 
     static func field(_ v: Value) -> SKFieldNode? {
@@ -178,16 +164,6 @@ final class LoomSpriteView: SKView {
         }
         node.strength = plan.strength
         return node
-    }
-
-    private static func list(_ v: Value, _ key: String) -> [CGFloat] {
-        guard case let .list(items)? = LoomSurfaceValues.field(v, key) else { return [] }
-        return items.map { CGFloat($0.asDouble ?? 0) }
-    }
-
-    private static func keyTimes(_ times: [CGFloat], _ count: Int) -> [NSNumber] {
-        if times.count == count { return times.map { NSNumber(value: Double($0)) } }
-        return (0..<count).map { NSNumber(value: count == 1 ? 0 : Double($0) / Double(count - 1)) }
     }
 }
 

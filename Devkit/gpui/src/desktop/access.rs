@@ -218,9 +218,13 @@ impl Snapshot {
 
 type Perform = extern "C" fn(u64, u32, u32, f64, char_p::Raw);
 
+const UPDATE_PERIOD: f64 = 0.1;
+
 #[derive(Default)]
 struct Tree {
     active: bool,
+    updating: bool,
+    updated: Option<f64>,
     scale: f64,
     current: Snapshot,
     shown: Snapshot,
@@ -231,6 +235,23 @@ struct Tree {
 }
 
 impl Tree {
+    fn begin(&mut self, active: bool, scale: f64, now: f64) {
+        let continues = active && self.active && self.scale == scale;
+        let recent = self.updated.is_some_and(|at| (0. ..UPDATE_PERIOD).contains(&(now - at)));
+        self.updating = active && !(continues && recent);
+        if self.updating {
+            self.updated = Some(now);
+        }
+        if self.updating || !active {
+            self.begin_frame(active, scale);
+        }
+    }
+
+    fn next_update(&self, now: f64) -> Option<f64> {
+        let at = self.updated.filter(|_| self.active && !self.updating)?;
+        Some((at + UPDATE_PERIOD - now).clamp(0.03, UPDATE_PERIOD))
+    }
+
     fn arena_capacity_bytes(&self) -> usize {
         self.current
             .capacity_bytes()
@@ -292,10 +313,14 @@ thread_local! {
     static TREE: RefCell<Tree> = RefCell::default();
 }
 
-pub fn begin(window: &Window) {
+pub fn begin(window: &Window, now: f64) {
     let active = window.is_a11y_active();
     let scale = f64::from(window.scale_factor());
-    TREE.with_borrow_mut(|tree| tree.begin_frame(active, scale));
+    TREE.with_borrow_mut(|tree| tree.begin(active, scale, now));
+}
+
+pub fn next_update(now: f64) -> Option<f64> {
+    TREE.with_borrow(|tree| tree.next_update(now))
 }
 
 pub fn reset() {
@@ -515,7 +540,7 @@ pub fn loom_host_access(perform: Perform) {
 
 #[ffi_export]
 pub fn loom_access_active() -> bool {
-    TREE.with_borrow(|tree| tree.active)
+    TREE.with_borrow(|tree| tree.updating)
 }
 
 #[ffi_export]
@@ -806,7 +831,7 @@ mod tests {
         );
         let handle = cx.open_window(size(px(320.), px(240.)), crate::desktop::window::screen_view);
         cx.update_window(handle.into(), |_, window, _| {
-            begin(window);
+            begin(window, 0.);
             assert!(!loom_access_active());
             listen(window);
 
@@ -822,6 +847,34 @@ mod tests {
         .unwrap();
         drop(cx);
         surface::recycle();
+    }
+
+    #[test]
+    fn frames_in_a_row_describe_the_screen_at_a_steady_pace() {
+        let mut tree = Tree::default();
+        let mut described = vec![];
+        for frame in 0..=25 {
+            let now = f64::from(frame) / 100.;
+            tree.begin(true, 2., now);
+            if tree.updating {
+                assert!(tree.current.nodes.is_empty());
+                assert_eq!(tree.next_update(now), None);
+                tree.current.push_node((7, 0), sample_info(1, PRESS), "Send", "", "");
+                described.push(frame);
+            } else {
+                assert_eq!(tree.current.nodes.len(), 1);
+                assert!(tree.next_update(now).is_some_and(|wait| wait <= UPDATE_PERIOD));
+            }
+        }
+        assert_eq!(described, [0, 10, 20]);
+
+        tree.begin(true, 1., 0.26);
+        assert!(tree.updating, "a new scale moves every element");
+        tree.begin(false, 1., 0.27);
+        assert!(!tree.updating && tree.current.nodes.is_empty());
+        assert_eq!(tree.next_update(0.27), None);
+        tree.begin(true, 1., 0.28);
+        assert!(tree.updating, "a tool that has just connected waits for nothing");
     }
 
     #[test]

@@ -2,7 +2,6 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-typealias LoomPointerControls = LoomPointerTransformControls
 typealias LoomPointerBinding = LoomPointerTransformBinding<LoomLayer>
 typealias LoomPointerTransforms = LoomPointerTransformDriver<LoomViewPointerHost>
 
@@ -57,6 +56,7 @@ final class LoomViewPointerHost: LoomPointerTransformHost {
         }
         if let color = binding.color, LoomPointerTransformsPlan.shouldReplaceBackgroundColor(hasColor: true, hasShader: layer.shader != nil, colorsEqual: layer.backgroundColor == color) {
             layer.backgroundColor = color
+            binding.lastAppliedBackgroundColor = color
         }
     }
 }
@@ -77,24 +77,31 @@ extension LoomPointerTransformDriver where Host == LoomViewPointerHost {
 extension Renderer {
     func bindPointer(_ layer: LoomLayer, _ element: Element) {
         guard let view = hostView as? LoomView else { return }
-        let (spec, controls) = LoomPointerControls.split(element.style.pointerTransform)
         let previous = layer.surface?.pointer
-        guard let reference = LoomPointerTransformSpec.reference(in: spec, from: element) else {
+        let plan = LoomPointerBindingPlan.make(for: element, layer: layer, previous: previous, paletteGeneration: themeGeneration) { theme.colorOrNil($0) }
+        switch plan {
+        case let .remove(restoreBackground):
             unbindPointer(layer)
-            if LoomPointerTransformsPlan.shouldRestoreBackground(hadColors: previous?.hasColors == true) { layer.backgroundColor = theme.colorOrNil(element.style.background) }
+            if restoreBackground { restorePointerBackground(layer, element, binding: previous) }
             applyTransform(element, layer, element.style)
-            return
-        }
-        if let binding = previous, LoomPointerTransformsPlan.shouldReuseBinding(sameSpecification: binding.specification == spec, sameReference: binding.reference === reference) {
+        case let .update(binding, controls, restoreBackground):
+            if restoreBackground { restorePointerBackground(layer, element, binding: binding) }
             pointerTransforms?.update(binding, controls)
-            return
+        case let .replace(binding, controls, restoreBackground):
+            let driver = pointerTransforms ?? LoomPointerTransforms(view: view)
+            pointerTransforms = driver
+            if restoreBackground { restorePointerBackground(layer, element, binding: previous) }
+            layer.surfaceIfNeeded().pointer = binding
+            driver.bind(binding, controls, to: layer)
         }
-        let driver = pointerTransforms ?? LoomPointerTransforms(view: view)
-        pointerTransforms = driver
-        let binding = LoomPointerBinding(layer: layer, reference: reference, specification: spec, colors: pointerColors(spec))
-        if LoomPointerHostPlan.shouldClearBackground(hadColors: previous?.hasColors == true, hasColors: binding.hasColors) { layer.backgroundColor = theme.colorOrNil(element.style.background) }
-        layer.surfaceIfNeeded().pointer = binding
-        driver.bind(binding, controls, to: layer)
+    }
+
+    private func restorePointerBackground(_ layer: LoomLayer, _ element: Element, binding: LoomPointerBinding?) {
+        let shader = layer.shader
+        guard let restore = LoomPointerBindingPlan<LoomLayer>.backgroundRestore(
+            for: element, hasShader: shader != nil, shaderBackground: shader?.background, binding: binding
+        ) else { return }
+        layer.backgroundColor = restore.defaultToken.map { theme.color(restore.reference, default: $0) } ?? theme.colorOrNil(restore.reference)
     }
 
     func unbindPointer(_ layer: LoomLayer) {
@@ -102,16 +109,5 @@ extension Renderer {
         driver.remove(layer)
         layer.surface?.pointer = nil
         if LoomPointerHostPlan.shouldUnbindDriver(isEmpty: driver.isEmpty) { pointerTransforms = nil }
-    }
-
-    private func pointerColors(_ spec: Value) -> [LoomColor] {
-        guard case let .list(items)? = LoomSurfaceValues.field(spec, "colors"), LoomPointerTransformsPlan.validColorListCount(items.count) else { return [] }
-        var colors: [LoomColor] = []
-        colors.reserveCapacity(items.count)
-        for item in items {
-            guard let ref = ColorRef(item), let color = theme.colorOrNil(ref) else { return [] }
-            colors.append(color)
-        }
-        return colors
     }
 }

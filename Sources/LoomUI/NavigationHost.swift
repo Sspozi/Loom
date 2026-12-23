@@ -1,22 +1,7 @@
 import AppKit
 import LoomCore
-import LoomLayoutPlans
 import LoomNavigation
 @_exported import struct LoomNavigation.LoomSectionStack
-
-public enum HandlerPriority: Int, Comparable {
-    case gesture = -1, low = 0, medium = 1, high = 2, modal = 3, supreme = 4
-
-    public static func < (lhs: HandlerPriority, rhs: HandlerPriority) -> Bool {
-        lhs.rawValue < rhs.rawValue
-    }
-}
-
-public enum KeyHandlerResult {
-    case invoked
-    case rejected
-    case invokeNext
-}
 
 public protocol TrailingOverlayAdaptable: AnyObject {
     func setTrailingOverlayMode(_ overlay: Bool)
@@ -377,10 +362,6 @@ open class LoomController: NSObject {
     open func nextKeyAction() -> KeyHandlerResult { .invokeNext }
 }
 
-public enum ViewControllerStyle {
-    case push, pop, none
-}
-
 public protocol NavigationBackdropSurface: LoomHostView {
     var backgroundMode: TableBackgroundMode { get set }
     func updateLayout(size: NSSize, transition: ContainedViewLayoutTransition)
@@ -390,52 +371,20 @@ public enum NavigationBackdropHost {
     public static var make: ((NSRect) -> any NavigationBackdropSurface)?
 }
 
-public enum ContainerLayout {
-    static let document: Document = LoomPlans.chrome
-    private static let planner = LoomLayoutPlan(document: document)
-    private static let lock = NSLock()
-    private static var style = LoomLayoutPlan(document: document).evaluate("metrics", [])
-    public static var onInstallTokens: (([String: Int]) -> Void)?
-
-    public static func install(tokens: [String: Int]) {
-        let plan = LoomLayoutPlan(document: document, tokens: .record(tokens.mapValues(Value.int)))
-        let next = plan.evaluate("metrics", [])
-        lock.lock(); style = next; lock.unlock()
-        onInstallTokens?(tokens)
+public extension ContainerLayout {
+    static func install(tokens: [String: Int]) {
+        adopt(tokens)
         LoomNavigationStage.installLayoutTokens(tokens)
         LoomDocumentModal.installLayoutTokens(tokens)
     }
 
-    public static func metric(_ name: String) -> CGFloat {
-        lock.lock(); defer { lock.unlock() }
-        return style.dimension(name)
-    }
-
-    public static func curve(_ field: String) -> CAMediaTimingFunctionName {
-        lock.lock()
-        let name = style.layoutName(field)
-        lock.unlock()
-        switch name {
-        case "easeOut": return .easeOut
-        case "easeInOut": return .easeInEaseOut
-        case "linear": return .linear
-        case "spring": return .spring
-        default: preconditionFailure("Unknown container motion curve \(field)")
+    static func curve(_ field: String) -> CAMediaTimingFunctionName {
+        switch motionCurve(field) {
+        case .easeOut: return .easeOut
+        case .easeInOut: return .easeInEaseOut
+        case .linear: return .linear
+        case .spring: return .spring
         }
-    }
-
-    static func back(_ style: ViewControllerStyle, animated: Bool, empty: Bool = false, always: Bool = false, forced: Bool = false) -> ViewControllerStyle {
-        let plan = evaluate("navigationBack", [.bool(animated), .bool(empty), .bool(always), .bool(forced)])
-        return plan["animated"] == .bool(true) ? style : .none
-    }
-
-    public static func controller(_ frame: CGRect, bar: CGFloat, leading: CGFloat = 0) -> CGRect {
-        evaluate("controller", [.double(frame.minX), .double(frame.minY), .double(frame.width), .double(frame.height),
-                                .double(bar), .double(leading)]).frame("rect")
-    }
-
-    public static func evaluate(_ name: String, _ arguments: [Value]) -> LoomRecord {
-        planner.evaluate(name, arguments)
     }
 }
 
@@ -516,9 +465,10 @@ public extension LoomView {
     func setNavigationBar(_ bar: Value, slots: NavigationBarSlots, previous: NavigationBarSlots) {
         runtime.set("bar", bar)
         if slots.center !== previous.center || slots.trailing !== previous.trailing {
-            let revision = max(runtime.value(of: "center")?.asInt ?? 0, runtime.value(of: "trailing")?.asInt ?? 0) + 1
-            runtime.set("center", .int(slots.center == nil ? 0 : revision))
-            runtime.set("trailing", .int(slots.trailing == nil ? 0 : revision))
+            let revisions = NavigationBarPlan.revisions(center: runtime.value(of: "center"), trailing: runtime.value(of: "trailing"),
+                                                        hasCenter: slots.center != nil, hasTrailing: slots.trailing != nil)
+            runtime.set("center", .int(revisions.center))
+            runtime.set("trailing", .int(revisions.trailing))
         }
         runtime.set("trailingWidth", .double(Double(slots.trailing?.view.frame.width ?? 0)))
         if let update = slots.updateCenter {
@@ -531,12 +481,7 @@ public extension LoomView {
     func frame(ofElement id: String) -> NSRect? { element(id: id).map { rect(of: $0) } }
 
     var actionsLeadingEdge: CGFloat? {
-        guard case let .record(bar)? = runtime.value(of: "bar"), let actions = bar["actions"]?.asList else { return nil }
-        return actions.compactMap { action -> CGFloat? in
-            guard case let .record(fields) = action, fields["hidden"]?.isTruthy != true, let id = fields["id"]?.asString,
-                  let frame = frame(ofElement: "navigation.action." + id), frame.width > 0 else { return nil }
-            return frame.minX
-        }.min()
+        NavigationBarPlan.actionsLeadingEdge(runtime.value(of: "bar")) { frame(ofElement: $0) }
     }
 }
 
@@ -710,11 +655,16 @@ public extension LoomScreenHost {
         mountedSlots = bar.isHidden ? NavigationBarSlots() : barSlots
         bar.runtime.set("blurEnabled", .bool(NavigationBarStyle.blurEnabled()))
         bar.runtime.set("barLeading", .double(Double(navigationController?.navigationBarLeftPosition ?? 0)))
-        let content: Value = bar.isHidden ? .null : .record(ContainerLayout.evaluate("navigationBar", [
-            .bool(showsNavigationBack), .string(navigationBackKind), .string(showsNavigationBack ? navigationBackLabel : ""),
-            .bool(barSlots.center != nil), .string(barTitle ?? ""), .string(barStatus ?? ""), navigationBarActions.map(Value.list) ?? .null
-        ]))
+        let content: Value = bar.isHidden ? .null : NavigationBarPlan.content(
+            back: showsNavigationBack, kind: navigationBackKind, label: showsNavigationBack ? navigationBackLabel : "",
+            hostsCenter: barSlots.center != nil, title: barTitle, status: barStatus, actions: navigationBarActions)
         bar.setNavigationBar(content, slots: mountedSlots, previous: previous)
+    }
+
+    internal var pageTraits: NavigationPageTraits {
+        NavigationPageTraits(left: insets.left, top: insets.top, right: insets.right, bottom: insets.bottom, keepLeft: stake.keepLeft,
+                             barHeight: barHeight, barIsReal: barIsReal, extendsBehindHeaders: extendsBehindNavigationHeaders,
+                             absorbsHeaderOverflow: absorbsNavigationHeaderOverflow)
     }
 
     var navigationBackLabel: String {
@@ -724,8 +674,7 @@ public extension LoomScreenHost {
             return back
         }
         let previous = navigation.stack[index - 1]
-        let title = ((previous.isLoaded() ? previous.barTitle : nil) ?? previous.defaultBarTitle).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, title != previous.className, !title.contains(".") else {
+        guard let title = NavigationBarPlan.backTitle((previous.isLoaded() ? previous.barTitle : nil) ?? previous.defaultBarTitle, identity: previous.className) else {
             return back
         }
         return String(format: localizedString("VoiceOver.Common.BackTo"), title)
@@ -811,9 +760,9 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     open override var backdorColor: CGColor { .clear }
-    public enum HeaderSlot: CaseIterable { case call, audio, additional }
+    public typealias HeaderSlot = NavigationHeaderSlot
     public var headerOwners: [HeaderSlot: AnyObject] = [:]
-    private var headers: [HeaderSlot: LoomNavigationStage.Header] = [:]
+    private var headers = NavigationHeaders<NSView>()
 
     public init(_ empty: LoomScreenHost, _ window: NSWindow?, isPrimary: ((LoomScreenHost) -> Bool)? = nil) {
         self.empty = empty
@@ -858,10 +807,7 @@ open class LoomNavigationHost: LoomScreenHost {
             return page
         }
         screen.navigationController = self
-        let bounds = self.bounds
-        let frame = ContainerLayout.evaluate("initial", [.double(bounds.minX), .double(bounds.minY), .double(bounds.width),
-            .double(bounds.height), .double(screen.insets.left), .double(screen.insets.top)]).frame("rect")
-        let root = NavigationBarStyle.surface(frame: frame)
+        let root = NavigationBarStyle.surface(frame: NavigationPageFrame.initial(in: bounds, left: screen.insets.left, top: screen.insets.top))
         let content = NavigationBarStyle.surface()
         screen.pageContent = content
         root.autoresizesSubviews = false
@@ -892,56 +838,42 @@ open class LoomNavigationHost: LoomScreenHost {
         return existingContainerOf(screen) ?? page
     }
 
-    private func pagePlan(for screen: LoomScreenHost, _ mode: String, top: CGFloat = 0, fullSlide: Bool = false) -> LoomRecord {
-        let i = screen.insets
-        let size = containerView.frame.size
-        return ContainerLayout.evaluate("pageFrame", [.string(mode), .double(size.width), .double(size.height), .double(frame.width),
-            .double(barInset), .double(headerOverflow), .bool(screen.extendsBehindNavigationHeaders), .bool(screen.absorbsNavigationHeaderOverflow),
-            .double(i.left), .double(i.top), .double(i.right), .double(i.bottom), .double(screen.stake.keepLeft), .double(top),
-            .bool(fullSlide), .double(screen.barHeight)])
+    private func pageFrame(for screen: LoomScreenHost, _ mode: NavigationPageMode, top: CGFloat = 0, fullSlide: Bool = false) -> NavigationPageFrame {
+        let stage = NavigationStageMetrics(size: containerView.frame.size, hostWidth: frame.width, headerInset: barInset, headerOverflow: headerOverflow)
+        return NavigationPageFrame(mode, stage: stage, page: screen.pageTraits, top: top, fullSlide: fullSlide)
     }
 
-    @discardableResult private func place(_ screen: LoomScreenHost, _ plan: LoomRecord, updating existing: LoomPage? = nil,
+    @discardableResult private func place(_ screen: LoomScreenHost, _ plan: NavigationPageFrame, updating existing: LoomPage? = nil,
                                           transition: ContainedViewLayoutTransition = .immediate) -> LoomPage {
         let page = existing ?? containerOf(screen)
-        var rect = plan.frame("rect")
-        if let existing {
-            rect.origin.x = existing.view.frame.minX
-            rect.size.width = existing.view.frame.width
-        } else {
-            rect.origin.x = LoomNavigationStage.pageX(rect.minX, width: rect.width, in: containerView.frame.width)
+        let rect = plan.placed(over: existing?.view.frame) {
+            LoomNavigationStage.pageX($0.minX, width: $0.width, in: containerView.frame.width)
         }
         containerView.setPageFrame(rect, for: page.view, animated: transition.isAnimated)
-        let offset = plan.dimension("offset")
-        let slots = columns(for: screen, body: true)
-        let layout = ContainerLayout.evaluate("contents", [.double(rect.width), .double(rect.height), .double(screen.barHeight),
-            .bool(screen.barIsReal), slots["leading"]!, slots["trailing"]!, .double(rect.minY), .double(offset), .double(ContainerLayout.metric("top"))])
-        let background = layout.frame("backdrop")
-        transition.updateFrame(view: page.backdrop, frame: background)
-        (page.backdrop as? any NavigationBackdropSurface)?.updateLayout(size: background.size, transition: transition)
-        if let custom = screen.hostedNavigationBackdrop { transition.updateFrame(view: custom.view, frame: CGRect(origin: .zero, size: background.size)) }
-        if let trailing = screen.trailingPane { transition.updateFrame(view: trailing, frame: layout.frame("trailing")) }
+        let layout = NavigationPageLayout(page: rect, offset: plan.offset, traits: screen.pageTraits, columns: columns(for: screen, body: true))
+        transition.updateFrame(view: page.backdrop, frame: layout.backdrop)
+        (page.backdrop as? any NavigationBackdropSurface)?.updateLayout(size: layout.backdrop.size, transition: transition)
+        if let custom = screen.hostedNavigationBackdrop { transition.updateFrame(view: custom.view, frame: CGRect(origin: .zero, size: layout.backdrop.size)) }
+        if let trailing = screen.trailingPane { transition.updateFrame(view: trailing, frame: layout.trailing) }
         if let content = screen.pageContent {
             transition.updateFrame(view: content, frame: page.view.bounds)
             screen.applyPageCorners()
-            let install = screen.navigationBarSurface == nil && layout["visible"]?.isTruthy == true
+            let install = screen.navigationBarSurface == nil && layout.showsBar
             if install {
                 let bar = NavigationBarStyle.make(owner: screen) { [weak screen] in screen?.mountedSlots }
                 content.addSubview(bar)
                 screen.navigationBarSurface = bar
             }
-            if let bar = screen.navigationBarSurface, case let .record(chrome)? = layout["chrome"] {
-                let frame = layout.frame("surface")
-                if bar.frame != frame { (install ? ContainedViewLayoutTransition.immediate : transition).updateFrame(view: bar, frame: frame) }
-                for (key, value) in chrome.dictionary { bar.runtime.set(key, value) }
+            if let bar = screen.navigationBarSurface {
+                if bar.frame != layout.surface { (install ? ContainedViewLayoutTransition.immediate : transition).updateFrame(view: bar, frame: layout.surface) }
+                for (key, value) in layout.chrome { bar.runtime.set(key, value) }
                 screen.syncNavigationBar()
                 if install { bar.updateNow() }
             }
         }
-        let body = layout.frame("owner")
-        if existing == nil { screen.view.frame = body }
-        else { screen.updateFrame(body, inset: rect.minY, transition: transition) }
-        screen.hostedHeaderOverflow?(offset, transition)
+        if existing == nil { screen.view.frame = layout.owner }
+        else { screen.updateFrame(layout.owner, inset: rect.minY, transition: transition) }
+        screen.hostedHeaderOverflow?(plan.offset, transition)
         return page
     }
 
@@ -961,11 +893,10 @@ open class LoomNavigationHost: LoomScreenHost {
         return trailing
     }
 
-    private func columns(for page: LoomScreenHost, body: Bool = false) -> LoomRecord {
-        let hosted = stack.first(where: { $0.pageContent != nil && $0.trailingInset != nil })?.trailingInset
-        return ContainerLayout.evaluate("columns", [.double(containerView.bounds.width), .double(slotLeadingInset), .double(slotTrailingInset),
-            .double(page.stake.keepLeft), .bool(LoomNavigationStage.rightToLeft), body ? page.trailingInset.map { .double($0) } ?? .null : .null,
-            hosted.map { .double($0) } ?? .null])
+    private func columns(for page: LoomScreenHost, body: Bool = false) -> NavigationColumns {
+        NavigationColumns(width: containerView.bounds.width, leading: slotLeadingInset, trailing: slotTrailingInset, keepLeft: page.stake.keepLeft,
+                          rightToLeft: LoomNavigationStage.rightToLeft, reserved: body ? page.trailingInset : nil,
+                          hosted: stack.first(where: { $0.pageContent != nil && $0.trailingInset != nil })?.trailingInset)
     }
 
     var stageGeometry: LoomStageGeometry {
@@ -975,40 +906,37 @@ open class LoomNavigationHost: LoomScreenHost {
     private func updateActiveControllerLayout(transition: ContainedViewLayoutTransition) {
         layoutLoomHeaders(for: controller, transition: transition)
         let active = containerOf(controller)
-        place(controller, pagePlan(for: controller, "update", top: controller.stake.keepTop()), updating: active, transition: transition)
+        place(controller, pageFrame(for: controller, .update, top: controller.stake.keepTop()), updating: active, transition: transition)
         for owner in stack where owner !== controller {
             guard let page = existingContainerOf(owner), page.view.superview === containerView else { continue }
-            place(owner, pagePlan(for: owner, "update", top: owner.stake.keepTop()), updating: page, transition: transition)
+            place(owner, pageFrame(for: owner, .update, top: owner.stake.keepTop()), updating: page, transition: transition)
         }
     }
 
     private(set) var headerOverflow: CGFloat = 0
 
     private var loomHeaders: [LoomNavigationStage.Header] {
-        HeaderSlot.allCases.compactMap { headers[$0] }
+        headers.ordered.map { .init(view: $0.surface, height: $0.height, realHeight: $0.realHeight) }
     }
 
-    public func hasHeader(_ slot: HeaderSlot) -> Bool { headers[slot] != nil }
+    public func hasHeader(_ slot: HeaderSlot) -> Bool { headers.contains(slot) }
 
     public func showHeader(_ slot: HeaderSlot, view: LoomView, height: CGFloat, realHeight: CGFloat? = nil) {
         let actual = realHeight ?? height
-        if headers[slot]?.view === view {
-            guard headers[slot]?.height != height || headers[slot]?.realHeight != actual else { return }
-            headers[slot] = .init(view: view, height: height, realHeight: actual)
-            updateActiveControllerLayout(transition: .immediate)
-            return
+        switch headers.show(view, in: slot, height: height, realHeight: actual) {
+        case .unchanged: return
+        case .resized: updateActiveControllerLayout(transition: .immediate)
+        case let .entered(replacing: previous):
+            if let previous { LoomNavigationStage.dismissHeader(previous.surface, height: previous.realHeight, animated: true) }
+            view.frame = columns(for: controller).enteringHeader(height: actual)
+            navigationHeadersDidChange(animated: true, raise: true)
         }
-        if let previous = headers[slot] { LoomNavigationStage.dismissHeader(previous.view, height: previous.realHeight, animated: true) }
-        let layout = columns(for: controller)
-        view.frame = NSMakeRect(layout.dimension("headerX"), -actual, layout.dimension("headerWidth"), actual)
-        headers[slot] = .init(view: view, height: height, realHeight: actual)
-        navigationHeadersDidChange(animated: true, raise: true)
     }
 
     public func hideHeader(_ slot: HeaderSlot, animated: Bool = true) {
         headerOwners[slot] = nil
-        guard let previous = headers.removeValue(forKey: slot) else { return }
-        LoomNavigationStage.dismissHeader(previous.view, height: previous.realHeight, animated: animated)
+        guard let previous = headers.hide(slot) else { return }
+        LoomNavigationStage.dismissHeader(previous.surface, height: previous.realHeight, animated: animated)
         navigationHeadersDidChange(animated: animated, raise: false)
     }
 
@@ -1023,7 +951,7 @@ open class LoomNavigationHost: LoomScreenHost {
     private func layoutLoomHeaders(for controller: LoomScreenHost, transition: ContainedViewLayoutTransition) {
         let slot = columns(for: controller)
         headerOverflow = navigation.stage.layoutHeaders(
-            loomHeaders, x: slot.dimension("headerX"), width: slot.dimension("headerWidth"),
+            loomHeaders, x: slot.headerX, width: slot.headerWidth,
             place: { transition.updateFrame(view: $0, frame: $1) }
         )
     }
@@ -1048,10 +976,10 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     private func removeFromStack(_ screen: LoomScreenHost, replacingWith motion: ViewControllerStyle? = nil) {
-        if screen !== controller || motion == nil {
-            discardContainer(for: screen)
-        } else if motion == ViewControllerStyle.none {
-            discardContainer(for: screen, afterCommit: true)
+        switch NavigationRelease(isShown: screen === controller, replacedWith: motion) {
+        case .now: discardContainer(for: screen)
+        case .afterCommit: discardContainer(for: screen, afterCommit: true)
+        case .afterTransition: break
         }
         screen.didRemovedFromStack()
     }
@@ -1072,12 +1000,12 @@ open class LoomNavigationHost: LoomScreenHost {
     open override func viewDidLoad() {
         super.viewDidLoad()
         NotificationCenter.default.addObserver(self, selector: #selector(interfaceDirectionDidChange), name: LoomNavigationStage.directionDidChange, object: nil)
-        controller._frameRect = pagePlan(for: controller, "load").frame("rect")
+        controller._frameRect = pageFrame(for: controller, .load).rect
         if applyAppearOnLoad {
             controller.viewWillAppear(false)
         }
         controller.navigationController = self
-        containerView.addSubview(place(controller, pagePlan(for: controller, "load")).view)
+        containerView.addSubview(place(controller, pageFrame(for: controller, .load)).view)
         if applyAppearOnLoad {
             DispatchQueue.main.async {
                 self.controller.viewDidAppear(false)
@@ -1085,20 +1013,17 @@ open class LoomNavigationHost: LoomScreenHost {
         }
     }
 
-    public var barInset: CGFloat {
-        ContainerLayout.evaluate("headers", [headers[.audio].map { .double($0.height) } ?? .null, headers[.call].map { .double($0.height) } ?? .null,
-            headers[.additional].map { .double($0.height) } ?? .null]).dimension("height")
-    }
+    public var barInset: CGFloat { headers.inset }
 
     open override func viewDidResized(_ size: NSSize) {
         super.viewDidResized(size)
         let top = controller.stake.keepTop()
         layoutLoomHeaders(for: controller, transition: .immediate)
         guard controller.isLoaded() else { return }
-        let active = place(controller, pagePlan(for: controller, "resize", top: top))
+        let active = place(controller, pageFrame(for: controller, .resize, top: top))
         if let tied = controller.tied {
             containerView.addSubview(containerOf(tied).view, positioned: .below, relativeTo: active.view)
-            place(tied, pagePlan(for: tied, "tied"))
+            place(tied, pageFrame(for: tied, .tied))
         }
     }
 
@@ -1121,9 +1046,7 @@ open class LoomNavigationHost: LoomScreenHost {
         if controller.abolishWhenNavigationSame, controller.navigationIdentity == self.controller.navigationIdentity { return }
         controller.navigationController = self
         if isMainStack {
-            let layout = ContainerLayout.evaluate("major", [.double(bounds.width), .double(bounds.height),
-                .double(slotLeadingInset), .double(slotTrailingInset), headers[.audio].map { .double($0.height) } ?? .null, headers[.call].map { .double($0.height) } ?? .null])
-            controller.loadViewIfNeeded(layout.frame("rect"))
+            controller.loadViewIfNeeded(headers.mainPage(in: bounds.size, leading: slotLeadingInset, trailing: slotTrailingInset))
         } else {
             controller.loadViewIfNeeded(bounds)
         }
@@ -1133,18 +1056,17 @@ open class LoomNavigationHost: LoomScreenHost {
             self.cancelPendingPush?()
             self.cancelPendingPush = LoomController.waitUntilReady(page) { [weak self] in
                 guard let self, shouldPresent() else { return }
-                let plan = ContainerLayout.evaluate("navigationPush", [.bool(animated), .int(self.stack.count), .bool(clearStack),
-                    .bool(self.controller === self.defaultEmpty), .bool(self.controller.prefersImmediateStackReplacement),
-                    .bool(self.alwaysAnimate), .bool(self.isPrimary?(page) == true), .bool(self.isMainStack)])
-                let motion: ViewControllerStyle = style ?? (plan["animated"] == .bool(true) ? .push : .none)
-                if plan["replace"] == .bool(true) {
+                let plan = NavigationPush(requested: style, animated: animated, depth: self.stack.count, clearsStack: clearStack,
+                                          showsDefault: self.controller === self.defaultEmpty, immediate: self.controller.prefersImmediateStackReplacement,
+                                          always: self.alwaysAnimate, opensPrimary: self.isPrimary?(page) == true, isMain: self.isMainStack)
+                if plan.replacesStack {
                     for removed in self.navigation.replace(with: page, above: self.empty) {
-                        self.removeFromStack(removed, replacingWith: motion)
+                        self.removeFromStack(removed, replacingWith: plan.style)
                     }
                 } else {
                     self.navigation.push(page)
                 }
-                self.show(page, motion)
+                self.show(page, plan.style)
             }
         }
         if isMainStack { self.controller.ableToNextController(controller, present) }
@@ -1154,11 +1076,11 @@ open class LoomNavigationHost: LoomScreenHost {
     func show(_ controller: LoomScreenHost, _ requestedStyle: ViewControllerStyle) {
         navigation.locked = true
         let window = hostWindow
-        let transition = ContainerLayout.evaluate("navigationTransition", [.bool(window != nil), .bool(requestedStyle != .none),
-            .bool(requestedStyle == .push), .bool(window.map { LoomView.windowBridge.inLiveSwiping($0) } == true), .bool(self.controller.removeAfterDisapper), .double(self.controller.stake.keepLeft)])
-        let animated = transition["animate"] == .bool(true)
-        let style = animated ? requestedStyle : .none
-        if let window, transition["abort"] == .bool(true) {
+        let transition = NavigationTransition(requestedStyle, attached: window != nil, swiping: window.map { LoomView.windowBridge.inLiveSwiping($0) } == true,
+                                              leavesStack: self.controller.removeAfterDisapper, keepLeft: self.controller.stake.keepLeft)
+        let animated = transition.animated
+        let style = transition.style
+        if let window, transition.abortsSwipe {
             LoomView.windowBridge.abortSwiping(window)
             navigation.locked = true
         }
@@ -1180,8 +1102,8 @@ open class LoomNavigationHost: LoomScreenHost {
             return
         }
         layoutLoomHeaders(for: controller, transition: .immediate)
-        let plan = pagePlan(for: controller, "show", top: top)
-        let keepLeft = plan.dimension("keep")
+        let plan = pageFrame(for: controller, .show, top: top)
+        let keepLeft = plan.keep
         controller.tied = keepLeft > 0 ? previous : nil
         previous.tied = nil
         let popInteractiveInset = navigation.interactiveX
@@ -1192,7 +1114,7 @@ open class LoomNavigationHost: LoomScreenHost {
         if !animated { CATransaction.begin() }
         previous.viewWillDisappear(animated)
         if !animated { outgoing?.view.removeFromSuperview() }
-        if transition["remove"] == .bool(true) { navigation.remove(previous) }
+        if transition.removesPrevious { navigation.remove(previous) }
         if animated { controller.viewWillAppear(true) }
         navigation.display(controller, page: incoming, replacing: animated ? outgoing : nil,
             push: style == .push, geometry: stageGeometry, duration: ContainerLayout.metric("motion"), interactiveX: popInteractiveInset,
@@ -1202,12 +1124,14 @@ open class LoomNavigationHost: LoomScreenHost {
             }, departed: { [weak self, weak outgoing = outgoing?.view] in
                 guard let self else { return }
                 if !animated { controller.viewWillAppear(false) }
-                if !self.stack.contains(where: { $0 === previous }) {
-                    self.discardContainer(for: previous)
-                } else if !animated || keepLeft == 0 || previous.stake.keepLeft > 0 {
+                switch NavigationDeparture(isInStack: self.stack.contains(where: { $0 === previous }), animated: animated, keepLeft: keepLeft,
+                                           previousKeepLeft: previous.stake.keepLeft) {
+                case .release: self.discardContainer(for: previous)
+                case .detach:
                     outgoing?.layer?.opacity = 1
                     outgoing?.removeFromSuperview()
-                } else { return }
+                case .stay: return
+                }
                 previous.viewDidDisappear(animated)
             }, arrived: { [weak self, weak incoming = incoming.view] in
                 guard let self else { return }
@@ -1253,44 +1177,44 @@ open class LoomNavigationHost: LoomScreenHost {
 
     public var doSomethingOnEmptyBack: (() -> Void)? = nil
 
-    private func destination(_ action: String, _ index: Int? = nil) -> LoomRecord {
-        ContainerLayout.evaluate("navigationTarget", [.int(stack.count), index.map(Value.int) ?? .null, .bool(isLocked), .bool(controller == empty), .string(action)])
+    private func destination(_ action: NavigationTarget.Action, _ index: Int? = nil) -> NavigationTarget {
+        NavigationTarget(action, index: index, depth: stack.count, locked: isLocked, showsRoot: controller == empty)
     }
 
     public func to(index: Int? = nil) {
-        let plan = destination("index", index)
-        if plan["root"] == .bool(true) { return popLoomToRoot(false) }
-        guard let index = plan["target"]?.asInt else { return }
-        let target = stack[index]
-        for screen in navigation.truncate(to: index + 1) { removeFromStack(screen) }
-        show(target, .none)
+        switch destination(.index, index) {
+        case .root: popLoomToRoot(false)
+        case .stay: return
+        case let .screen(index):
+            let target = stack[index]
+            for screen in navigation.truncate(to: index + 1) { removeFromStack(screen) }
+            show(target, .none)
+        }
     }
 
     public func gotoEmpty(_ animated: Bool = true) {
-        if destination("empty")["root"] == .bool(true) { popLoomToRoot(animated) }
+        if destination(.empty) == .root { popLoomToRoot(animated) }
     }
 
     public func close(animated: Bool = true) {
-        if destination("close")["root"] == .bool(true) { popLoomToRoot(animated) }
+        if destination(.close) == .root { popLoomToRoot(animated) }
     }
 
     private func popLoomToRoot(_ animated: Bool) {
         if stack.first !== empty { navigation.insert(empty, at: 0) }
-        for removed in navigation.popToRoot().reversed() {
-            if removed === controller { removed.didRemovedFromStack() }
-            else { removeFromStack(removed) }
-        }
+        for removed in navigation.popToRoot().reversed() { removeFromStack(removed, replacingWith: .pop) }
         show(empty, ContainerLayout.back(.pop, animated: animated))
     }
 
     public func removeImmediately(_ controller: LoomScreenHost, upNext: Bool = true) {
-        guard controller !== empty, let index = stack.firstIndex(where: { $0 === controller }) else { return }
-        if upNext, index == stack.count - 1 {
-            guard let previousController else { return popLoomToRoot(false) }
-            show(previousController, .none)
+        switch NavigationRemoval(index: stack.firstIndex(where: { $0 === controller }), depth: stack.count, isRoot: controller === empty, opensNext: upNext) {
+        case .ignore: return
+        case .returnToRoot: popLoomToRoot(false)
+        case let .remove(showsPrevious):
+            if showsPrevious, let previousController { show(previousController, .none) }
+            navigation.remove(controller)
+            removeFromStack(controller)
         }
-        navigation.remove(controller)
-        removeFromStack(controller)
     }
 
     public func removeUntil(_ controllerType: LoomScreenHost.Type) {
@@ -1299,8 +1223,7 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     public func removeUntil(_ matches: (LoomScreenHost) -> Bool) {
-        let keep = stack.firstIndex(where: matches).map { $0 + 1 } ?? 1
-        for page in navigation.truncate(to: keep).reversed() { removeFromStack(page) }
+        for page in navigation.truncate(to: NavigationRemoval.kept(through: stack.firstIndex(where: matches))).reversed() { removeFromStack(page) }
         if let top = stack.last, top !== controller { show(top, .none) }
     }
 
@@ -1319,61 +1242,70 @@ open class LoomNavigationHost: LoomScreenHost {
         super.viewDidAppear(animated)
         let bridge = LoomView.windowBridge
         if let window = hostWindow {
-            bridge.setKeyHandler(window, self, 33, responderPriority, [.command]) { [weak self] _ in
+            let main = isMainStack
+            bridge.setKeyHandler(window, self, NavigationKey.commandBack.rawValue, responderPriority, [.command]) { [weak self] _ in
                 guard let self, self.acceptsNavigationKey else { return .rejected }
                 if self.controller.commandBackKeyPassThrough { return .invokeNext }
                 return self.isMainStack ? self.backKeyAction() : self.invokeEmbeddedBack(self.controller.backKeyAction())
             }
-            if !isMainStack {
-                bridge.setKeyHandler(window, self, 53, responderPriority, nil) { [weak self] _ in
-                    guard let self, self.acceptsNavigationKey else { return .rejected }
+            for key in NavigationKey.plain(inMainStack: main) {
+                bridge.setKeyHandler(window, self, key.rawValue, key.priority(inMainStack: main, own: responderPriority), nil) { [weak self] _ in
+                    guard let self else { return .rejected }
+                    if main { return self.perform(key) }
+                    guard self.acceptsNavigationKey else { return .rejected }
                     return self.invokeEmbeddedBack(self.controller.escapeKeyAction())
-                }
-            } else {
-                let keys: [(UInt16, (LoomNavigationHost) -> KeyHandlerResult)] = [
-                    (53, { $0.escapeKeyAction() }),
-                    (36, { $0.returnKeyAction() }),
-                    (123, { $0.backKeyAction() }),
-                    (124, { $0.nextKeyAction() })
-                ]
-                for (key, action) in keys {
-                    bridge.setKeyHandler(window, self, key, key == 53 ? .medium : responderPriority, nil) { [weak self] _ in
-                        self.map(action) ?? .rejected
-                    }
                 }
             }
         }
         containerView.onHorizontalSwipe(in: hostWindow) { [weak self] state, animated in
             guard let self, let window = self.hostWindow else { return false }
-            guard state.direction == .back else { return false }
-            if state.phase == .began {
-                guard self.containerOf(self.controller).view.layer?.animationKeys() == nil, !self.navigationIsCovered(in: window) else { return false }
-                let point = window.mouseLocationOutsideOfEventStream
-                let hit = window.contentView.flatMap { $0.hitTest($0.convert(point, from: nil)) }
-                guard !LoomSwipeTracker.isConsumed(at: point, startingAt: hit, parent: \.superview) else { return false }
-            }
-            self.controller.hostedSwipe?(state, self.controller, false)
-            self.previousController?.hostedSwipe?(state, self.controller, true)
-            switch state.phase {
-            case .began:
-                guard let previous = self.previousController, self.controller.supportSwipes, !self.isLocked else { return false }
-                let destination = self.place(previous, self.pagePlan(for: previous, "swipe", fullSlide: self.controller.fullSlideAnimation))
-                self.navigation.beginSwipe(active: self.containerOf(self.controller), previous: destination,
-                    distanceThreshold: self.controller.swipeBackUsesDistanceThreshold)
-                return true
-            case .changed:
-                state.settle(at: self.navigation.trackSwipe(state.distance, geometry: self.stageGeometry))
-            case .committed:
-                self.navigation.locked = false
-                if !self.navigationIsCovered(in: window) {
-                    self.back(forceAnimated: true, checkHandler: !self.controller.committedSwipeBackBypassesBackHandler)
-                }
-                if self.navigation.interactiveX != nil { LoomView.windowBridge.abortSwiping(window) }
-            case .cancelled:
-                let curve = ContainerLayout.curve("navigationCurve")
-                self.navigation.cancelSwipe(geometry: self.stageGeometry, duration: ContainerLayout.metric("motion"), curve: curve == .spring ? nil : curve, animated: animated)
-            }
-            return false
+            return state.navigate(SwipeStage(host: self, window: window), animated: animated)
+        }
+    }
+
+    private struct SwipeStage: NavigationSwipeStage {
+        let host: LoomNavigationHost
+        let window: NSWindow
+
+        var pageIsMoving: Bool { host.containerOf(host.controller).view.layer?.animationKeys() != nil }
+        var isCovered: Bool { host.navigationIsCovered(in: window) }
+        var pointerIsClaimed: Bool {
+            let point = window.mouseLocationOutsideOfEventStream
+            let hit = window.contentView.flatMap { $0.hitTest($0.convert(point, from: nil)) }
+            return LoomSwipeTracker.isConsumed(at: point, startingAt: hit, parent: \.superview)
+        }
+        var canGoBack: Bool { host.previousController != nil && host.controller.supportSwipes && !host.isLocked }
+        var hasOpenSwipe: Bool { host.navigation.interactiveX != nil }
+
+        func announce(_ swipe: LoomSwipeTracker) {
+            host.controller.hostedSwipe?(swipe, host.controller, false)
+            host.previousController?.hostedSwipe?(swipe, host.controller, true)
+        }
+
+        func begin() {
+            guard let previous = host.previousController else { return }
+            let destination = host.place(previous, host.pageFrame(for: previous, .swipe, fullSlide: host.controller.fullSlideAnimation))
+            host.navigation.beginSwipe(active: host.containerOf(host.controller), previous: destination,
+                                       distanceThreshold: host.controller.swipeBackUsesDistanceThreshold)
+        }
+
+        func track(_ distance: CGFloat) -> CGFloat { host.navigation.trackSwipe(distance, geometry: host.stageGeometry) }
+        func unlock() { host.navigation.locked = false }
+        func goBack() { host.back(forceAnimated: true, checkHandler: !host.controller.committedSwipeBackBypassesBackHandler) }
+        func abort() { LoomView.windowBridge.abortSwiping(window) }
+
+        func settle(animated: Bool) {
+            let curve = ContainerLayout.curve("navigationCurve")
+            host.navigation.cancelSwipe(geometry: host.stageGeometry, duration: ContainerLayout.metric("motion"), curve: curve == .spring ? nil : curve, animated: animated)
+        }
+    }
+
+    private func perform(_ key: NavigationKey) -> KeyHandlerResult {
+        switch key {
+        case .escape: return escapeKeyAction()
+        case .submit: return returnKeyAction()
+        case .back, .commandBack: return backKeyAction()
+        case .next: return nextKeyAction()
         }
     }
 
@@ -1383,9 +1315,7 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     private func invokeEmbeddedBack(_ result: KeyHandlerResult) -> KeyHandlerResult {
-        guard result == .rejected, stack.count > 1 else { return result }
-        back()
-        return .invoked
+        NavigationKeyRoute.embedded(result, depth: stack.count) { back() }
     }
 
     open override func viewWillDisappear(_ animated: Bool) {
@@ -1396,34 +1326,20 @@ open class LoomNavigationHost: LoomScreenHost {
         }
     }
 
-    private func keyPlan() -> LoomRecord {
-        ContainerLayout.evaluate("navigationKey", [.bool(isLocked), .bool(hostWindow.map { navigationIsCovered(in: $0) } ?? false), .int(stack.count)])
-    }
-
-    private func handleBackKey(_ action: (LoomScreenHost) -> KeyHandlerResult) -> KeyHandlerResult {
-        let plan = keyPlan()
-        if plan["consume"] == .bool(true) { return .invoked }
-        if plan["forward"] == .bool(true) { return .invokeNext }
-        let result = action(controller)
-        guard result == .rejected else { return result }
-        back()
-        return plan["pop"] == .bool(true) ? .invoked : .rejected
+    private var keyRoute: NavigationKeyRoute {
+        NavigationKeyRoute(locked: isLocked, covered: hostWindow.map { navigationIsCovered(in: $0) } ?? false, depth: stack.count)
     }
 
     open override func backKeyAction() -> KeyHandlerResult {
-        isMainStack ? handleBackKey { $0.backKeyAction() } : super.backKeyAction()
+        isMainStack ? keyRoute.back({ controller.backKeyAction() }, goBack: { back() }) : super.backKeyAction()
     }
 
     open override func escapeKeyAction() -> KeyHandlerResult {
-        isMainStack ? handleBackKey { $0.escapeKeyAction() } : super.escapeKeyAction()
+        isMainStack ? keyRoute.back({ controller.escapeKeyAction() }, goBack: { back() }) : super.escapeKeyAction()
     }
 
     open override func nextKeyAction() -> KeyHandlerResult {
-        guard isMainStack else { return super.nextKeyAction() }
-        let plan = keyPlan()
-        if plan["consume"] == .bool(true) { return .invoked }
-        if plan["forward"] == .bool(true) { return .invokeNext }
-        return controller.nextKeyAction()
+        isMainStack ? keyRoute.next { controller.nextKeyAction() } : super.nextKeyAction()
     }
 
     open override func returnKeyAction() -> KeyHandlerResult {

@@ -225,6 +225,11 @@ typedef struct {
     int64_t time;
 } LoomPlace;
 typedef struct { uint32_t accent; bool dark, animations, transparency, known; } LoomAppearance;
+typedef struct {
+    uint64_t handle;
+    uint32_t process;
+    bool enabled, visible, cloaked, tool, top_level, minimized, last_active;
+} LoomProcessWindow;
 bool loom_notify_icon_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code));
 void loom_notify_icon_icon(const char *_Nonnull name);
 void loom_notify_icon_tooltip(const char *_Nonnull text);
@@ -259,6 +264,16 @@ void loom_capability_request(uint32_t id, const char *_Nonnull name, void (*_Non
 void loom_location_access(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t status));
 void loom_location_find(uint32_t id, uint32_t meters, int64_t age, int64_t timeout, void (*_Nonnull reply)(uint32_t id, LoomPlace place));
 void loom_location_cancel(uint32_t id);
+int64_t loom_process_start(uint32_t process);
+void loom_process_name(uint32_t process, void (*_Nonnull found)(const char *_Nonnull name));
+uint32_t loom_process_windows(uint32_t process);
+LoomProcessWindow loom_process_window(uint32_t index);
+LoomProcessWindow loom_process_foreground(void);
+void loom_process_frame_title(uint64_t window, void (*_Nonnull found)(const char *_Nonnull title));
+bool loom_process_restore(uint64_t window);
+bool loom_process_focus(uint64_t window);
+int64_t loom_protection_run(bool opens, LoomClipboardBytes data, LoomClipboardBytes entropy);
+bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
 bool loom_sound_audible(void);
@@ -277,6 +292,12 @@ bool loom_clipboard_read(uint32_t kind, LoomClipboardBuffer bytes);
 bool loom_clipboard_write(uint32_t kind, LoomClipboardBytes bytes);
 static inline bool loom_read_bytes(uint32_t kind, uint8_t *_Nonnull data, size_t length) {
     return loom_clipboard_read(kind, (LoomClipboardBuffer){data, length});
+}
+static inline int64_t loom_protect_bytes(bool opens, const uint8_t *_Nonnull data, size_t length, const uint8_t *_Nonnull entropy, size_t entropy_length) {
+    return loom_protection_run(opens, (LoomClipboardBytes){data, length}, (LoomClipboardBytes){entropy, entropy_length});
+}
+static inline bool loom_take_protected(uint8_t *_Nonnull data, size_t length) {
+    return loom_protection_take((LoomClipboardBuffer){data, length});
 }
 static inline uint32_t loom_play_bytes(const uint8_t *_Nonnull data, size_t length, float volume) {
     return loom_sound_play((LoomClipboardBytes){data, length}, volume);

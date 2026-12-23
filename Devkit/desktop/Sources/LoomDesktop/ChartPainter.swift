@@ -237,10 +237,7 @@ extension Painter {
         let base = tint(\.skeletonBase), shine = tint(\.skeletonShine), animated = options.animated && !reducesMotion
         let phase = animated ? time.truncatingRemainder(dividingBy: 1.35) / 1.35 * 2 - 0.5 : 0.5
         func bone(_ rect: CGRect, _ radius: Double) {
-            func ink(_ x: CGFloat) -> Ink { base.mixed(shine, max(0, 1 - abs(Double(x / bounds.width) - phase) * 2)) }
-            let from = rect.minX / bounds.width, to = rect.maxX / bounds.width
-            let bends = [phase - 0.5, phase, phase + 0.5].filter { $0 > Double(from) && $0 < Double(to) }.map { CGFloat($0) }
-            let stops = ([from] + bends + [to]).map { (at: Double(($0 - from) / (to - from)), ink: ink($0 * bounds.width)) }
+            let stops = ChartSkeletonGradient(phase: phase).stops(in: rect, width: bounds.width).map { (at: $0.position, ink: base.mixed(shine, $0.intensity)) }
             c.fill(rect, Radii(radius).clamped(rect.size), nil, gradient: Gradient(stops: stops, angle: 90))
         }
         let layout = ChartSkeletonLayout(size: bounds.size, seriesCount: options.skeletonSeries, isDark: palette.isDark, animated: animated)

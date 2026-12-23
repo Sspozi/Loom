@@ -541,39 +541,34 @@ final class SegmentsLayer: LoomLayer {
     func updateLayout(_ transition: LoomSegmentsTransition) {
         let size = bounds.size
         if lens.updateMode(content: labels, permitsLens: compactStyle == nil) { state.lifted = false }
-        state.layout.bounds = bounds
-        let maximumOffset = state.fitViewport()
-        var frame: CGRect?
+        let arrangement = LoomSegmentsArrangement(&state, bounds: bounds, scale: contentsScale)
         LoomLayerTransaction.still {
             let viewport = stage.viewport, selection = stage.selection
             viewport.frame = CGRect(origin: .zero, size: size)
-            viewport.masksToBounds = maximumOffset > 0
-            viewport.cornerRadius = maximumOffset > 0 ? size.height / 2 : 0
-            let slots = state.slots
-            layoutLabels(in: slots)
-            if let position = state.position, !slots.isEmpty {
-                let f = state.layout.pillFrame(at: position, slots: slots)
-                let t: LoomSegmentsTransition = selection.isHidden ? .immediate : transition
+            viewport.masksToBounds = arrangement.scrolls
+            viewport.cornerRadius = arrangement.viewportRadius
+            layoutLabels(arrangement)
+            if let frame = arrangement.pill {
+                let shown = LoomSegmentsArrangement.transition(transition, appears: selection.isHidden)
                 selection.isHidden = false
-                movePill(to: f, transition: t)
-                frame = f
+                movePill(to: frame, transition: shown)
             } else {
                 selection.isHidden = true
                 updateCompactLabels(animated: false)
             }
         }
-        lens.update(selection: frame, lifted: state.lifted, sources: labels, transition: transition)
+        lens.update(selection: arrangement.pill, lifted: state.lifted, sources: labels, transition: transition)
     }
 
-    private func layoutLabels(in slots: [CGRect]) {
-        let layout = state.layout
-        for (i, (label, slot)) in zip(labels, slots).enumerated() {
-            let ls = i < layout.labelSizes.count ? layout.labelSizes[i] : label.layer.bounds.size
-            label.layer.frame = layout.labelFrame(size: ls, slot: slot, scale: contentsScale)
+    private func layoutLabels(_ arrangement: LoomSegmentsArrangement) {
+        for (i, label) in labels.enumerated() {
+            let size = arrangement.size(at: i, drawn: label.layer.bounds.size)
+            guard let frame = arrangement.label(at: i, size: size) else { return }
+            label.layer.frame = frame
             guard let accessory = label.accessory else { continue }
-            accessory.text.frame = layout.textFrame(size: label.textSize, label: ls, scale: contentsScale)
+            accessory.text.frame = arrangement.text(label.textSize, in: size)
             for (k, icon) in accessory.icons.enumerated() {
-                icon.layer.frame = layout.iconFrame(at: k, textWidth: label.textSize.width, label: ls, scale: contentsScale)
+                icon.layer.frame = arrangement.icon(at: k, after: label.textSize.width, in: size)
             }
         }
     }

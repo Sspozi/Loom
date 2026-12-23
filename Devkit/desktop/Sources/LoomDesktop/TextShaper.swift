@@ -67,16 +67,27 @@ final class HostTextShaper: LoomTextShaper {
     }
 
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
+        let kern = Double(style.kern)
+        if !text.utf8.contains(0x0A) {
+            return paragraph(Paragraph(text: text, face: style.face, kern: kern))
+        }
+        let length = text.utf16.count
         var result: [LoomGlyphCluster] = []
         var location = 0
-        for part in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-            for cluster in paragraph(Paragraph(text: part, face: style.face, kern: Double(style.kern))) {
-                result.append(LoomGlyphCluster(range: NSRange(location: location + cluster.range.location, length: cluster.range.length),
-                                               advance: cluster.advance, rightToLeft: cluster.rightToLeft))
+        for part in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let string = String(part)
+            let shaped = paragraph(Paragraph(text: string, face: style.face, kern: kern))
+            if location == 0 {
+                result = shaped
+            } else {
+                for cluster in shaped {
+                    result.append(LoomGlyphCluster(range: NSRange(location: location + cluster.range.location, length: cluster.range.length),
+                                                   advance: cluster.advance, rightToLeft: cluster.rightToLeft))
+                }
             }
-            location += part.utf16.count
-            if location < text.utf16.count {
-                let space = paragraph(Paragraph(text: " ", face: style.face, kern: Double(style.kern))).first?.advance ?? 0
+            location += string.utf16.count
+            if location < length {
+                let space = paragraph(Paragraph(text: " ", face: style.face, kern: kern)).first?.advance ?? 0
                 result.append(LoomGlyphCluster(range: NSRange(location: location, length: 1), advance: space))
             }
             location += 1

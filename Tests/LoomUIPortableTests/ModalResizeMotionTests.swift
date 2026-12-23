@@ -69,4 +69,11 @@ final class ModalResizeMotionTests: XCTestCase {
         XCTAssertEqual(ModalMotionTrack.bounds(from: .zero, to: .zero).key.rawValue, "bounds")
         XCTAssertEqual(ModalMotionTrack.position(from: .zero, to: .zero).key.rawValue, "position")
     }
+
+    func testATrackKeepsTheKeyAndTheValuesOfItsLayer() {
+        let far = CGRect(x: 1, y: 2, width: 3, height: 4)
+        XCTAssertEqual(ModalMotionTrack.position(from: .zero, to: far.origin).layerTrack, ModalLayerTrack(keyPath: "position", from: .point(.zero), to: .point(far.origin)))
+        XCTAssertEqual(ModalMotionTrack.bounds(from: .zero, to: far).layerTrack, ModalLayerTrack(keyPath: "bounds", from: .rect(.zero), to: .rect(far)))
+        XCTAssertEqual(ModalMotionTrack.height(from: 5, to: 9).layerTrack, ModalLayerTrack(keyPath: "bounds.size.height", from: .number(5), to: .number(9)))
+    }
 }

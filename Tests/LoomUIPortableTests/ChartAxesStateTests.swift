@@ -161,4 +161,35 @@ final class ChartAxesStateTests: XCTestCase {
         _ = update(&axes, input)
         XCTAssertEqual(axes.ticks, [13, 17, 21, 25, 29])
     }
+
+    func testLabelsFillSlotsWithoutGapsAndAreMadeOnce() {
+        var axes = Axes(), input = Input()
+        input.plotRect.size.width = 900
+        _ = update(&axes, input)
+        let ticks = axes.ticks
+        XCTAssertGreaterThan(ticks.count, 3)
+        let missing = data.x[ticks[1]]
+        var made: [Double] = [], slots: [Int] = [], labels: [String] = [], frames: [CGRect] = []
+        func place() -> Int {
+            (made, slots, labels, frames) = ([], [], [], [])
+            return axes.placeLabels(data: data, plotXMin: data.xMin, plotRect: input.plotRect, range: input.range, size: { _ in CGSize(width: 30, height: 12) }, make: {
+                made.append($0)
+                return $0 == missing ? nil : "\($0)"
+            }, place: {
+                slots.append($0)
+                labels.append($1)
+                frames.append($2)
+            })
+        }
+        XCTAssertEqual(place(), ticks.count - 1)
+        XCTAssertEqual(made, ticks.map { data.x[$0] })
+        XCTAssertEqual(slots, Array(0..<ticks.count - 1))
+        let shown = ticks.filter { data.x[$0] != missing }
+        XCTAssertEqual(labels, shown.map { "\(data.x[$0])" })
+        XCTAssertEqual(frames, shown.map {
+            ChartAxisLayout.xTickLabelFrame(value: data.x[$0], plotXMin: data.xMin, xMax: data.xMax, visibleRange: input.range, plotRect: input.plotRect, labelSize: CGSize(width: 30, height: 12))
+        })
+        XCTAssertEqual(place(), ticks.count - 1)
+        XCTAssertEqual(made, [missing])
+    }
 }

@@ -94,7 +94,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     ACTIVE.set(window.is_window_active());
     let drawn = surface::measure(w, h);
     if drawn {
-        access::begin(window);
+        access::begin(window, now());
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), now()));
         stage::sweep(cx, window);
     }
@@ -238,7 +238,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if pending.redraw && surface::request_redraw() {
         request_frame(window);
     }
-    let Some(delay) = pending.wake else { return };
+    let Some(delay) = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min) else { return };
     let generation = GENERATION.get() + 1;
     GENERATION.set(generation);
     if delay <= 0.02 {
@@ -940,6 +940,65 @@ mod tests {
                 RECEIVED.take()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_moving_screen_is_described_ten_times_a_second_and_once_more_when_it_stops() {
+        thread_local! {
+            static DESCRIBED: RefCell<Vec<bool>> = RefCell::default();
+            static MOVING: Cell<bool> = const { Cell::new(true) };
+        }
+        extern "C" fn animate(_: f32, _: f32, _: f32, _: f64) {
+            DESCRIBED.with_borrow_mut(|d| d.push(access::loom_access_active()));
+            if MOVING.get() {
+                loom_host_redraw();
+            }
+        }
+
+        let _guard = media::tests::exclusive();
+        forget();
+        surface::recycle();
+        MOVING.set(true);
+        install_hooks(animate, mouse, scroll, key);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        visual.simulate_accessibility_activation();
+        visual.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        DESCRIBED.take();
+        let show = |visual: &mut gpui::VisualTestContext, time: f64| {
+            TEST_TIME.set(Some(time));
+            visual.platform_window().simulate_frame_request(Default::default());
+            visual.run_until_parked();
+        };
+        for frame in 0..25 {
+            show(&mut visual, 10. + f64::from(frame) / 100.);
+        }
+        let described = DESCRIBED.take();
+        assert_eq!((described.len(), described.iter().filter(|&&d| d).count()), (25, 3));
+
+        MOVING.set(false);
+        show(&mut visual, 10.25);
+        TEST_TIME.set(Some(10.35));
+        visual.executor().advance_clock(Duration::from_millis(100));
+        visual.run_until_parked();
+        show(&mut visual, 10.35);
+        assert_eq!(DESCRIBED.take(), [false, true]);
+
+        visual.executor().advance_clock(Duration::from_secs(1));
+        visual.run_until_parked();
+        show(&mut visual, 11.35);
+        assert!(DESCRIBED.take().is_empty(), "a still screen wakes no more");
+
+        TEST_TIME.set(None);
+        drop(visual);
+        drop(cx);
+        forget();
+        surface::recycle();
     }
 
     #[test]

@@ -3,62 +3,51 @@ import LoomUI
 import LoomCompiler
 import LoomCore
 
-enum DocBadgePalette {
-    static func color(for kind: LoomCompletionItem.Kind) -> NSColor {
-        switch kind {
-        case .view: return .systemTeal
-        case .component: return .systemPurple
-        case .modifier: return .systemBlue
-        case .token: return .systemOrange
-        case .state: return .systemGreen
-        case .keyword: return .systemPink
-        case .function: return .loomIndigo
-        case .string: return .systemRed
-        case .value: return .systemBrown
-        case .pure: return .loomIndigo
-        case .action: return .systemOrange
-        case .source: return .systemTeal
-        case .async: return .systemPurple
-        case .library: return NSColor(srgbRed: 0.22, green: 0.50, blue: 0.85, alpha: 1)
-        case .timer: return .systemPink
-        case .type: return NSColor(srgbRed: 0.14, green: 0.62, blue: 0.72, alpha: 1)
-        case .field: return .systemGreen
-        case .enumCase: return .systemBrown
+private extension EditorTint {
+    var color: NSColor {
+        switch self {
+        case .teal: return .systemTeal
+        case .purple: return .systemPurple
+        case .blue: return .systemBlue
+        case .orange: return .systemOrange
+        case .green: return .systemGreen
+        case .pink: return .systemPink
+        case .indigo: return .loomIndigo
+        case .red: return .systemRed
+        case .brown: return .systemBrown
+        case .secondary: return .secondaryLabelColor
+        case let .custom(red, green, blue): return NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+        }
+    }
+}
+
+private extension NSAttributedString {
+    convenience init(_ runs: [EditorTextRun], font: (EditorTextRun.Face) -> NSFont, color: (EditorTextRun.Ink) -> NSColor = NSAttributedString.color) {
+        let text = NSMutableAttributedString()
+        for run in runs {
+            var attributes: [Key: Any] = [.font: font(run.face), .foregroundColor: color(run.ink)]
+            if run.underlined { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            text.append(NSAttributedString(string: run.text, attributes: attributes))
+        }
+        self.init(attributedString: text)
+    }
+
+    static func color(_ ink: EditorTextRun.Ink) -> NSColor {
+        switch ink {
+        case .primary: return .labelColor
+        case .secondary: return .secondaryLabelColor
+        case .tertiary: return .tertiaryLabelColor
+        case .accent: return .loomAccent
         }
     }
 
-    static func color(for kind: LoomDocEntry.Kind) -> NSColor {
-        switch kind {
-        case .pure: return .loomIndigo
-        case .action: return .systemOrange
-        case .source: return .systemTeal
-        case .async: return .systemPurple
-        case .view: return .systemTeal
-        case .component: return .systemPurple
-        case .modifier: return .systemBlue
-        case .stdlib: return .loomIndigo
-        case .timer: return .systemPink
-        case .library: return NSColor(srgbRed: 0.22, green: 0.50, blue: 0.85, alpha: 1)
-        case .state: return .systemGreen
-        case .field: return .systemGreen
-        case .enumCase: return .systemBrown
-        case .type: return NSColor(srgbRed: 0.14, green: 0.62, blue: 0.72, alpha: 1)
-        case .keyword: return .systemPink
-        case .token: return .systemOrange
-        case .string: return .systemRed
-        case .value: return .systemBrown
-        }
-    }
-
-    static func trustColor(access: LoomAccess?, permission: String?) -> NSColor {
-        if let permission, !permission.isEmpty {
-            return .systemBlue
-        }
-        switch access {
-        case .app: return .systemRed
-        case .user: return .systemOrange
-        case .public: return .systemGreen
-        case nil: return .secondaryLabelColor
+    static func codeFont(_ size: CGFloat, _ weight: LoomFontWeight = .regular) -> (EditorTextRun.Face) -> NSFont {
+        { face in
+            switch face {
+            case .plain: return .systemFont(ofSize: size)
+            case .code: return LoomFont.loomMonospaced(ofSize: size, weight: weight) as NSFont
+            case .strongCode: return LoomFont.loomMonospaced(ofSize: size, weight: .bold) as NSFont
+            }
         }
     }
 }
@@ -89,24 +78,13 @@ final class PillBadgeView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(text: String, color: NSColor, subtle: Bool = false, onSelection: Bool = false) {
-        label.stringValue = text
-        if onSelection {
-            label.textColor = .white
-            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.24).cgColor
-            layer?.borderWidth = 0.5
-            layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
-        } else if subtle {
-            label.textColor = color
-            layer?.backgroundColor = color.withAlphaComponent(0.18).cgColor
-            layer?.borderWidth = 0.5
-            layer?.borderColor = color.withAlphaComponent(0.40).cgColor
-        } else {
-            label.textColor = .white
-            layer?.backgroundColor = color.withAlphaComponent(0.92).cgColor
-            layer?.borderWidth = 0
-            layer?.borderColor = nil
-        }
+    func configure(_ badge: DocDetail.Badge, style: EditorBadgeStyle) {
+        let tint = badge.tint.color, plate = style.whitePlate ? .white : tint
+        label.stringValue = badge.text
+        label.textColor = style.whiteText ? .white : tint
+        layer?.backgroundColor = plate.withAlphaComponent(style.plate).cgColor
+        layer?.borderWidth = style.borderWidth
+        layer?.borderColor = style.border.map { plate.withAlphaComponent($0).cgColor }
         invalidateIntrinsicContentSize()
     }
 }
@@ -353,84 +331,41 @@ final class DocDetailView: NSView {
             previewImageView.isHidden = false
             previewImageView.image = image
             previewTitle.stringValue = title
-            previewSubtitle.stringValue = String(format: "%.0f × %.0f pt", image.size.width, image.size.height)
+            previewSubtitle.stringValue = DocDetail.sizeText(image.size)
         case nil:
             previewCard.isHidden = true
         }
 
-        titleLabel.stringValue = doc.qualifiedName
-        kindBadge.configure(text: doc.kind.badgeText, color: DocBadgePalette.color(for: doc.kind))
-        if let trust = doc.trustDisplay {
-            trustBadge.configure(text: trust, color: DocBadgePalette.trustColor(access: doc.access, permission: doc.permission), subtle: true)
-            trustBadge.isHidden = false
-        } else {
-            trustBadge.isHidden = true
-        }
-        categoryLabel.stringValue = doc.category
-        signatureLabel.stringValue = doc.signature
-        bodyLabel.stringValue = doc.detail.isEmpty ? doc.summary : doc.detail
-        bodyLabel.isHidden = bodyLabel.stringValue.isEmpty
-
-        if doc.parameters.isEmpty {
-            paramsHeader.isHidden = true
-            paramsLabel.isHidden = true
-        } else {
-            paramsHeader.isHidden = false
-            paramsLabel.isHidden = false
-            let text = NSMutableAttributedString()
-            let mono = (LoomFont.loomMonospaced(ofSize: 11, weight: .medium) as NSFont)
-            let regular = NSFont.systemFont(ofSize: 11)
-            for (idx, param) in doc.parameters.enumerated() {
-                if idx > 0 { text.append(NSAttributedString(run: "\n", font: regular)) }
-                text.append(NSAttributedString(run: "• ", font: regular, color: .tertiaryLabelColor))
-                text.append(NSAttributedString(run: param.displayLabel, font: mono, color: .labelColor))
-                if let ps = param.summary, !ps.isEmpty {
-                    text.append(NSAttributedString(run: " — \(ps)", font: regular, color: .secondaryLabelColor))
-                }
-            }
-            LoomCoreTextBackend.Label(input: text).apply(to: paramsLabel)
-        }
-
-        if doc.returnType != nil || doc.returnShape != nil {
-            returnsHeader.isHidden = false
-            returnsLabel.isHidden = false
-            let text = NSMutableAttributedString()
-            let mono = (LoomFont.loomMonospaced(ofSize: 11, weight: .medium) as NSFont)
-            let regular = NSFont.systemFont(ofSize: 11)
-            if let ret = doc.returnType, !ret.isEmpty {
-                text.append(NSAttributedString(run: ret, font: mono, color: .labelColor))
-            }
-            if let shape = doc.returnShape, !shape.isEmpty {
-                if text.length > 0 { text.append(NSAttributedString(run: "\n", font: regular)) }
-                text.append(NSAttributedString(run: shape, font: regular, color: .secondaryLabelColor))
-            }
-            LoomCoreTextBackend.Label(input: text).apply(to: returnsLabel)
-        } else {
-            returnsHeader.isHidden = true
-            returnsLabel.isHidden = true
-        }
-
-        if let example = doc.example, !example.isEmpty {
-            exampleHeader.isHidden = false
-            exampleCard.isHidden = false
-            exampleLabel.stringValue = example
-        } else {
-            exampleHeader.isHidden = true
-            exampleCard.isHidden = true
-        }
-
-        if case let .prelude(_, _, snippet)? = doc.sourceLocation, !snippet.isEmpty {
-            snippetHeader.isHidden = false
-            snippetCard.isHidden = false
-            snippetLabel.stringValue = snippet
-        } else {
-            snippetHeader.isHidden = true
-            snippetCard.isHidden = true
-        }
+        let detail = DocDetail(doc)
+        titleLabel.stringValue = detail.title
+        kindBadge.configure(detail.kind, style: .solid)
+        if let trust = detail.trust { trustBadge.configure(trust, style: .subtle) }
+        trustBadge.isHidden = detail.trust == nil
+        categoryLabel.stringValue = detail.category
+        signatureLabel.stringValue = detail.signature
+        bodyLabel.stringValue = detail.body
+        bodyLabel.isHidden = detail.body.isEmpty
+        show(detail.parameters, in: paramsLabel, under: paramsHeader)
+        show(detail.returns, in: returnsLabel, under: returnsHeader)
+        show(detail.example, in: exampleLabel, exampleCard, under: exampleHeader)
+        show(detail.snippet, in: snippetLabel, snippetCard, under: snippetHeader)
 
         footerLabel.isHidden = (footerHint ?? "").isEmpty
         scroll.documentView?.scroll(.zero)
         needsLayout = true
+    }
+
+    private func show(_ runs: [EditorTextRun]?, in label: NSTextField, under header: NSTextField) {
+        header.isHidden = runs == nil
+        label.isHidden = runs == nil
+        guard let runs else { return }
+        LoomCoreTextBackend.Label(input: NSAttributedString(runs, font: NSAttributedString.codeFont(11, .medium))).apply(to: label)
+    }
+
+    private func show(_ code: String?, in label: NSTextField, _ card: NSView, under header: NSTextField) {
+        header.isHidden = code == nil
+        card.isHidden = code == nil
+        if let code { label.stringValue = code }
     }
 
     func fittingHeight(forWidth width: CGFloat) -> CGFloat {
@@ -564,7 +499,7 @@ final class CompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDelegat
         let id = NSUserInterfaceItemIdentifier("completion")
         let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? DocEntryCell) ?? DocEntryCell(identifier: id, completion: true)
         if let item = list.item(at: row) {
-            cell.configure(EditorEntryRow(item, partial: list.partial), color: DocBadgePalette.color(for: item.kind))
+            cell.configure(EditorEntryRow(item, partial: list.partial))
         }
         return cell
     }
@@ -652,27 +587,7 @@ final class SignatureHelpPopover {
     }
 
     static func signatureLabel(_ help: LoomSignatureHelp, fontSize: CGFloat = 11.5) -> LoomCoreTextBackend.Label {
-        let regular = (LoomFont.loomMonospaced(ofSize: fontSize, weight: .regular) as NSFont)
-        let bold = (LoomFont.loomMonospaced(ofSize: fontSize, weight: .bold) as NSFont)
-        let text = NSMutableAttributedString()
-        guard !help.parameters.isEmpty else {
-            text.append(NSAttributedString(run: help.signature, font: regular, color: .labelColor))
-            return LoomCoreTextBackend.Label(input: text)
-        }
-        text.append(NSAttributedString(run: help.name + "(", font: regular, color: .secondaryLabelColor))
-        for (idx, param) in help.parameters.enumerated() {
-            if idx > 0 {
-                text.append(NSAttributedString(run: ", ", font: regular, color: .tertiaryLabelColor))
-            }
-            let active = idx == help.activeParameter
-            text.append(NSAttributedString(run: param.displayLabel, font: active ? bold : regular,
-                               color: active ? .loomAccent : .labelColor, underline: active))
-        }
-        text.append(NSAttributedString(run: ")", font: regular, color: .secondaryLabelColor))
-        if let ret = help.doc?.returnType, !ret.isEmpty {
-            text.append(NSAttributedString(run: " -> \(ret)", font: regular, color: .tertiaryLabelColor))
-        }
-        return LoomCoreTextBackend.Label(input: text)
+        LoomCoreTextBackend.Label(input: NSAttributedString(help.popupRuns, font: NSAttributedString.codeFont(fontSize)))
     }
 
     func show(_ help: LoomSignatureHelp, anchor: NSRect, parent: NSWindow) {
@@ -695,14 +610,6 @@ final class SignatureHelpPopover {
     func hide() {
         currentHelp = nil
         panel.hideEditorPopup()
-    }
-}
-
-extension NSAttributedString {
-    convenience init(run text: String, font: NSFont, color: NSColor = .labelColor, underline: Bool = false) {
-        var attributes: [Key: Any] = [.font: font, .foregroundColor: color]
-        if underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        self.init(string: text, attributes: attributes)
     }
 }
 
@@ -909,35 +816,27 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
 
     func setFilter(_ value: LoomBrowserFilter) {
         model.filter = value
-        if let idx = LibraryBrowserState.filterTabs.firstIndex(where: { $0.1 == value }) {
-            filterControl.selectedSegment = idx
-        }
+        if let tab = model.filterTab { filterControl.selectedSegment = tab }
         reload()
     }
 
     @discardableResult
     func selectEntry(named name: String, kind: LoomDocEntry.Kind? = nil) -> Bool {
         refreshPendingSource()
-        if let row = model.findRow(named: name, kind: kind) {
-            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            table.scrollRowToVisible(row)
-            refreshSelection()
-            return true
-        }
-        if !model.query.isEmpty || model.filter != .all {
-            model.query = ""
-            searchField.stringValue = ""
-            model.filter = .all
-            filterControl.selectedSegment = 0
-            reload()
-            if let row = model.findRow(named: name, kind: kind) {
-                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                table.scrollRowToVisible(row)
-                refreshSelection()
-                return true
-            }
-        }
-        return false
+        if select(model.findRow(named: name, kind: kind)) { return true }
+        guard model.clearSearch() else { return false }
+        searchField.stringValue = model.query
+        filterControl.selectedSegment = 0
+        reload()
+        return select(model.findRow(named: name, kind: kind))
+    }
+
+    private func select(_ row: Int?) -> Bool {
+        guard let row else { return false }
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        refreshSelection()
+        return true
     }
 
     var visibleEntryNames: [String] {
@@ -979,26 +878,14 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
     }
 
     private func refreshSelection() {
-        guard let selected = model.selection(at: table.selectedRow) else {
-            detailView.display(nil)
-            insertButton.isEnabled = false
-            insertButton.title = "Insert"
-            return
-        }
-        detailView.display(selected.entry)
-        insertButton.isEnabled = true
-        if let libName = selected.missingImport {
-            insertButton.title = "Insert + import \(libName)"
-        } else {
-            insertButton.title = "Insert"
-        }
+        let selected = model.selection(at: table.selectedRow)
+        detailView.display(selected?.entry)
+        insertButton.isEnabled = selected != nil
+        insertButton.title = LibraryBrowserState.insertTitle(missingImport: selected?.missingImport)
     }
 
     @objc private func filterChanged() {
-        let idx = filterControl.selectedSegment
-        guard idx >= 0 && idx < LibraryBrowserState.filterTabs.count else { return }
-        model.filter = LibraryBrowserState.filterTabs[idx].1
-        reload()
+        if model.selectFilter(tab: filterControl.selectedSegment) { reload() }
     }
 
     @objc private func insertPressed() {
@@ -1016,32 +903,23 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
-        if case .header = rows[row] { return true }
-        return false
-    }
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { rows[row].isHeader }
 
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        if case .header = rows[row] { return false }
-        return true
-    }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { !rows[row].isHeader }
 
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        if case .header = rows[row] { return 24 }
-        return 36
-    }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
-        case let .header(title, count, imported, libName):
+        case let .header(title, count, _, _):
             let id = NSUserInterfaceItemIdentifier("browser.header")
             let view = (tableView.makeView(withIdentifier: id, owner: nil) as? BrowserHeaderCell) ?? BrowserHeaderCell(identifier: id)
-            view.configure(title: title, count: count, imported: imported, isLibrary: libName != nil)
+            view.configure(title: title, count: count, badge: rows[row].badge)
             return view
         case let .entry(entry, _, _):
             let id = NSUserInterfaceItemIdentifier("browser.entry")
             let view = (tableView.makeView(withIdentifier: id, owner: nil) as? DocEntryCell) ?? DocEntryCell(identifier: id)
-            view.configure(EditorEntryRow(entry), color: DocBadgePalette.color(for: entry.kind))
+            view.configure(EditorEntryRow(entry))
             return view
         }
     }
@@ -1080,15 +958,11 @@ private final class BrowserHeaderCell: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(title text: String, count n: Int, imported: Bool, isLibrary: Bool) {
+    func configure(title text: String, count n: Int, badge library: DocDetail.Badge?) {
         title.stringValue = text.uppercased()
         count.stringValue = "\(n)"
-        if isLibrary && imported {
-            badge.configure(text: "imported", color: .systemGreen, subtle: true)
-            badge.isHidden = false
-        } else {
-            badge.isHidden = true
-        }
+        if let library { badge.configure(library, style: .subtle) }
+        badge.isHidden = library == nil
     }
 }
 
@@ -1142,9 +1016,9 @@ private final class DocEntryCell: NSTableCellView {
         didSet { applyColors() }
     }
 
-    func configure(_ row: EditorEntryRow, color: NSColor) {
+    func configure(_ row: EditorEntryRow) {
         currentRow = row
-        badge.configure(text: row.badge, color: color)
+        badge.configure(DocDetail.Badge(text: row.badge, tint: row.tint), style: .solid)
         summaryLabel.stringValue = row.summary
         if case let .name(name) = row.title { nameLabel.stringValue = name }
         applyColors()
@@ -1155,23 +1029,13 @@ private final class DocEntryCell: NSTableCellView {
         let selected = backgroundStyle == .emphasized
         let primary: NSColor = selected ? .white : .labelColor
         let secondary: NSColor = selected ? NSColor.white.withAlphaComponent(0.82) : .secondaryLabelColor
-        switch row.title {
-        case .name:
+        if let runs = row.titleRuns {
+            LoomCoreTextBackend.Label(input: NSAttributedString(runs, font: NSAttributedString.codeFont(11.5), color: { $0 == .primary ? primary : secondary })).apply(to: nameLabel)
+        } else {
             nameLabel.textColor = primary
-        case let .completion(matched, remaining, suffix):
-            let font = LoomFont.loomMonospaced(ofSize: 11.5, weight: .regular) as NSFont
-            let bold = LoomFont.loomMonospaced(ofSize: 11.5, weight: .bold) as NSFont
-            let text = NSMutableAttributedString(run: matched, font: bold, color: primary)
-            text.append(NSAttributedString(run: remaining, font: font, color: primary))
-            text.append(NSAttributedString(run: suffix, font: font, color: secondary))
-            LoomCoreTextBackend.Label(input: text).apply(to: nameLabel)
         }
         summaryLabel.textColor = secondary
-        if let trust = row.trustLabel {
-            trustBadge.configure(text: trust, color: DocBadgePalette.trustColor(access: row.access, permission: row.permission), subtle: true, onSelection: selected)
-            trustBadge.isHidden = false
-        } else {
-            trustBadge.isHidden = true
-        }
+        if let trust = row.trust { trustBadge.configure(trust, style: selected ? .selected : .subtle) }
+        trustBadge.isHidden = row.trust == nil
     }
 }
