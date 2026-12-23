@@ -7,6 +7,8 @@ import PlatformServices
 public final class LinuxPlatform: PlatformServicing {
     private static var idle: LinuxIdleTime?
     private let base: PlatformServicing
+    private let host: HostApplication
+    private let linux: LinuxApplication
     public let filePanels: PlatformFilePanels
     public let notifications: PlatformNotifications
     public let workspace: PlatformWorkspace
@@ -15,7 +17,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let input: PlatformInput
     public let mediaControls: PlatformMediaControls
     public let location: PlatformLocation
-    public let application: PlatformApplication
+    public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
     public let accessibility: PlatformAccessibility
     public let sounds: PlatformSounds
@@ -35,7 +37,7 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, control: HostWindowControl = HostWindowControl()) {
         base = Platform.current
         cursor = HostCursor(over: base.cursor)
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace, processShell: HostPrograms(), deliver: HostMainQueue.async) } ?? base.workspace
@@ -51,8 +53,13 @@ public final class LinuxPlatform: PlatformServicing {
         accessibility = appearance.map { LinuxAccessibility(source: PortalAccessibilitySource(appearance: $0), deliver: { $0() }) } ?? base.accessibility
         self.sounds = sounds.map { LinuxFeedback(cursorHost: $0, soundHost: $0) } ?? base.sounds
         self.secrets = secrets.map { SecretServiceSecrets(bus: $0) } ?? base.secrets
-        application = portal == nil && status == nil && launcher == nil ? base.application
-            : HostApplication(base: base.application, status: status, portal: portal, launcher: launcher, appearance: appearance)
+        host = HostApplication(base: base.application, status: status, appearance: appearance, control: control)
+        linux = LinuxApplication(host: host, launcher: launcher, displayAwake: portal.map { PortalDisplayAwake(bus: $0) })
+    }
+
+    public static func run(_ loop: @escaping () -> Bool) -> Bool {
+        guard let platform = Platform.current as? LinuxPlatform else { return loop() }
+        return platform.host.run(platform.linux, loop)
     }
 
     public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }

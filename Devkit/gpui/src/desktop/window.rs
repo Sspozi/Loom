@@ -37,6 +37,9 @@ struct Pending {
     selection: Option<String>,
     url: Option<String>,
     shield: Option<bool>,
+    activate: bool,
+    attention: bool,
+    hide: bool,
 }
 
 #[derive(Default)]
@@ -56,6 +59,7 @@ enum GlideFrame {
 thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static PRESENCE: Cell<Option<extern "C" fn(bool, bool)>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static LIFT: Cell<Option<extern "C" fn() -> bool>> = const { Cell::new(None) };
     static STEP: Cell<Option<extern "C" fn(f32, f32, f32, f32) -> bool>> = const { Cell::new(None) };
@@ -233,6 +237,15 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     }
     if let Some(wanted) = pending.shield {
         shield::settle(window, cx, wanted);
+    }
+    if pending.hide {
+        window.minimize_window();
+    }
+    if pending.activate {
+        window.activate_window();
+    }
+    if pending.attention {
+        window.request_attention();
     }
     if pending.quit {
         cx.quit();
@@ -512,6 +525,12 @@ pub fn load_fonts(cx: &mut App) {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn load_fonts(_: &mut App) {}
 
+fn report_presence(window: &Window) {
+    if let Some(changed) = PRESENCE.get() {
+        changed(window.is_window_active(), window.is_visible());
+    }
+}
+
 pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     surface::opened();
     surface::set_visible(window.is_visible());
@@ -520,11 +539,16 @@ pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     window.focus(&focus, cx);
     let visibility = window.observe_window_visibility(|visibility, window, _| {
         surface::set_visible(visibility.is_visible());
+        report_presence(window);
         if visibility.is_visible() {
             window.refresh();
         }
     });
-    let activation = cx.observe_window_activation(window, |_, window, _| window.refresh());
+    let activation = cx.observe_window_activation(window, |_, window, _| {
+        report_presence(window);
+        window.refresh();
+    });
+    report_presence(window);
     Screen { focus, _visibility: visibility, _activation: activation }
 }
 
@@ -878,6 +902,29 @@ pub fn loom_host_lifecycle() -> bool {
 #[ffi_export]
 pub fn loom_host_active() -> bool {
     ACTIVE.get()
+}
+
+#[ffi_export]
+pub fn loom_host_presence(changed: extern "C" fn(bool, bool)) {
+    PRESENCE.set(Some(changed));
+}
+
+#[ffi_export]
+pub fn loom_host_activate() {
+    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (true, false));
+    loom_host_signal();
+}
+
+#[ffi_export]
+pub fn loom_host_hide() {
+    PENDING.with_borrow_mut(|p| (p.activate, p.hide) = (false, true));
+    loom_host_signal();
+}
+
+#[ffi_export]
+pub fn loom_host_attention() {
+    PENDING.with_borrow_mut(|p| p.attention = true);
+    loom_host_signal();
 }
 
 #[ffi_export]
@@ -1615,5 +1662,34 @@ mod tests {
             received(&["delete", "insert", "ctrl-alt-y", "ctrl-shift-insert"]),
             [vec![Received::Key("delete", 0)], vec![], vec![], vec![]]
         );
+    }
+
+    #[test]
+    fn requests_reach_a_window_that_draws_no_frames() {
+        thread_local! { static SEEN: RefCell<Vec<(bool, bool)>> = const { RefCell::new(Vec::new()) }; }
+        extern "C" fn seen(active: bool, visible: bool) {
+            SEEN.with_borrow_mut(|s| s.push((active, visible)));
+        }
+        loom_host_presence(seen);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        let any = handle.into();
+        SEEN.take();
+        cx.simulate_window_visibility_change(any, gpui::WindowVisibility::Hidden);
+        gpui::VisualTestContext::from_window(any, &cx).deactivate_window();
+        assert_eq!(SEEN.take().last(), Some(&(false, false)));
+
+        loom_host_hide();
+        loom_host_activate();
+        loom_host_attention();
+        assert!(PENDING.with_borrow(|p| p.activate && p.attention && !p.hide && !p.redraw));
+        cx.update_window(any, |_, window, cx| settle(window, cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(SEEN.take(), [(true, false)]);
+        assert!(PENDING.with_borrow(|p| !p.activate && !p.attention && !p.hide));
+        cx.simulate_window_visibility_change(any, gpui::WindowVisibility::Visible);
+        assert_eq!(SEEN.take(), [(true, true)]);
+        PRESENCE.set(None);
     }
 }

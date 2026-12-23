@@ -259,6 +259,10 @@ void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const cha
 void loom_access_action(const char *_Nonnull name);
 void loom_host_redraw(void);
 bool loom_host_active(void);
+void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
+void loom_host_activate(void);
+void loom_host_hide(void);
+void loom_host_attention(void);
 void loom_host_wake(double seconds);
 void loom_host_shield(bool wanted);
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))

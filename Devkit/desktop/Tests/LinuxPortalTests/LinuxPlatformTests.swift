@@ -8,7 +8,6 @@ final class LinuxPlatformTests: XCTestCase {
         let base = Platform.current
         let platform = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle())
         XCTAssertTrue(platform.mediaControls === base.mediaControls)
-        XCTAssertTrue(platform.application === base.application)
         XCTAssertTrue(platform.accessibility === base.accessibility)
         XCTAssertTrue(platform.capturePermissions === base.capturePermissions)
         XCTAssertTrue(platform.location === base.location)
