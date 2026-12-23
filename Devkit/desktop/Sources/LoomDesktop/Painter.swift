@@ -234,6 +234,23 @@ final class Painter {
         if isGuarded, !showsGuarded { showsGuarded = area.touches(visible) }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
         if let color = tilt?.color { c.fill(bounds, radii, color) }
+        if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
+            if area.touches(visible) { again(1.0 / 60) }
+            for strip in strips {
+                guard strip.area.touches(visible) else { continue }
+                c.clipped(to: strip.area) { clipped in
+                    var inner = clipped
+                    inner.alpha *= strip.alpha
+                    paint(e, look, shown, inner, bounds, radii, resting: resting, visible.shared(strip.area))
+                }
+            }
+            return
+        }
+        paint(e, look, shown, c, bounds, radii, resting: resting, visible)
+    }
+
+    private func paint(_ e: Element, _ look: Look, _ shown: Shown?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
+        let area = c.t.area(bounds), leaf = e.children.isEmpty
         let paintBorder: (() -> Void)?
         switch look.surface {
         case _ where shown != nil: paintBorder = box(e, c, bounds, radii, shown, resting: resting, in: visible)

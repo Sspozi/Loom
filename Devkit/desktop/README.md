@@ -28,7 +28,9 @@ Not drawn: `contentLensing` (the children are drawn as they are), and the rounde
 
 ## Shimmer
 
-`gradient(type: "shimmer", …)` sweeps on the same clock in every view, with all the options of LoomUI. The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` are not drawn.
+`gradient(type: "shimmer", …)` sweeps on the same clock in every view, with all the options of LoomUI.
+
+The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips. A turned or skewed view is drawn without them.
 
 ## Telegram screens
 

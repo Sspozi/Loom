@@ -1,5 +1,6 @@
 import Foundation
 import QuartzCore
+import LoomCore
 
 @objc private protocol EmitterBehaviorFactory {
     @objc(behaviorWithType:) func makeEmitterBehavior(_ type: NSString) -> NSObject?
@@ -130,7 +131,7 @@ final class LoomShimmerMask: CAGradientLayer {
 
     override init() {
         super.init()
-        colors = [LoomTheme.rgb(0, 0.35), LoomTheme.rgb(0), LoomTheme.rgb(0, 0.35)]
+        colors = [LoomTheme.rgb(0, LoomTextShimmer.rest), LoomTheme.rgb(0), LoomTheme.rgb(0, LoomTextShimmer.rest)]
         startPoint = CGPoint(x: 0, y: 0.5)
         endPoint = CGPoint(x: 1, y: 0.5)
         locations = [0, 0.15, 0.3]
@@ -149,7 +150,7 @@ final class LoomShimmerMask: CAGradientLayer {
         let a = CABasicAnimation(keyPath: "locations")
         a.fromValue = [-0.6, -0.3, 0.0]
         a.toValue = [1.0, 1.3, 1.6]
-        a.duration = 1.6
+        a.duration = LoomTextShimmer.duration
         a.repeatCount = .infinity
         a.isRemovedOnCompletion = false
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -373,7 +374,6 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
 
 final class LoomPendingMask: CAGradientLayer {
     static let animationKey = "pendingShimmer"
-    static let band: CGFloat = 80
 
     override init() {
         super.init()
@@ -390,16 +390,17 @@ final class LoomPendingMask: CAGradientLayer {
 
     override func action(forKey event: String) -> CAAction? { NSNull() }
 
-    struct Sweep: Equatable {
-        var band: CGFloat = LoomPendingMask.band
-        var alpha: CGFloat = 0.3
-        var period: Double = 1
-        var curve: CAMediaTimingFunctionName = .easeOut
+    private static func timing(_ curve: LoomPendingSweep.Curve) -> CAMediaTimingFunctionName {
+        switch curve {
+        case .linear: return .linear
+        case .easeOut: return .easeOut
+        case .easeInOut: return .easeInEaseOut
+        }
     }
 
-    private var sweep: Sweep?
+    private var sweep: LoomPendingSweep?
 
-    func update(_ host: CGRect, sweep: Sweep = Sweep()) {
+    func update(_ host: CGRect, sweep: LoomPendingSweep = LoomPendingSweep()) {
         let band = max(1, sweep.band)
         let travel = host.width + band
         let width = host.width + 2 * travel
@@ -407,7 +408,7 @@ final class LoomPendingMask: CAGradientLayer {
         let position = CGPoint(x: host.minX - band / 2, y: host.minY + host.height / 2)
         guard self.bounds != bounds || self.position != position || self.sweep != sweep || animation(forKey: LoomPendingMask.animationKey) == nil else { return }
         self.sweep = sweep
-        colors = [LoomTheme.rgb(0), LoomTheme.rgb(0, max(0, min(1, sweep.alpha))), LoomTheme.rgb(0)]
+        colors = [LoomTheme.rgb(0), LoomTheme.rgb(0, sweep.middle), LoomTheme.rgb(0)]
         let dip = width > 0 ? band / 2 / width : 0
         locations = [NSNumber(value: Double(0.5 - dip)), 0.5, NSNumber(value: Double(0.5 + dip))]
         self.bounds = bounds
@@ -417,10 +418,10 @@ final class LoomPendingMask: CAGradientLayer {
         a.fromValue = 0.0
         a.toValue = host.width + band
         a.isAdditive = true
-        a.duration = max(0.05, min(60, sweep.period))
+        a.duration = sweep.duration
         a.repeatCount = .infinity
         a.isRemovedOnCompletion = false
-        a.timingFunction = CAMediaTimingFunction(name: sweep.curve)
+        a.timingFunction = CAMediaTimingFunction(name: Self.timing(sweep.curve))
         add(a, forKey: LoomPendingMask.animationKey)
     }
 }

@@ -359,6 +359,12 @@ struct Canvas {
                                Float(radius * t.magnitude), tint?.packed ?? 0, Float(alpha))
     }
 
+    func clipped(to area: Area, _ body: (Canvas) -> Void) {
+        loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
+        body(self)
+        loom_clip_pop()
+    }
+
     func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {
         let area = t.area(rect)
         loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))

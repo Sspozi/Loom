@@ -851,18 +851,9 @@ extension Renderer {
             if let name = r["image"]?.text { image = theme.images?(name) }
         default: shape = ""
         }
-        if shape == "pending" || shape == "thinking" {
+        if let sweep = LoomPendingSweep(mask, width: bounds.width) {
             let m = (l.mask as? LoomPendingMask) ?? LoomPendingMask()
             if l.mask !== m { l.mask = m }
-            var sweep = LoomPendingMask.Sweep()
-            if shape == "thinking" {
-                sweep = LoomPendingMask.Sweep(band: max(LoomPendingMask.band, bounds.width), alpha: 0.6, period: 1, curve: .easeInEaseOut)
-            }
-            if case let .record(r) = mask {
-                if let v = r["period"]?.asDouble, v.isFinite { sweep.period = v }
-                if let v = r["alpha"]?.asDouble, v.isFinite { sweep.alpha = CGFloat(v) }
-                if let v = r["band"]?.asDouble, v.isFinite, v > 0 { sweep.band = CGFloat(v) }
-            }
             m.update(bounds, sweep: sweep)
             return
         }
