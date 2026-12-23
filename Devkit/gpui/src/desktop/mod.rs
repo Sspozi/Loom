@@ -18,6 +18,8 @@ mod drops;
 mod badge;
 mod blur;
 mod field;
+#[cfg(target_os = "linux")]
+mod files;
 mod glass;
 mod glide;
 mod idle;
@@ -49,6 +51,8 @@ mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod text;
+#[cfg(target_os = "linux")]
+mod thumbnails;
 #[cfg(target_os = "windows")]
 mod toasts;
 #[cfg(target_os = "windows")]

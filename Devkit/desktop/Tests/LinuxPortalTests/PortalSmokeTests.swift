@@ -5,7 +5,7 @@ import XCTest
 
 final class PortalSmokeTests: XCTestCase {
     func testFilePanelsInADesktopSession() throws {
-        let driver = try XCTUnwrap(try setting("LOOM_PORTAL_SMOKE"))
+        let driver = try setting("LOOM_PORTAL_SMOKE")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("portal-" + UUID().uuidString, isDirectory: true)
         let nested = folder.appendingPathComponent("Папка", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
@@ -60,7 +60,7 @@ final class PortalSmokeTests: XCTestCase {
         }
     }
 
-    private func setting(_ name: String) throws -> String? {
+    private func setting(_ name: String) throws -> String {
         guard let value = ProcessInfo.processInfo.environment[name] else { throw XCTSkip("\(name) is not set") }
         return value
     }

@@ -304,6 +304,17 @@ bool loom_tray_register(void);
 void loom_tray_withdraw(void);
 bool loom_launcher_connect(void (*_Nonnull restarted)(void));
 bool loom_launcher_update(const char *_Nonnull uri, int64_t count);
+typedef struct { uint32_t width, height, uri, modified; } LoomFilePicture;
+typedef struct { uint8_t *_Nonnull data; size_t length; } LoomFileBuffer;
+LoomFilePicture loom_file_picture(const char *_Nonnull path, uint32_t pixels);
+bool loom_file_picture_read(LoomFileBuffer buffer);
+static inline bool loom_file_picture_copy(uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_file_picture_read((LoomFileBuffer){data, length});
+}
+void loom_file_icon_theme(void (*_Nonnull found)(const char *_Nonnull name));
+bool loom_thumbnails_connect(void (*_Nonnull finished)(uint32_t id));
+bool loom_thumbnails_queue(uint32_t id, const char *_Nonnull uri, const char *_Nonnull type, const char *_Nonnull flavor);
+void loom_thumbnails_cancel(uint32_t id);
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;

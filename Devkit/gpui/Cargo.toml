@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-desktop = ["dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_segmenter", "dep:image", "dep:log", "dep:loom_media", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:windows", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
+desktop = ["dep:clipboard-win", "dep:cpal", "dep:display-info", "dep:futures", "dep:gpui_platform", "dep:icu_segmenter", "dep:image", "dep:log", "dep:loom_media", "dep:png", "dep:resvg", "dep:serde", "dep:wayland-client", "dep:wayland-protocols", "dep:windows", "dep:windows-future", "dep:windows-registry", "dep:winsafe", "dep:x11rb", "dep:zbus"]
 demo = []
 capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-renderer", "gpui_platform/test-support", "gpui_platform/text-system"]
 
@@ -23,6 +23,8 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 cpal = { version = "0.16", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+png = { version = "0.18", optional = true }
+resvg = { version = "0.51", default-features = false, optional = true }
 serde = { version = "1", optional = true }
 wayland-client = { version = "0.31", optional = true }
 wayland-protocols = { version = "0.32", features = ["client", "unstable"], optional = true }
