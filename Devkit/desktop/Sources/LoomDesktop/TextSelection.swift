@@ -64,12 +64,12 @@ extension Typesetter {
         var text: String { content.spans.map(\.text).joined() }
 
         func covers(_ p: CGPoint) -> Bool {
-            guard block.lines > 0, p.y >= origin.y, p.y <= origin.y + block.size.height else { return false }
+            guard block.lines > 0, p.y >= origin.y, p.y <= origin.y + block.size.height, !isHeader(p) else { return false }
             let line = line(p), lead = Double(origin.x) + block.lead(line, width: width, align: align)
             return Double(p.x) >= lead && Double(p.x) <= lead + block.widths[line]
         }
 
-        private func line(_ p: CGPoint) -> Int { max(0, min(block.lines - 1, Int((Double(p.y - origin.y) / max(1, block.height)).rounded(.down)))) }
+        private func line(_ p: CGPoint) -> Int { block.line(at: Double(p.y - origin.y)) }
 
         func offset(_ p: CGPoint, under: Bool = false) -> Int {
             guard block.lines > 0 else { return 0 }

@@ -18,6 +18,18 @@ final class GradientStopTests: XCTestCase {
         return try Data(contentsOf: file)
     }
 
+    func testShadowKeyframesReplaceOpacityAndPreserveColor() throws {
+        func render(_ suffix: String) throws -> Data {
+            try shot(source: "ZStack { Rect().fill(.white).frame(width: 48, height: 36)" + suffix + " }.fillWidth().fillHeight()", scale: 2)
+        }
+        let shadow = ##".shadow(color: "#ff0000", radius: 5, opacity: 0.1)"##
+        let frames = #".keyframes(shadowOpacity: [0, 1], duration: 1, curve: "linear").scrub(by: 0.5)"#
+        let middle = try render(shadow + frames)
+        XCTAssertNotEqual(middle, try render(shadow))
+        XCTAssertEqual(middle, try render(##".shadow(color: "#ff0000", radius: 5, opacity: 0.5)"##))
+        XCTAssertEqual(try render(".shadow(5)" + frames), try render(".shadow(color: .black, radius: 5, opacity: 0.5)"))
+    }
+
     func testAnimatedStrokeMatchesTrimmedCurveAndRetainsUnanimatedEndpoint() throws {
         let path = ##"Path("M0 0 Q50 80 100 0").frame(width: 80, height: 60).border("#ff0000", "##
         func render(_ suffix: String) throws -> Data {

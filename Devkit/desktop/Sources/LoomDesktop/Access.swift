@@ -184,7 +184,7 @@ struct Access {
         e.kind != .text || (e.style.markdown.isEmpty && e.style.spans.isNull) ? nil : e.textRuns
     }
 
-    private static func linked(_ rich: LoomParsedSpans?) -> Bool { rich?.rich.runs.contains { $0.link != nil } ?? false }
+    private static func linked(_ rich: LoomParsedSpans?) -> Bool { rich?.rich.runs.contains { $0.link != nil || $0.opensHeader } ?? false }
 
     private func words(_ e: Element, _ rich: LoomParsedSpans?) -> String {
         e.style.secretText.isEmpty ? Self.bare(rich?.string ?? e.style.rawText) : ""
@@ -273,7 +273,7 @@ struct Access {
     }
 
     private func single(_ e: Element, _ rich: LoomParsedSpans?) -> String? {
-        guard e.style.onTap == nil, let rich else { return nil }
+        guard e.style.onTap == nil, let rich, !rich.rich.runs.contains(where: \.opensHeader) else { return nil }
         let runs = rich.rich.runs.filter { $0.link != nil }
         guard runs.count == 1, let run = runs.first else { return nil }
         let text = rich.string as NSString

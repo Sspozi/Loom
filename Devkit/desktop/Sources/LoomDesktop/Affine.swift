@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 struct Area {
     static let nowhere = Area(left: .infinity, top: .infinity, right: -.infinity, bottom: -.infinity)
@@ -53,6 +54,16 @@ struct Affine {
     var isMirrored: Bool { a * d < b * c }
     var magnitude: Double { abs(a * d - b * c).squareRoot() }
 
+    func line(_ x: Double, _ y: Double, width: Double, rise: Double) -> (x: Double, y: Double, scale: Double) {
+        let across = hypot(a, b), down = hypot(c, d)
+        guard isMirrored || abs(across - down) > 1e-9 * max(across, down) else {
+            let p = apply(x, y)
+            return (p.x, p.y, magnitude)
+        }
+        let scale = min(across, down), middle = apply(x + width / 2, y - rise)
+        return (middle.x - scale * width / 2, middle.y + scale * rise, scale)
+    }
+
     var inverse: Affine? {
         let k = a * d - b * c
         guard abs(k) > 1e-12 else { return nil }
@@ -73,4 +84,10 @@ struct Affine {
     }
 
     func bounds(_ r: CGRect) -> CGRect { area(r).rect }
+}
+
+extension Affine {
+    init(flat t: LoomTransform) {
+        self.init(a: Double(t.a), b: Double(t.b), c: Double(t.c), d: Double(t.d), tx: Double(t.tx), ty: Double(t.ty))
+    }
 }

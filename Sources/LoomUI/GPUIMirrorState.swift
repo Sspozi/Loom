@@ -71,79 +71,6 @@ final class GPUILayerStyle {
 }
 
 final class GPUILayerState {
-    struct Emitted {
-        var frame: UInt64
-        let opened: UInt64
-        var depth: Int
-        var items: Range<Int>
-        var natives: Range<Int>
-        var extent: CGRect
-        var isSnapped: Bool
-        var local: CGAffineTransform
-        var surface: CGAffineTransform
-        var clip: CGRect
-        var flipped: Bool
-        var unsupported: Int
-        var drawn: Int
-        var isEmpty: Bool { items.isEmpty && natives.isEmpty }
-        private var itemShift = 0
-        private var nativeShift = 0
-        private var move = CGPoint.zero
-        private let openedDepth: Int
-
-        init(frame: UInt64, opened: UInt64, depth: Int, items: Range<Int>, natives: Range<Int>, extent: CGRect, isSnapped: Bool, local: CGAffineTransform,
-             surface: CGAffineTransform, clip: CGRect, flipped: Bool, unsupported: Int, drawn: Int) {
-            self.frame = frame
-            self.opened = opened
-            self.depth = depth
-            openedDepth = depth
-            self.items = items
-            self.natives = natives
-            self.extent = extent
-            self.isSnapped = isSnapped
-            self.local = local
-            self.surface = surface
-            self.clip = clip
-            self.flipped = flipped
-            self.unsupported = unsupported
-            self.drawn = drawn
-        }
-
-        private mutating func shift(items count: Int, natives other: Int) {
-            items = items.lowerBound + count ..< items.upperBound + count
-            natives = natives.lowerBound + other ..< natives.upperBound + other
-            itemShift += count
-            nativeShift += other
-        }
-
-        mutating func reuse(in frame: UInt64, depth: Int, items first: Int, natives native: Int, local: CGAffineTransform, surface: CGAffineTransform, clip: CGRect, extent: CGRect) {
-            self.frame = frame
-            self.depth = depth
-            shift(items: first - items.lowerBound, natives: native - natives.lowerBound)
-            move.x += local.tx - self.local.tx
-            move.y += local.ty - self.local.ty
-            self.local = local
-            self.surface = surface
-            self.clip = clip
-            self.extent = extent
-        }
-
-        mutating func follow(_ parent: Emitted) {
-            guard frame == parent.opened else { return }
-            frame = parent.frame
-            shift(items: parent.itemShift, natives: parent.nativeShift)
-            let moves = depth == parent.openedDepth
-            depth += parent.depth - parent.openedDepth
-            guard moves else { return }
-            local.tx += parent.move.x
-            local.ty += parent.move.y
-            clip = clip.offsetBy(dx: parent.move.x, dy: parent.move.y)
-            extent = extent.offsetBy(dx: parent.move.x, dy: parent.move.y)
-            move.x += parent.move.x
-            move.y += parent.move.y
-        }
-    }
-
     private struct Clock {
         var epoch: Int
         var host: Double
@@ -163,7 +90,7 @@ final class GPUILayerState {
     var isRoot = false
     var checksBlend = true
     var checksOrder = true
-    var emitted: Emitted?
+    var emitted: GPUIEmission?
     var emittedOpacity: Float = 1
     var pushesTransform = false
     var shownImage: GPUIResource?

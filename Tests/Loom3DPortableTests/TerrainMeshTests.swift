@@ -1,5 +1,5 @@
 import XCTest
-import simd
+import LoomSIMD
 @testable import Loom3D
 import LoomCore
 

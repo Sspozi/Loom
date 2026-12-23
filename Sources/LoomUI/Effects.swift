@@ -128,18 +128,7 @@ public enum LoomEffects {
     }
 
     static func rotation3D(_ v: Value) -> CATransform3D? {
-        let angle = number(field(v, "value") ?? field(v, "angle") ?? v) ?? 0
-        guard angle != 0 else { return nil }
-        let axis = (field(v, "axis")?.text ?? "y").lowercased()
-        let perspective = number(field(v, "perspective")) ?? 500
-        var t = CATransform3DIdentity
-        if perspective > 0 { t.m34 = -1 / perspective }
-        let r = angle * .pi / 180
-        switch axis {
-        case "x": return CATransform3DRotate(t, r, 1, 0, 0)
-        case "z": return CATransform3DRotate(t, r, 0, 0, 1)
-        default: return CATransform3DRotate(t, r, 0, 1, 0)
-        }
+        LoomRotation3D(v).map { CATransform3D($0.transform) }
     }
 
     static func unitPoint(_ v: Value?) -> CGPoint? {

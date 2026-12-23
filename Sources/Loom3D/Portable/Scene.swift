@@ -1,7 +1,6 @@
 import Foundation
 import LoomSIMD
 import LoomCore
-import LoomUI
 import Loom3DPhysics
 
 public final class MeshEntry {
@@ -9,7 +8,7 @@ public final class MeshEntry {
     public private(set) var hi: F3
     public private(set) var triangles: Int
     var data: MeshData?
-    var gpu: GPUMesh?
+    var upload: ModelUpload3D?
 
     var terrainPage: MeshEntry?
     var vertexOffset: UInt32 = 0
@@ -38,9 +37,22 @@ public final class MeshEntry {
         hi = data.hi
         triangles = data.triangles
         self.data = data
-        gpu = nil
+        upload = nil
     }
 
+}
+
+protocol TerrainUpload3D: ModelUpload3D {
+    var vertexBytes: Int { get }
+}
+
+struct TerrainBaseVertices {
+    let upload: TerrainUpload3D
+    let offset: UInt32
+}
+
+protocol MaterialInputs3D: AnyObject {
+    func refresh()
 }
 
 public enum MeshLibrary {
@@ -312,7 +324,7 @@ public final class Scene3DModel {
     var batchIndex: [BatchKey: Int] = [:]
     var usesMaterialShaders = false
     var shaderLibrary: Int?
-    var materialTextures: [Value: LoomMaterialTextures] = [:]
+    var materialTextures: [Value: MaterialInputs3D] = [:]
     var scale: Float = 1
     var terrains: [Node3D] = []
     private var nodesWithoutTerrainChunks: [Node3D]?

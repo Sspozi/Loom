@@ -42,6 +42,34 @@ final class AnimationTests: XCTestCase {
     }
 
     #if !os(Android)
+    func testEffectKeyframesClampAndRespectReducedMotion() throws {
+        let stage = try box(#".shadow(radius: 3).keyframes(blur: [-10, 300], shadowOpacity: [0, 3], width: [40, -60], duration: 1, curve: "linear").scrub(by: 0.5)"#)
+        let sample = try stage.paint(2)
+        XCTAssertEqual(sample.look.blur, 100)
+        XCTAssertEqual(sample.look.shadowOpacity, 1)
+        XCTAssertEqual(sample.look.frame.width, 0)
+        XCTAssertNil(sample.wake)
+        stage.painter.reducesMotion = true
+        let reduced = try stage.paint(3)
+        XCTAssertNil(reduced.look.blur)
+        XCTAssertNil(reduced.look.shadowOpacity)
+        XCTAssertEqual(reduced.look.frame.width, 40)
+        XCTAssertNil(try box(".keyframes(shadowOpacity: [0, 1], duration: 1)").paint(2).wake)
+    }
+
+    func testSizeKeyframesKeepTheLeadingEdgeOrExplicitAnchor() throws {
+        for (anchor, dx, dy) in [("", 0.0, 0.0), (".anchor(.bottomTrailing)", 20.0, 10.0), (".anchor(.center)", 10.0, 5.0)] {
+            let stage = try Stage("ZStack(alignment: .topLeading) { Rect().frame(width: 80, height: 40)" + anchor + #".keyframes(width: [80, 40], height: [40, 20], duration: 1, curve: "linear").id("box") }.fillWidth().fillHeight()"#)
+            let first = try stage.paint(2)
+            XCTAssertNotNil(first.wake)
+            let middle = try stage.paint(2.5).look.frame
+            XCTAssertEqual(middle, CGRect(x: first.look.frame.minX + dx, y: first.look.frame.minY + dy, width: 60, height: 30))
+            let end = try stage.paint(3.1)
+            XCTAssertNil(end.wake)
+            XCTAssertEqual(end.look.frame, first.look.frame)
+        }
+    }
+
     func testOnlyConicGradientsScheduleAngleKeyframes() throws {
         let frames = ".keyframes(startAngle: [0, 3], duration: 1)"
         let stage = try box(##".gradient(type: "conic", colors: ["#ffffff", "#000000"])"## + frames)

@@ -43,6 +43,7 @@ final class Look {
     let guarded: Bool
     let bounded: Bool
     let blend: Blend?
+    let oneSided: Bool
     let opacity: Double
     let padding: Insets
     let blur: Double
@@ -69,11 +70,12 @@ final class Look {
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
         guarded = s.preventsCapture
+        oneSided = s.hidesBackface
         opacity = Self.opacity(e)
         padding = s.padding
         blur = min(200, max(0, Double(s.blur)))
         surface = Self.surface(e, palette)
-        posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0
+        posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
         rounded = s.cornerRadius != 0 || s.corners != .null
     }
 

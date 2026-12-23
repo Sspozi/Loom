@@ -19,6 +19,13 @@ final class BlurTests: XCTestCase {
         return try Data(contentsOf: picture)
     }
 
+    func testBlurKeyframesMatchStaticPicturesAndGroups() throws {
+        let frames = #".keyframes(blur: [0, 16], duration: 1, curve: "linear").scrub(by: 0.5)"#
+        XCTAssertEqual(try shot(frames), try shot(".blur(8)"))
+        XCTAssertEqual(try shot("", around: frames), try shot("", around: ".blur(8)"))
+        XCTAssertEqual(try shot(".blur(8)" + frames + ".scrub(by: 0)"), try shot(""))
+    }
+
     func testABlurredPictureIsSoft() throws {
         let sharp = try shot(""), soft = try shot(".blur(8)")
         XCTAssertNotEqual(sharp, try shot(".hidden(true)"))

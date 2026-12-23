@@ -31,7 +31,7 @@ pub struct LoomDisplay {
 
 fn path(device: &str) -> String {
     EnumDisplayDevices(Some(device), Some(co::EDD::GET_DEVICE_INTERFACE_NAME))
-        .filter_map(Result::ok)
+        .map_while(Result::ok)
         .map(|monitor| monitor.DeviceID())
         .find(|path| !path.is_empty())
         .unwrap_or_else(|| device.to_owned())
@@ -120,6 +120,18 @@ pub fn loom_displays_list(display: extern "C" fn(char_p::Raw, LoomDisplay)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{sync::mpsc, thread};
+    use winsafe::SetLastError;
+
+    #[test]
+    fn a_device_without_monitors_is_named_after_an_unrelated_error() {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            SetLastError(co::ERROR::ACCESS_DENIED);
+            sender.send(path("no such display")).unwrap();
+        });
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)).as_deref(), Ok("no such display"));
+    }
 
     #[test]
     fn the_session_has_one_primary_display_with_usable_values() {

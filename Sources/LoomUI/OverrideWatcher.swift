@@ -41,7 +41,7 @@ public final class LoomOverrideWatcher {
     private var source: DispatchSourceFileSystemObject?
     private var fileSources: [String: (inode: UInt64, source: DispatchSourceFileSystemObject)] = [:]
     private var pending: DispatchWorkItem?
-    private var snapshot: [String: Data] = [:]
+    private var snapshot = LoomOverrideSnapshotTracker()
     private var warm: ((String) -> Void)?
     private var scanCount = 0
 
@@ -75,7 +75,7 @@ public final class LoomOverrideWatcher {
             self.source = source
             source.resume()
             let changed = scan()
-            for id in changed where id != "components" { warm(id) }
+            for id in LoomOverrideSnapshotTracker.warmIDs(changed) { warm(id) }
             deliver(changed)
         }
     }
@@ -114,12 +114,12 @@ public final class LoomOverrideWatcher {
         return Set(subscriptions.values.map { $0.id })
     }
 
-    private var revision = 0
+    private var revision = LoomOverrideRevisionTracker()
 
     public func reloadAll() {
         precondition(Thread.isMainThread)
         lock.lock()
-        revision &+= 1
+        revision.reload()
         let targets = Array(subscriptions.values)
         lock.unlock()
         for target in targets { target.handler() }
@@ -130,11 +130,11 @@ public final class LoomOverrideWatcher {
             guard let self else { return }
             if Thread.isMainThread { return apply(prepare()) }
             lock.lock()
-            let version = revision
+            let version = revision.current
             lock.unlock()
             let result = prepare()
             DispatchQueue.main.async { [weak self] in
-                if self?.revision == version { apply(result) }
+                if self?.revision.isLatest(version) == true { apply(result) }
             }
         }
     }
@@ -190,11 +190,7 @@ public final class LoomOverrideWatcher {
                 next[name] = data
             }
         }
-        var changed = Set<String>()
-        for name in Set(next.keys).union(snapshot.keys) where next[name] != snapshot[name] {
-            if let id = LoomOverrideWatcher.screenId(ofFile: name) { changed.insert(id) }
-        }
-        snapshot = next
+        let changed = snapshot.changed(next: next)
         if source != nil { watchFiles(Set(next.keys)) }
         return changed
     }

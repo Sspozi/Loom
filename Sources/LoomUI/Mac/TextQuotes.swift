@@ -20,10 +20,10 @@ struct TextQuote {
 }
 
 extension TextSystem {
-    static let quoteRadius: CGFloat = 3
-    static let quoteBar: CGFloat = 3
-    static let quoteHeaderBar: CGFloat = 22
-    static let quoteHeaderInset: CGFloat = 8
+    static let quoteRadius = TextQuoteMetrics.radius
+    static let quoteBar = TextQuoteMetrics.bar
+    static let quoteHeaderBar = TextQuoteMetrics.headerBar
+    static let quoteHeaderInset = TextQuoteMetrics.headerInset
 
     static func quotedLines(_ breaker: LoomTypesetter.Breaker, text: NSAttributedString, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) {
         let headers = quoteHeaderLines(quotes, font: font, theme: theme)
@@ -76,12 +76,11 @@ extension TextBox {
                 ctx.setFillColor(q.color.copy(alpha: q.color.alpha * 0.2) ?? q.color)
                 ctx.addPath(path)
                 ctx.fillPath()
-                line.draw(in: ctx, at: CGPoint(x: bar.minX + TextSystem.quoteHeaderInset, y: bar.minY + floor((bar.height - q.headerHeight) / 2) - 1 + ceil(q.headerAscent)))
+                line.draw(in: ctx, at: CGPoint(x: bar.minX + TextSystem.quoteHeaderInset, y: bar.minY + TextQuoteMetrics.headerBaseline(ascent: q.headerAscent, height: q.headerHeight)))
             }
             if let icon = q.icon {
                 let size = CGSize(width: CGFloat(icon.width) / imageScale, height: CGFloat(icon.height) / imageScale)
-                let rect = q.headerFrame.map { bar in CGRect(origin: CGPoint(x: bar.maxX - 3 - size.width, y: bar.minY + (bar.height - size.height) / 2), size: size) }
-                    ?? CGRect(origin: CGPoint(x: frame.maxX - 4 - size.width, y: frame.minY + 4), size: size)
+                let rect = TextQuoteMetrics.icon(size, in: frame, hasHeader: q.header != nil)
                 ctx.saveGState()
                 ctx.translateBy(x: rect.midX, y: rect.midY)
                 ctx.scaleBy(x: 1, y: -1)
@@ -112,9 +111,7 @@ public extension LoomHostTextLayout {
             ctx.fill(bar)
             return
         }
-        let monochrome = abs(secondary.alpha - 0.2) < 0.001
-        let dashHeight: CGFloat = tertiary != nil ? 6 : 9
-        let dashOffset: CGFloat = tertiary != nil ? (monochrome ? -2 : 0) : (monochrome ? -4 : 5)
+        let stripes = TextQuoteStripes(secondaryAlpha: secondary.alpha, hasTertiary: tertiary != nil), monochrome = stripes.isMonochrome
         if monochrome {
             ctx.setFillColor(tint.copy(alpha: tint.alpha * 0.2) ?? tint)
             ctx.fill(bar)
@@ -124,29 +121,20 @@ public extension LoomHostTextLayout {
             ctx.fill(bar)
             ctx.setFillColor(secondary)
         }
-        func dashes() {
-            ctx.translateBy(x: frame.minX, y: frame.minY + dashOffset)
-            var offset: CGFloat = 0
-            while offset < frame.height {
-                ctx.move(to: CGPoint(x: 0, y: 3))
-                ctx.addLine(to: CGPoint(x: lineWidth, y: 0))
-                ctx.addLine(to: CGPoint(x: lineWidth, y: dashHeight))
-                ctx.addLine(to: CGPoint(x: 0, y: dashHeight + 3))
+        func dashes(isTertiary: Bool) {
+            for top in stripes.tops(in: bar, isTertiary: isTertiary) {
+                ctx.move(to: CGPoint(x: bar.minX, y: top + TextQuoteStripes.slant))
+                ctx.addLine(to: CGPoint(x: bar.maxX, y: top))
+                ctx.addLine(to: CGPoint(x: bar.maxX, y: top + stripes.height))
+                ctx.addLine(to: CGPoint(x: bar.minX, y: top + stripes.height + TextQuoteStripes.slant))
                 ctx.closePath()
                 ctx.fillPath()
-                ctx.translateBy(x: 0, y: 18)
-                offset += 18
             }
         }
-        ctx.saveGState()
-        dashes()
-        ctx.restoreGState()
+        dashes(isTertiary: false)
         if let tertiary {
-            ctx.saveGState()
-            ctx.translateBy(x: 0, y: dashHeight)
             ctx.setFillColor(monochrome ? (tint.copy(alpha: 0.4) ?? tint) : tertiary)
-            dashes()
-            ctx.restoreGState()
+            dashes(isTertiary: true)
         }
     }
 }

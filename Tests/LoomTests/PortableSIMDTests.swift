@@ -52,6 +52,18 @@ final class PortableSIMDTests: XCTestCase {
         XCTAssertEqual(scalars(small.transpose.columns), [1, 4, 7, 2, 5, 8, 3, 6, 9])
     }
 
+    func testTransposeEqualityAndRotationMatrix() {
+        let matrix = Matrix4(columns: (SIMD4(1, 2, 3, 4), SIMD4(5, 6, 7, 8), SIMD4(9, 10, 11, 12), SIMD4(13, 14, 15, 16)))
+        XCTAssertEqual(matrix.transpose[1], SIMD4(2, 6, 10, 14))
+        XCTAssertTrue(LoomPortableSIMD.simd_equal(matrix.transpose.transpose, matrix))
+        XCTAssertFalse(LoomPortableSIMD.simd_equal(matrix.transpose, matrix))
+        let turn = Matrix4(Quaternion(angle: .pi / 2, axis: SIMD3(0, 0, 1)))
+        assertClose(scalars(turn * SIMD4(1, 0, 0, 1)), [0, 1, 0, 1])
+        let quarter = Quaternion(angle: .pi / 2, axis: SIMD3(0, 0, 1))
+        XCTAssertEqual(quarter.axis, SIMD3(0, 0, 1))
+        XCTAssertEqual(LoomPortableSIMD.simd_act(quarter, SIMD3(1, 2, 3)), quarter.act(SIMD3(1, 2, 3)))
+    }
+
     func testInertiaMatrixProducts() {
         let m = Matrix3(rows: [SIMD3(1, 2, 3), SIMD3(0, 4, 5), SIMD3(0, 0, 6)])
         XCTAssertEqual(m[1], SIMD3(2, 4, 0))
@@ -197,6 +209,7 @@ final class PortableSIMDTests: XCTestCase {
         checkInverses(scalars(portable.inverse.columns), scalars(apple.inverse.columns), size: size, line: line)
         assertClose(scalars((portable * Matrix4(columns: other)).columns), scalars((apple * simd.simd_float4x4(columns: other)).columns), 1e-6 * size * largest(scalars(other)), line: line)
         XCTAssertEqual((0..<4).map { portable[$0] }, (0..<4).map { apple[$0] }, line: line)
+        XCTAssertEqual(scalars(portable.transpose.columns), scalars(apple.transpose.columns), line: line)
     }
 
     private func checkInverses(_ portable: [Float], _ apple: [Float], size: Float, line: UInt) {
@@ -240,6 +253,7 @@ final class PortableSIMDTests: XCTestCase {
             let unit = simd.simd_normalize(from)
             let apple = simd.simd_float3x3(simd.simd_quatf(vector: unit)), portable = Matrix3(Quaternion(vector: unit))
             assertClose(scalars(portable.columns), scalars(apple.columns))
+            assertClose(scalars(Matrix4(Quaternion(vector: unit)).columns), scalars(simd.simd_float4x4(simd.simd_quatf(vector: unit)).columns))
             assertClose(scalars(Quaternion(portable).vector), scalars(simd.simd_quatf(apple).vector), 2e-6)
         }
     }

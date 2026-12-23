@@ -7,8 +7,7 @@ final class LoomSpriteView: SKView {
     private var emitterNode: SKEmitterNode?
     private var fieldNode: SKFieldNode?
     private var origin = CGPoint(x: 0.5, y: 0.5)
-    private var birthRate: CGFloat = 0
-    private var playing = true
+    private var playback = LoomSpritePlayback()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -59,7 +58,8 @@ final class LoomSpriteView: SKView {
         let ramp = LoomSurfaceValues.field(v, "colors")?.asList ?? []
         let tint = LoomSurfaceValues.field(v, "color").flatMap { ColorRef($0) } ?? e.style.foreground
         let refs: [ColorRef?] = ramp.isEmpty ? [tint] : ramp.map { ColorRef($0) }
-        let colors = e.style.image.hasSuffix(".sks") ? "" : String(describing: refs.map { theme.color($0, default: "white").components ?? [] })
+        let archived = e.style.image.hasSuffix(".sks")
+        let colors = archived ? "" : String(describing: refs.map { theme.color($0, default: "white").components ?? [] })
         let signature: Value = .list([LoomSurfaceValues.unplaced(v), .string(e.style.image), .bool(theme.isDark), .string(colors)])
         if signature != self.signature {
             self.signature = signature
@@ -67,19 +67,17 @@ final class LoomSpriteView: SKView {
         }
         origin = CGPoint(x: LoomSurfaceValues.number(v, "x", default: 0.5), y: LoomSurfaceValues.number(v, "y", default: 0.5))
         place()
-        let playing = LoomSurfaceValues.field(v, "playing")?.isTruthy ?? true
-        guard let emitter = emitterNode, playing != self.playing else { return }
-        self.playing = playing
-        if playing && emitter.numParticlesToEmit > 0 && (LoomSurfaceValues.number(v, "count", default: 0) > 0 || e.style.image.hasSuffix(".sks")) {
-            emitter.resetSimulation()
-        }
-        emitter.particleBirthRate = playing ? birthRate : 0
+        guard let emitter = emitterNode,
+              let change = playback.update(v, particleCount: emitter.numParticlesToEmit, archived: archived)
+        else { return }
+        if change.reset { emitter.resetSimulation() }
+        emitter.particleBirthRate = change.birthRate
     }
 
     private func build(_ e: Element, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) {
         emitterNode = nil
         fieldNode = nil
-        playing = true
+        playback = LoomSpritePlayback()
         let scene = SKScene(size: bounds.size)
         scene.backgroundColor = .clear
         scene.scaleMode = .resizeFill
@@ -89,7 +87,7 @@ final class LoomSpriteView: SKView {
             return
         }
         emitterNode = emitter
-        birthRate = emitter.particleBirthRate
+        playback.birthRate = emitter.particleBirthRate
         emitter.targetNode = scene
         scene.addChild(emitter)
         if let field = LoomSpriteView.field(e.style.particles) {
@@ -168,19 +166,17 @@ final class LoomSpriteView: SKView {
     }
 
     static func field(_ v: Value) -> SKFieldNode? {
-        guard let kind = LoomSurfaceValues.field(v, "field")?.text else { return nil }
-        let strength = Float(LoomSurfaceValues.number(v, "strength", default: 1))
+        guard let plan = LoomSpriteFieldPlan(v) else { return nil }
         let node: SKFieldNode
-        switch kind {
-        case "vortex": node = SKFieldNode.vortexField()
-        case "noise": node = SKFieldNode.noiseField(withSmoothness: 0.5, animationSpeed: 1)
-        case "turbulence": node = SKFieldNode.turbulenceField(withSmoothness: 0.5, animationSpeed: 1)
-        case "radialGravity": node = SKFieldNode.radialGravityField()
-        case "drag": node = SKFieldNode.dragField()
-        case "gravity": node = SKFieldNode.linearGravityField(withVector: vector_float3(0, -9.8, 0))
-        default: return nil
+        switch plan.kind {
+        case .vortex: node = SKFieldNode.vortexField()
+        case .noise: node = SKFieldNode.noiseField(withSmoothness: 0.5, animationSpeed: 1)
+        case .turbulence: node = SKFieldNode.turbulenceField(withSmoothness: 0.5, animationSpeed: 1)
+        case .radialGravity: node = SKFieldNode.radialGravityField()
+        case .drag: node = SKFieldNode.dragField()
+        case .gravity: node = SKFieldNode.linearGravityField(withVector: vector_float3(0, -9.8, 0))
         }
-        node.strength = min(max(strength, -100), 100)
+        node.strength = plan.strength
         return node
     }
 

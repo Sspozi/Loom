@@ -1211,7 +1211,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return true
     }
 
-    func r3(_ v: Float) -> Value { .double((Double(v) * 1000).rounded() / 1000) }
+    func r3(_ v: Float) -> Value { Scene3DModel.rounded(v) }
 
     static func keyName(_ event: LoomInputEvent) -> String {
         LoomPlugins.keyName(event)

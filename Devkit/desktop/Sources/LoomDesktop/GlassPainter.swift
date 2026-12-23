@@ -126,6 +126,7 @@ extension Painter {
                 }
                 let shown = animated(child)
                 guard shown?.opacity ?? Double(s.opacity) > 0.999 else { continue }
+                if s.hidesBackface && (shown?.turn ?? Turn(child)).facesAway || cubes.rest(child) != nil { continue }
                 let frame = shown?.frame ?? child.frame, bounds = CGRect(origin: .zero, size: frame.size)
                 var resting = Affine.translation(Double(swipes.offset(child)), 0).then(shown?.turn.pose(frame) ?? Self.pose(child)).then(t), factor = factor
                 if let press = presses.current(child, at: time) {

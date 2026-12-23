@@ -8,6 +8,7 @@ public protocol LoomFlowLine {
 public protocol LoomFlowBreaking {
     associatedtype Line: LoomFlowLine
     var length: Int { get }
+    func suggestedCount(at start: Int, width: CGFloat) -> Int
     func count(at start: Int, width: CGFloat) -> Int
     func line(at start: Int, count: Int) -> Line
     func rest(at start: Int) -> Line

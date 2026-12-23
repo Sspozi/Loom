@@ -22,18 +22,39 @@ struct OutdatedRows {
 
     func indices(in list: Element) -> [Int] {
         guard viewport > 0 else { return [] }
-        let rows = list.children.compactMap { row in
-            row.locals.last?.asInt.map { (index: $0, element: row, before: Self.placed(row), now: Self.offset(of: $0, in: list)) }
-        }
-        let anchor = rows.filter { $0.before.map { $0.upperBound > top && $0.lowerBound < top + viewport } ?? false }
-            .min { ($0.before?.lowerBound ?? 0) < ($1.before?.lowerBound ?? 0) }
-        let shift = anchor.map { $0.now - ($0.before?.lowerBound ?? $0.now) } ?? 0
-        let far = rows.filter { row in
-            !isNear(row.now...row.now) && !isNear(row.now - shift...row.now - shift) && !(row.before.map(isNear) ?? false)
+        let offsets = list.rowOffsets
+        let laidOut = list.offsetsLaidOut && offsets.count == list.rowCount
+        let estimate = list.rowHeightEstimate
+        var anchorTop = CGFloat.infinity
+        var shift: CGFloat = 0
+        var far: [(index: Int, element: Element, offset: CGFloat)] = []
+        for row in list.children {
+            guard let index = row.locals.last?.asInt else { continue }
+            let offset = laidOut && offsets.indices.contains(index) ? offsets[index] : CGFloat(index) * estimate
+            if let before = Self.placed(row) {
+                if before.upperBound > top, before.lowerBound < top + viewport, before.lowerBound < anchorTop {
+                    anchorTop = before.lowerBound
+                    shift = offset - anchorTop
+                }
+                if isNear(before) { continue }
+            }
+            if !isNear(offset...offset) {
+                far.append((index, row, offset))
+            }
         }
         guard far.count >= Self.minimum else { return [] }
-        let outdated = far.filter { Self.isPlain($0.element) && !isHeld($0.element) && hasOutdatedText($0.element) }
-        return outdated.count >= Self.minimum ? outdated.map(\.index) : []
+        if shift != 0 {
+            far.removeAll { row in
+                let position = row.offset - shift
+                return isNear(position...position)
+            }
+            guard far.count >= Self.minimum else { return [] }
+        }
+        var outdated: [Int] = []
+        for row in far where Self.isPlain(row.element) && !isHeld(row.element) && hasOutdatedText(row.element) {
+            outdated.append(row.index)
+        }
+        return outdated.count >= Self.minimum ? outdated : []
     }
 
     private func isNear(_ span: ClosedRange<CGFloat>) -> Bool {
@@ -46,13 +67,15 @@ struct OutdatedRows {
     }
 
     private static func placed(_ row: Element) -> ClosedRange<CGFloat>? {
-        guard let frame = row.layoutChildren.first?.frame, frame.height > 0 else { return nil }
-        return frame.minY...frame.maxY
-    }
-
-    private static func offset(of index: Int, in list: Element) -> CGFloat {
-        let offsets = list.rowOffsets
-        return list.offsetsLaidOut && offsets.count == list.rowCount && index < offsets.count ? offsets[index] : CGFloat(index) * list.rowHeightEstimate
+        var top = CGFloat.infinity
+        var bottom = -CGFloat.infinity
+        for child in row.layoutChildren {
+            let frame = child.frame
+            guard frame.height > 0 else { continue }
+            top = min(top, frame.minY)
+            bottom = max(bottom, frame.maxY)
+        }
+        return top < bottom ? top...bottom : nil
     }
 
     static func isPlain(_ element: Element) -> Bool {

@@ -2,6 +2,7 @@ import Foundation
 
 extension simd_quatf {
     public var angle: Float { 2 * Foundation.atan2f(simd_length(imag), real) }
+    public var axis: SIMD3<Float> { simd_normalize(imag) }
 
     public init(from: SIMD3<Float>, to: SIMD3<Float>) {
         let middle = from + to
@@ -45,6 +46,8 @@ extension simd_quatf {
         }
     }
 }
+
+@inlinable public func simd_act(_ q: simd_quatf, _ v: SIMD3<Float>) -> SIMD3<Float> { q.act(v) }
 
 @inlinable public func simd_normalize(_ q: simd_quatf) -> simd_quatf {
     simd_quatf(vector: simd_normalize(q.vector))

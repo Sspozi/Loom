@@ -5,28 +5,18 @@ import LoomCore
 extension LoomSoftwarePasses {
     static let queue = DispatchQueue(label: "loom.shader.software", qos: .userInitiated)
 
-    static func accepts(_ value: Value, name: String) -> Bool {
-        guard name == "identity", case let .record(fields) = value else { return false }
-        guard fields["textures"] == nil || fields["textures"] == .null,
-              fields["instances"] == nil || fields["instances"] == .null,
-              fields["fill"]?.isTruthy != true, fields["animated"]?.isTruthy != true,
-              case let .list(passes)? = fields["passes"], !passes.isEmpty else { return false }
-        return passes.allSatisfy { pass in
-            guard case let .record(pass) = pass else { return false }
-            return pass["blur"] != nil && pass["shader"] == nil
-        }
-    }
+    static func accepts(_ value: Value, name: String) -> Bool { LoomSoftwarePassPolicy.accepts(value, name: name) }
 
-    static func supports(name: String, passes: [LoomShaderPass]) -> Bool {
-        name == "identity" && !passes.isEmpty && passes.allSatisfy { $0.name == nil }
-    }
+    static func supports(name: String, passes: [LoomShaderPass]) -> Bool { LoomSoftwarePassPolicy.supports(name: name, passes: passes) }
 
     static func bitmap(_ image: CGImage) -> Bitmap? {
         let width = image.width, height = image.height
-        guard width > 0, height > 0, width <= maxPixels / height else { return nil }
+        guard LoomSoftwarePassPolicy.acceptsPixels(width: width, height: height, maxPixels: maxPixels) else { return nil }
         let rowBytes = width * 4
-        let readable = image.bitsPerComponent == 8 && image.bitsPerPixel == 32 && image.bytesPerRow >= rowBytes
-            && image.alphaInfo == .premultipliedLast && image.bitmapInfo.intersection(.byteOrderMask).isEmpty
+        let readable = LoomSoftwarePassPolicy.isReadableRGBA32(bitsPerComponent: image.bitsPerComponent, bitsPerPixel: image.bitsPerPixel,
+                                                             bytesPerRow: image.bytesPerRow, width: width,
+                                                             isPremultipliedLast: image.alphaInfo == .premultipliedLast,
+                                                             isDefaultByteOrder: image.bitmapInfo.intersection(.byteOrderMask).isEmpty)
         let source: CGImage
         if readable {
             source = image
@@ -50,10 +40,16 @@ extension LoomSoftwarePasses {
     }
 
     static func apply(_ passes: [LoomShaderPass], to image: CGImage, size: CGSize, scale: CGFloat) -> CGImage? {
-        let largest = passes.map { max($0.radius, $0.radiusY) }.max() ?? 0
+        let largest = LoomSoftwarePassPolicy.largestRadius(passes)
         let factor = downscaleFactor(largestRadius: largest, width: image.width, height: image.height, scale: scale)
-        guard let reduced = factor == 1 ? image : downscale(image, width: image.width / factor, height: image.height / factor),
-              var bitmap = bitmap(reduced) else { return nil }
+        let reduced: CGImage
+        if let target = LoomSoftwarePassPolicy.downscaleTarget(width: image.width, height: image.height, factor: factor) {
+            guard let downscaled = downscale(image, width: target.width, height: target.height) else { return nil }
+            reduced = downscaled
+        } else {
+            reduced = image
+        }
+        guard var bitmap = bitmap(reduced) else { return nil }
         for pass in passes {
             guard pass.name == nil else { return nil }
             blur(&bitmap, pass: pass, size: size, scale: scale)
@@ -74,23 +70,5 @@ extension LoomSoftwarePasses {
         let within = LoomShaderChainPlan.normalizedWithin(pass.within, size: size)
         blur(&bitmap, radius: pass.radius, radiusY: pass.radiusY, within: within, extendsEdges: pass.extendsEdges,
              linearLight: pass.linearLight, size: size, scale: scale)
-    }
-}
-
-final class LoomSoftwarePassWork {
-    private let lock = NSLock()
-    private var latest = 0
-
-    func next() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        latest += 1
-        return latest
-    }
-
-    func isLatest(_ generation: Int) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return latest == generation
     }
 }

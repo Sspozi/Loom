@@ -90,6 +90,11 @@ public struct simd_float4x4: Equatable, Sendable {
         self.columns = columns
     }
 
+    public init(_ quaternion: simd_quatf) {
+        let (a, b, c) = simd_float3x3(quaternion).columns
+        columns = (SIMD4(a, 0), SIMD4(b, 0), SIMD4(c, 0), SIMD4(0, 0, 0, 1))
+    }
+
     @inlinable public init(diagonal: SIMD4<Float>) {
         columns = (SIMD4(diagonal.x, 0, 0, 0), SIMD4(0, diagonal.y, 0, 0), SIMD4(0, 0, diagonal.z, 0), SIMD4(0, 0, 0, diagonal.w))
     }
@@ -132,6 +137,11 @@ public struct simd_float4x4: Equatable, Sendable {
         return simd_float4x4(columns: (column0 * scale, column1 * scale, column2 * scale, column3 * scale))
     }
 
+    public var transpose: simd_float4x4 {
+        let (a, b, c, d) = columns
+        return simd_float4x4(columns: (SIMD4(a.x, b.x, c.x, d.x), SIMD4(a.y, b.y, c.y, d.y), SIMD4(a.z, b.z, c.z, d.z), SIMD4(a.w, b.w, c.w, d.w)))
+    }
+
     @inlinable public static func == (left: simd_float4x4, right: simd_float4x4) -> Bool {
         left.columns == right.columns
     }
@@ -167,6 +177,8 @@ public struct simd_float4x4: Equatable, Sendable {
 }
 
 public let matrix_identity_float4x4 = simd_float4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1)))
+
+@inlinable public func simd_equal(_ a: simd_float4x4, _ b: simd_float4x4) -> Bool { a == b }
 
 public func simd_determinant(_ matrix: simd_float3x3) -> Float {
     simd_dot(matrix.columns.0, simd_cross(matrix.columns.1, matrix.columns.2))

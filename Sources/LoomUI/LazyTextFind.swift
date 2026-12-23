@@ -90,7 +90,7 @@ public final class LoomLazyTextSearch {
                 continue
             }
             let root = projected.runtime.root!
-            guard supports(root) else { buffer.markOmitted(); continue }
+            guard LoomLazyTextFindSupport.supports(root, hasImage: { projection.image?($0) != nil }, isHostText: { LoomHostText.id($0) != nil }) else { buffer.markOmitted(); continue }
             var projectionTheme = view.theme
             projectionTheme.images = projection.image
             projectionTheme.prefetchImages = nil
@@ -201,36 +201,6 @@ public final class LoomLazyTextSearch {
             return false
         }
         return true
-    }
-
-    private func supports(_ root: Element) -> Bool {
-        var count = 0
-        func visit(_ element: Element) -> Bool {
-            count += 1
-            guard count <= LoomLazyTextFindSupport.maxSupportedNodes else { return false }
-            let style = element.style
-            guard LoomLazyTextFindSupport.supportsKind(
-                element.kind,
-                isPager: style.pager,
-                width: style.width.map { Double($0) },
-                height: style.height.map { Double($0) }
-            ) else { return false }
-            guard LoomLazyTextFindSupport.supportsStyle(
-                secretTextEmpty: style.secretText.isEmpty,
-                counterEmpty: style.counter.isEmpty,
-                rollIsNull: style.roll == .null,
-                hasNonShapeEffects: style.hasNonShapeEffects,
-                hasKeyframes: style.keyframes != nil,
-                aboveNatives: style.aboveNatives,
-                belowNatives: style.belowNatives
-            ) else { return false }
-            if element.kind == .text, !style.spans.isNull {
-                let spans = LoomSpans.parse(style.spans)
-                guard spans.runs.allSatisfy({ $0.image == nil || projection.image?($0.image!) != nil }), LoomHostText.id(style.spans) == nil else { return false }
-            }
-            return element.children.allSatisfy(visit)
-        }
-        return visit(root)
     }
 
     private func copyReveals(from live: Element, to projected: Element) {
