@@ -113,6 +113,12 @@ bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float
 bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomPixels;
 bool loom_pattern_paint(uint32_t id, uint32_t mode, bool linear, float x, float y, float w, float h, float tx, float ty, float tw, float th, uint32_t columns, float tl, float tr, float br, float bl, float opacity);
+typedef struct { float blur, saturation, brightness, edge, opacity; uint32_t tone, darken, tint; } LoomBackdrop;
+typedef struct { const float *_Nonnull data; size_t length; } LoomLevels;
+bool loom_backdrop(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, LoomLevels levels);
+static inline bool loom_backdrop_paint(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, const float *_Nonnull levels, size_t count) {
+    return loom_backdrop(x, y, w, h, tl, tr, br, bl, look, (LoomLevels){levels, count});
+}
 void loom_blur_begin(void);
 bool loom_blur_end(float sigma);
 bool loom_pixels_paint(LoomPixels bgra, uint32_t width, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity);

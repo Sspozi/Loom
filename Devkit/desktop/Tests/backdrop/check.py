@@ -33,9 +33,9 @@ def main(app):
             sys.exit("Missing menu backdrop")
         if render("outline", outline='.backdrop(material: "variableBlur", tint: "#5d8ce8")') != clear:
             sys.exit("Unsupported variable blur tinted the path")
-        for fade in ("top", "bottom"):
-            if render(fade, f'.backdrop(material: "variableBlur", blur: 1, fade: "{fade}", edgeSize: 40)') != clear:
-                sys.exit(f"Unsupported variable blur changed the {fade} edge")
+        edges = [render(fade, f'.backdrop(material: "variableBlur", blur: 4, fade: "{fade}", edgeSize: 40)') for fade in ("top", "bottom")]
+        if edges != [clear, clear] and (clear in edges or edges[0] == edges[1]):
+            sys.exit("A variable blur did not follow its edge")
 
 
 if __name__ == "__main__":

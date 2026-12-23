@@ -504,8 +504,9 @@ final class Painter {
         if baked {
             if let ink, stencil == nil { c.fill(bounds, radii, ink) }
             BakedGlass(backdrop, palette, corner: Double(s.cornerRadius), size: bounds.size).paint(c, bounds)
-        } else if backdrop != .null, isFlat {
-            surface(backdrop, c, bounds, radii)
+        } else if s.backdrop != .null, isFlat {
+            let blurred = Backdrop(s.backdrop, palette).map { c.backdrop($0, bounds, radii) } ?? false
+            if !blurred, backdrop != .null { surface(backdrop, c, bounds, radii) }
         }
         if let ink, let mask = s.mask.fields, let id = stencil {
             let scale = max(1, mask["assetScale"]?.asDouble ?? 1)

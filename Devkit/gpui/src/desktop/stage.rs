@@ -2,6 +2,7 @@ mod conic;
 mod soft;
 
 use super::{
+    backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern},
     glass::{Glass, loom_glass_supported},
     media, shader, text,
@@ -57,6 +58,7 @@ enum Shape {
     Glass(Glass),
     Blend(Blend, Bounds<Pixels>, Corners<Pixels>, Fill),
     Pattern(Box<Pattern>),
+    Backdrop(Box<Backdrop>),
 }
 
 #[derive(Clone)]
@@ -588,6 +590,7 @@ impl Shape {
             Shape::Image(draw) => draw.paint(window),
             Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
             Shape::Pattern(pattern) => pattern.paint(window),
+            Shape::Backdrop(backdrop) => backdrop.paint(window),
             Shape::Blend(blend, bounds, radii, fill) => {
                 let bounds = keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
@@ -627,6 +630,10 @@ fn stage<T>(f: impl FnOnce(&mut Stage) -> T) -> T {
 
 pub fn image(draw: media::Draw) {
     stage(|s| s.push(Some(draw.bounds), Shape::Image(draw)));
+}
+
+pub fn backdrop(backdrop: Backdrop) {
+    stage(|s| s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop))));
 }
 
 pub fn pattern(pattern: Pattern) {

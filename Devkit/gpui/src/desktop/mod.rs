@@ -11,6 +11,7 @@ mod clipboard;
 mod dialogs;
 #[cfg(target_os = "windows")]
 mod displays;
+mod backdrop;
 mod blend;
 mod drops;
 #[cfg(any(target_os = "windows", test))]

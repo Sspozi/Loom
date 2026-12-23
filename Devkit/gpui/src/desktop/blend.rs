@@ -72,7 +72,7 @@ impl Pattern {
     }
 }
 
-fn area(bounds: Bounds<Pixels>, scale: f32) -> Option<Bounds<ScaledPixels>> {
+pub fn area(bounds: Bounds<Pixels>, scale: f32) -> Option<Bounds<ScaledPixels>> {
     let edge = |v: Pixels| ScaledPixels::from(super::stage::snapped(v, scale));
     let area = Bounds::from_corners(
         gpui::point(edge(bounds.left()), edge(bounds.top())),
@@ -170,9 +170,63 @@ impl Blend {
 }
 
 #[cfg(all(test, feature = "capture"))]
-mod tests {
-    use super::super::stage::{loom_blend, loom_gradient, loom_gradient_stop, loom_quad};
+pub mod capture {
+    use super::super::stage::loom_quad;
     use std::{cell::Cell, ffi::CString};
+
+    thread_local! {
+        static DRAW: Cell<fn()> = const { Cell::new(|| {}) };
+    }
+
+    extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {
+        DRAW.get()();
+    }
+    extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn key(_: u32, _: u32, _: u32) {}
+    extern "C" fn step(_: u32) -> bool {
+        false
+    }
+
+    pub fn shot(name: &str, side: f32, draw: fn()) -> image::RgbaImage {
+        let _guard = crate::desktop::media::tests::exclusive();
+        DRAW.set(draw);
+        let file = format!("loom-blend-{name}-{}.png", std::process::id());
+        let path = std::env::temp_dir().join(file);
+        let target = CString::new(path.to_str().unwrap()).unwrap();
+        assert!(crate::desktop::window::loom_host_capture(
+            target.as_c_str().into(),
+            side,
+            side,
+            2.,
+            frame,
+            mouse,
+            scroll,
+            key,
+            step,
+        ));
+        let shot = image::open(&path).unwrap().to_rgba8();
+        std::fs::remove_file(&path).unwrap();
+        shot
+    }
+
+    pub fn quad(x: f32, y: f32, side: f32, color: u32) {
+        loom_quad(x, y, side, side, 0., 0., 0., 0., color, 0., 0);
+    }
+
+    pub fn near(shot: &image::RgbaImage, x: f32, y: f32, expected: u32, by: u8) -> Result<(), String> {
+        let pixel = shot.get_pixel((x * 2.) as u32, (y * 2.) as u32).0;
+        let [_, r, g, b] = expected.to_be_bytes();
+        let close = [r, g, b].iter().zip(pixel).all(|(a, b)| a.abs_diff(b) <= by);
+        let message = format!("{pixel:?} at {x} {y}, not {expected:06x}");
+        if close { Ok(()) } else { Err(message) }
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod tests {
+    use super::capture::{near, quad, shot};
+    use super::super::stage::{loom_blend, loom_gradient, loom_gradient_stop, loom_quad};
 
     const BASE_AND_COLOR: [(u32, u32); 4] = [
         (0x3366ccff, 0x808080ff),
@@ -221,54 +275,6 @@ mod tests {
         (19, false, [0xffffa0, 0x2499ff, 0xffffff, 0xeb3b27]),
         (19, true, [0x6dceff, 0xffff58, 0x214d1a, 0xffffff]),
     ];
-
-    thread_local! {
-        static DRAW: Cell<fn()> = const { Cell::new(|| {}) };
-    }
-
-    extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {
-        DRAW.get()();
-    }
-    extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
-    extern "C" fn key(_: u32, _: u32, _: u32) {}
-    extern "C" fn step(_: u32) -> bool {
-        false
-    }
-
-    fn shot(name: &str, side: f32, draw: fn()) -> image::RgbaImage {
-        let _guard = crate::desktop::media::tests::exclusive();
-        DRAW.set(draw);
-        let file = format!("loom-blend-{name}-{}.png", std::process::id());
-        let path = std::env::temp_dir().join(file);
-        let target = CString::new(path.to_str().unwrap()).unwrap();
-        assert!(crate::desktop::window::loom_host_capture(
-            target.as_c_str().into(),
-            side,
-            side,
-            2.,
-            frame,
-            mouse,
-            scroll,
-            key,
-            step,
-        ));
-        let shot = image::open(&path).unwrap().to_rgba8();
-        std::fs::remove_file(&path).unwrap();
-        shot
-    }
-
-    fn quad(x: f32, y: f32, side: f32, color: u32) {
-        loom_quad(x, y, side, side, 0., 0., 0., 0., color, 0., 0);
-    }
-
-    fn near(shot: &image::RgbaImage, x: f32, y: f32, expected: u32, by: u8) -> Result<(), String> {
-        let pixel = shot.get_pixel((x * 2.) as u32, (y * 2.) as u32).0;
-        let [_, r, g, b] = expected.to_be_bytes();
-        let close = [r, g, b].iter().zip(pixel).all(|(a, b)| a.abs_diff(b) <= by);
-        let message = format!("{pixel:?} at {x} {y}, not {expected:06x}");
-        if close { Ok(()) } else { Err(message) }
-    }
 
     #[test]
     fn every_mode_matches_core_animation_and_core_image() {
