@@ -298,6 +298,25 @@ public struct LoomRun: Hashable {
         }
     }
 
+    var attributeBytes: Int {
+        guard let rare else { return 0 }
+        var bytes = 0
+        func add(_ text: String?) { bytes += text?.utf8.count ?? 0 }
+        add(rare.customWeight)
+        add(rare.link)
+        add(rare.emoji)
+        add(rare.image)
+        add(rare.style)
+        add(rare.fontName)
+        if let quote = rare.quote?.value {
+            add(quote.id)
+            add(quote.icon)
+            add(quote.header)
+            add(quote.link)
+        }
+        return bytes
+    }
+
     func sameStyle(_ o: LoomRun) -> Bool {
         flags == o.flags && sizeRaw == o.sizeRaw && rgbaColor == o.rgbaColor && LoomRun.sameRare(rare, o.rare)
     }
@@ -591,11 +610,12 @@ public enum LoomSpans {
         let rich = markdown == LoomRichMarkdown.mode
         let bold = markdown != LoomMarkdown.linksOnly
         guard LoomMarkdown.mayHoldMarkers(parsed.string, rich: rich, bold: bold) else { return parsed }
-        let ns = parsed.string as NSString
+        let singleFull = parsed.runs.count == 1 && parsed.runs[0].location == 0 && parsed.runs[0].length == parsed.string.utf16.count
+        let ns: NSString? = singleFull ? nil : (parsed.string as NSString)
         guard parsed.runs.contains(where: { r in
-            let t = ns.substring(with: r.range)
+            let t = singleFull ? parsed.string : ns!.substring(with: r.range)
             guard rich else { return LoomMarkdown.needsParsing(t, bold: bold) }
-            return LoomMarkdown.mayHoldMarkers(t, rich: true) && (t.contains("*") || t.contains("[") || t.contains("`") || t.contains("~~") || t.contains("||") || t.contains("\\"))
+            return LoomRichMarkdown.hasMarker(t)
         }) else { return parsed }
         var string = ""
         var runs: [LoomRun] = []
@@ -620,11 +640,19 @@ public enum LoomSpans {
             runs.append(run)
         }
         for base in parsed.runs {
-            let t = ns.substring(with: base.range)
+            let t = singleFull ? parsed.string : ns!.substring(with: base.range)
             if rich {
-                let md = LoomRichMarkdown.parse(t)
-                let inner = md.string as NSString
-                for r in md.runs where NSMaxRange(r.range) <= inner.length { append(inner.substring(with: r.range), base, r) }
+                if !LoomRichMarkdown.hasMarker(t) {
+                    append(t, base, nil)
+                } else {
+                    let md = LoomRichMarkdown.parse(t)
+                    if md.runs.count == 1, md.runs[0].location == 0, md.runs[0].length == md.string.utf16.count {
+                        append(md.string, base, md.runs[0])
+                    } else {
+                        let inner = md.string as NSString
+                        for r in md.runs where NSMaxRange(r.range) <= inner.length { append(inner.substring(with: r.range), base, r) }
+                    }
+                }
             } else if LoomMarkdown.needsParsing(t, bold: bold) {
                 let md = LoomMarkdown.parse(t, bold: bold)
                 let inner = md.string as NSString
@@ -722,28 +750,64 @@ public enum LoomRichMarkdown {
         parse(text, inLinkLabel: false)
     }
 
-    private static func parse(_ text: String, inLinkLabel: Bool) -> LoomRichText {
-        let star = UInt16(42), tilde = UInt16(126), tick = UInt16(96), open = UInt16(91), backslash = UInt16(92), pipe = UInt16(124)
-        let hasMarker = text.utf8.contains { byte in
-            switch UInt16(byte) {
-            case star, tilde, tick, open, backslash, pipe: return true
-            default: return false
+    static func hasMarker(_ text: String) -> Bool {
+        for byte in text.utf8 {
+            switch byte {
+            case 42, 126, 96, 91, 92, 124: return true
+            default: break
             }
         }
-        if !hasMarker {
+        return false
+    }
+
+    private static func parse(_ text: String, inLinkLabel: Bool) -> LoomRichText {
+        let star = UInt16(42), tilde = UInt16(126), tick = UInt16(96), open = UInt16(91), backslash = UInt16(92), pipe = UInt16(124)
+        var foundMarker = false, hasTick = false, hasOpen = false
+        for byte in text.utf8 {
+            switch byte {
+            case 96: foundMarker = true; hasTick = true
+            case 91: foundMarker = true; hasOpen = true
+            case 42, 126, 92, 124: foundMarker = true
+            default: break
+            }
+        }
+        if !foundMarker {
             let runs = text.isEmpty ? [] : [LoomRun(location: 0, length: text.utf16.count)]
             return LoomRichText(string: text, runs: runs)
         }
         let s = Array(text.utf16)
         var out: [UInt16] = []
+        out.reserveCapacity(s.count)
         var runs: [LoomRun] = []
         var searchBudget = min(s.count, 1 << 20) * 8
         var bold = false, strike = false, italic = false, spoiler = false
-        var unclosedLengths: Set<Int> = []
-        let ticks = s.indices.filter { s[$0] == tick }
-        let followingTicks = Dictionary(uniqueKeysWithValues: zip(ticks, ticks.dropFirst()))
-        func codeEnd(at i: Int) -> Int? { followingTicks[i].flatMap { $0 > i + 1 ? $0 : nil } }
-        let links = Dictionary(uniqueKeysWithValues: LoomMarkdown.links(in: s, ignoringCode: true).map { ($0.open, $0) })
+        var unclosed1 = false, unclosed2 = false
+        var ticks: [Int] = []
+        if hasTick {
+            for idx in s.indices where s[idx] == tick { ticks.append(idx) }
+        }
+        func codeEnd(at i: Int) -> Int? {
+            guard ticks.count > 1 else { return nil }
+            var lo = 0, hi = ticks.count
+            while lo < hi {
+                let mid = (lo + hi) >> 1
+                if ticks[mid] < i { lo = mid + 1 } else { hi = mid }
+            }
+            guard lo + 1 < ticks.count, ticks[lo] == i else { return nil }
+            let next = ticks[lo + 1]
+            return next > i + 1 ? next : nil
+        }
+        let linkList: [(open: Int, close: Int, end: Int)] = hasOpen ? LoomMarkdown.links(in: s, ignoringCode: true) : []
+        func linkAt(_ i: Int) -> (open: Int, close: Int, end: Int)? {
+            guard !linkList.isEmpty else { return nil }
+            var lo = 0, hi = linkList.count
+            while lo < hi {
+                let mid = (lo + hi) >> 1
+                if linkList[mid].open < i { lo = mid + 1 } else { hi = mid }
+            }
+            guard lo < linkList.count, linkList[lo].open == i else { return nil }
+            return linkList[lo]
+        }
 
         func style() -> LoomRun {
             var r = LoomRun(location: out.count, length: 0)
@@ -772,29 +836,60 @@ public enum LoomRichMarkdown {
             return enclosing < s.count && s[enclosing] == 0x20E3
         }
         func pair(_ c: UInt16, at i: Int) -> Bool { i + 1 < s.count && s[i] == c && s[i + 1] == c && !isKeycap(at: i + 1) }
-        func isSpace(at i: Int) -> Bool { i < 0 || i >= s.count || Unicode.Scalar(s[i])?.properties.isWhitespace == true }
+        func isSpace(at i: Int) -> Bool {
+            if i < 0 || i >= s.count { return true }
+            let u = s[i]
+            if u < 0x80 { return u == 32 || (u >= 9 && u <= 13) }
+            return Unicode.Scalar(u)?.properties.isWhitespace == true
+        }
         func isEscapable(_ unit: UInt16) -> Bool {
             if inLinkLabel { return LoomMarkdown.isASCIIPunctuation(unit) }
-            return [star, tilde, tick, open, UInt16(93), backslash, UInt16(95), pipe].contains(unit)
+            switch unit {
+            case star, tilde, tick, open, 93, backslash, 95, pipe: return true
+            default: return false
+            }
         }
-        func find(_ marker: [UInt16], from: Int, closing: Bool = false) -> Int? {
+        func find1(_ m0: UInt16, from: Int, closing: Bool = false) -> Int? {
             var j = from
-            while searchBudget > 0, j <= s.count - marker.count {
+            let limit = s.count - 1
+            while searchBudget > 0, j <= limit {
                 searchBudget -= 1
-                if s[j] == backslash { j += 2; continue }
-                if s[j] == tick, let close = codeEnd(at: j) { j = close + 1; continue }
-                if s[j] == open, let link = links[j] { j = link.end + 1; continue }
-                if closing, marker.count == 1, pair(star, at: j) { j += 2; continue }
-                if s[j..<j + marker.count].elementsEqual(marker), !isKeycap(at: j + marker.count - 1), !closing || !isSpace(at: j - 1) { return j }
+                let u = s[j]
+                if u == backslash { j += 2; continue }
+                if u == tick, let close = codeEnd(at: j) { j = close + 1; continue }
+                if u == open, let link = linkAt(j) { j = link.end + 1; continue }
+                if closing, pair(star, at: j) { j += 2; continue }
+                if u == m0, !isKeycap(at: j), !closing || !isSpace(at: j - 1) { return j }
                 j += 1
             }
             return nil
         }
-        func toggles(_ marker: [UInt16], at i: Int, isOpen: Bool) -> Bool {
+        func find2(_ m0: UInt16, from: Int, closing: Bool = false) -> Int? {
+            var j = from
+            let limit = s.count - 2
+            while searchBudget > 0, j <= limit {
+                searchBudget -= 1
+                let u = s[j]
+                if u == backslash { j += 2; continue }
+                if u == tick, let close = codeEnd(at: j) { j = close + 1; continue }
+                if u == open, let link = linkAt(j) { j = link.end + 1; continue }
+                if u == m0, s[j + 1] == m0, !isKeycap(at: j + 1), !closing || !isSpace(at: j - 1) { return j }
+                j += 1
+            }
+            return nil
+        }
+        func toggles1(_ m0: UInt16, at i: Int, isOpen: Bool) -> Bool {
             if isOpen { return !isSpace(at: i - 1) }
-            guard !isSpace(at: i + marker.count), !unclosedLengths.contains(marker.count) else { return false }
-            if find(marker, from: i + marker.count, closing: true) != nil { return true }
-            unclosedLengths.insert(marker.count)
+            guard !isSpace(at: i + 1), !unclosed1 else { return false }
+            if find1(m0, from: i + 1, closing: true) != nil { return true }
+            unclosed1 = true
+            return false
+        }
+        func toggles2(_ m0: UInt16, at i: Int, isOpen: Bool) -> Bool {
+            if isOpen { return !isSpace(at: i - 1) }
+            guard !isSpace(at: i + 2), !unclosed2 else { return false }
+            if find2(m0, from: i + 2, closing: true) != nil { return true }
+            unclosed2 = true
             return false
         }
 
@@ -816,26 +911,26 @@ public enum LoomRichMarkdown {
                 continue
             }
             if pair(star, at: i) {
-                if toggles([star, star], at: i, isOpen: bold) { bold.toggle() } else { emit(s[i..<(i + 2)], style()) }
+                if toggles2(star, at: i, isOpen: bold) { bold.toggle() } else { emit(s[i..<(i + 2)], style()) }
                 i += 2
                 continue
             }
             if pair(pipe, at: i) {
-                if spoiler || find([pipe, pipe], from: i + 2) != nil { spoiler.toggle() } else { emit(s[i..<(i + 2)], style()) }
+                if spoiler || find2(pipe, from: i + 2) != nil { spoiler.toggle() } else { emit(s[i..<(i + 2)], style()) }
                 i += 2
                 continue
             }
             if pair(tilde, at: i) {
-                if strike || find([tilde, tilde], from: i + 2) != nil { strike.toggle() } else { emit(s[i..<(i + 2)], style()) }
+                if strike || find2(tilde, from: i + 2) != nil { strike.toggle() } else { emit(s[i..<(i + 2)], style()) }
                 i += 2
                 continue
             }
             if c == star, !isKeycap(at: i) {
-                if toggles([star], at: i, isOpen: italic) { italic.toggle() } else { emit(s[i...i], style()) }
+                if toggles1(star, at: i, isOpen: italic) { italic.toggle() } else { emit(s[i...i], style()) }
                 i += 1
                 continue
             }
-            if let link = links[i] {
+            if c == open, let link = linkAt(i) {
                 let target = LoomMarkdown.unescape(String(decoding: s[(link.close + 2)..<link.end], as: UTF16.self))
                 let label = parse(String(decoding: s[(i + 1)..<link.close], as: UTF16.self), inLinkLabel: true)
                 let units = Array(label.string.utf16)
@@ -852,10 +947,14 @@ public enum LoomRichMarkdown {
                 continue
             }
             var j = i + 1
-            while j < s.count, ![star, tilde, tick, open, backslash].contains(s[j]), !pair(pipe, at: j) { j += 1 }
+            while j < s.count {
+                let u = s[j]
+                if u == star || u == tilde || u == tick || u == open || u == backslash || (u == pipe && pair(pipe, at: j)) { break }
+                j += 1
+            }
             emit(s[i..<j], style())
             i = j
         }
-        return LoomRichText(string: String(utf16CodeUnits: out, count: out.count), runs: runs)
+        return LoomRichText(string: String(decoding: out, as: UTF16.self), runs: runs)
     }
 }

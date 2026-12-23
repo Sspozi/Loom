@@ -38,6 +38,7 @@ uint32_t loom_text_shape(const char *_Nonnull text, const char *_Nonnull family,
 LoomTextCluster loom_text_cluster(uint32_t index);
 uint32_t loom_text_breaks(const char *_Nonnull text);
 uint32_t loom_text_break(uint32_t index);
+void loom_text_features(uint32_t set, const char *_Nonnull tags);
 LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, float gap, float kern);
@@ -433,6 +434,8 @@ void loom_file_icon_theme(void (*_Nonnull found)(const char *_Nonnull name));
 bool loom_thumbnails_connect(void (*_Nonnull finished)(uint32_t id));
 bool loom_thumbnails_queue(uint32_t id, const char *_Nonnull uri, const char *_Nonnull type, const char *_Nonnull flavor);
 void loom_thumbnails_cancel(uint32_t id);
+bool loom_previewer_connect(void (*_Nonnull changed)(bool visible));
+bool loom_previewer_show(const char *_Nonnull uri);
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;
@@ -444,6 +447,8 @@ void loom_monitors_list(void (*_Nonnull monitor)(const char *_Nonnull name, Loom
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_mutter(void);
 int64_t loom_idle_screen_saver(void);
+bool loom_keyboard_observe(void (*_Nonnull changed)(void));
+void loom_keyboard_layouts(void (*_Nonnull found)(const char *_Nonnull layouts, const char *_Nonnull variants, int32_t selected));
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomSecretBytes;
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomSecretBuffer;
 void loom_secrets_argument(LoomSecretBytes bytes);

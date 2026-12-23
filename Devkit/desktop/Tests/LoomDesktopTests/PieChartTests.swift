@@ -83,6 +83,32 @@ final class PieChartTests: XCTestCase {
         XCTAssertFalse(chart.isMoving(at: 4))
     }
 
+    func testParticlesStandStillInAnInactiveWindow() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data(#"<svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="20"/></svg>"#.utf8).write(to: folder.appendingPathComponent("star.svg"))
+        let file = folder.appendingPathComponent("pie.loom")
+        try Data(#"PieChart([["id": "a", "count": 3, "color": "red", "particle": "star"], ["id": "b", "count": 1, "color": "blue"]], text: "4").frame(width: 300, height: 200)"#.utf8).write(to: file)
+        let screen = try Screen(Options([file.path, "--icons", folder.path]))
+        var isActive = true
+        screen.painter.glass.keyWindow = { isActive }
+        settle(screen)
+        let chart = PieChart.of(try XCTUnwrap(screen.runtime.root.firstPie))
+        XCTAssertEqual(screen.painter.wake, 1.0 / 60)
+        let moving = chart.drift
+        screen.frame(size, scale: 2, time: 4.5)
+        XCTAssertNotEqual(chart.drift, moving)
+        isActive = false
+        screen.frame(size, scale: 2, time: 5)
+        XCTAssertNil(screen.painter.wake)
+        isActive = true
+        screen.frame(size, scale: 2, time: 65)
+        XCTAssertEqual(screen.painter.wake, 1.0 / 60)
+        var drift = chart.drift
+        XCTAssertEqual(drift.time(at: 65, runs: true), 4.5, accuracy: 0.001)
+    }
+
     func testAClickPicksTheSliceAndHidesItsBadge() throws {
         let (screen, element) = try open(), chart = PieChart.of(element)
         settle(screen)

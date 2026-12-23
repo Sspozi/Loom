@@ -100,7 +100,7 @@ final class TextBlock {
                 loom_text_attachment(HostTextShaper.plain(span.text), Float(span.face.size), Float(width), Float(span.gap))
             } else {
                 let flags = span.legacyStrike ? span.flags & ~4 : span.flags
-                loom_text_span(HostTextShaper.plain(span.text), span.face.family, Float(span.face.size), Float(span.face.weight), flags | (span.face.tabular ? 8 : 0),
+                loom_text_span(HostTextShaper.plain(span.text), span.face.family, Float(span.face.size), Float(span.face.weight), flags | span.face.flags,
                                span.ink.packed, Float(span.gap), Float(span.kern))
             }
         }
@@ -116,7 +116,7 @@ final class TextBlock {
                 location = NSMaxRange(range)
             }
         }
-        loom_text_base(face.family, Float(face.size), Float(face.weight), face.tabular ? 8 : 0, ink.packed)
+        loom_text_base(face.family, Float(face.size), Float(face.weight), face.flags, ink.packed)
         var bounds = flowed.map { byte($0.characterRange.location)..<end($0) }
         for (line, bytes) in zip(flowed, bounds) {
             loom_text_line(UInt32(bytes.lowerBound), UInt32(bytes.upperBound), line.cut != nil, UInt32(byte(line.cut?.lowerBound ?? 0)), UInt32(byte(line.cut?.upperBound ?? 0)))

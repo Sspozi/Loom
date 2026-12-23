@@ -34,4 +34,17 @@ final class EditorBrowserModelTests: XCTestCase {
         XCTAssertEqual(model.rows, [.header("Tools", 2)])
         XCTAssertNil(model.row(of: 0))
     }
+
+    func testACollapsedSectionIsOpenWhileAFilterShowsItsItems() {
+        var model = EditorBrowserModel(items: [Item(title: "Alpha", subtitle: "", section: "Tools")])
+        XCTAssertTrue(model.clickHeader("Tools"))
+        XCTAssertTrue(model.isCollapsed("Tools"))
+        _ = model.applySearchFilter("al")
+        XCTAssertEqual(model.rows, [.header("Tools", 1), .item(0)])
+        XCTAssertFalse(model.isCollapsed("Tools"))
+        XCTAssertFalse(model.clickHeader("Tools"))
+        _ = model.applySearchFilter("")
+        XCTAssertTrue(model.isCollapsed("Tools"))
+        XCTAssertEqual(model.rows, [.header("Tools", 1)])
+    }
 }

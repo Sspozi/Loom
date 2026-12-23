@@ -4,7 +4,7 @@ import LoomCore
 import XCTest
 
 final class MediaPlayerTests: XCTestCase {
-    private func shot(_ body: String, steps: [String] = [], emitted: (([Value]) -> Void)? = nil) throws -> Data {
+    private func shot(_ body: String, steps: [String] = [], emitted: (([Value]) -> Void)? = nil, isActive: ((Double) -> Bool)? = nil) throws -> Data {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -16,6 +16,8 @@ final class MediaPlayerTests: XCTestCase {
         let options = try Options([folder.appendingPathComponent("wave.loom").path, "--media", folder.appendingPathComponent("media.json").path, "--size", "100x80"] + steps + ["--shot", picture.path])
         let screen = try Screen(options)
         if let emitted { screen.emitted = { emitted($1); return true } }
+        if let isActive { screen.painter.glass.keyWindow = { isActive(Desktop.ahead) } }
+        defer { Desktop.ahead = 0 }
         XCTAssertTrue(try Desktop.run(screen, options))
         return try Data(contentsOf: picture)
     }
@@ -37,6 +39,16 @@ final class MediaPlayerTests: XCTestCase {
         _ = try shot(source, steps: ["--wait", "0.3", "--wait", "0.4", "--wait", "3"]) { events.append($0.map(\.text).joined(separator: " ")) }
         XCTAssertEqual(events.map { $0.split(separator: " ").first.map(String.init) ?? "" }, ["load", "frame", "end"])
         XCTAssertEqual(events.dropFirst(), ["frame 2", "end 2"])
+    }
+
+    func testMediaStandsStillInAnInactiveWindowAndGoesOnAfterIt() throws {
+        for flags in ["", ":loop"] {
+            let away = ["--wait", "3.4", "--wait", "0.01", "--wait", "100.5"], first = try shot(wave(flags)), later = try shot(wave(flags), steps: ["--wait", "3.4"])
+            XCTAssertNotEqual(first, later)
+            XCTAssertEqual(try shot(wave(flags), steps: away, isActive: { $0 < 3.405 }), later)
+            XCTAssertEqual(try shot(wave(flags), steps: away + ["--wait", "0.02"], isActive: { $0 < 3.405 || $0 > 103.92 }), later)
+            XCTAssertEqual(try shot(wave(flags), steps: ["--wait", "3.4"], isActive: { _ in false }), first)
+        }
     }
 
     func testAPlainNameLoopsAsBefore() throws {

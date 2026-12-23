@@ -168,9 +168,10 @@ public enum LoomDocText {
 
     public static func symbols(_ query: String) -> [String] {
         query.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\n" }).compactMap { piece in
-            var name = piece.trimmingCharacters(in: CharacterSet(charactersIn: "`'\"()[]{}:;?!"))
+            let marks = CharacterSet(charactersIn: "`'\"()[]{}:;?!")
+            var name = piece.trimmingCharacters(in: marks)
+            while name.hasSuffix(".") { name = String(name.dropLast()).trimmingCharacters(in: marks) }
             if name.hasPrefix(".") { name.removeFirst() }
-            while name.hasSuffix(".") { name.removeLast() }
             if let paren = name.firstIndex(of: "(") { name = String(name[..<paren]) }
             return name.count >= 2 ? name.lowercased() : nil
         }

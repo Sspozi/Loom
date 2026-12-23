@@ -2,30 +2,6 @@ import AVFoundation
 import LoomSIMD
 import LoomUI
 
-struct LoomAudioInputs {
-    private var free: [AVAudioNodeBus]
-    private var count: Int
-
-    init(count: Int) {
-        free = Array(0..<count)
-        self.count = count
-    }
-
-    var isFull: Bool { free.isEmpty }
-
-    mutating func takeHighest() -> AVAudioNodeBus {
-        if free.isEmpty {
-            free = Array(count..<count * 2)
-            count *= 2
-        }
-        return free.removeLast()
-    }
-
-    mutating func giveBack(_ bus: AVAudioNodeBus) {
-        free.append(bus)
-    }
-}
-
 final class LoomAudioOutputWaker {
     private static let queue = DispatchQueue(label: "org.telegram.loom.audio.output", qos: .userInitiated)
     private let engine = AVAudioEngine()

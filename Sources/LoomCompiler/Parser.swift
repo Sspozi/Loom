@@ -177,13 +177,13 @@ struct Parser {
                     let name = try ident()
                     guard name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { throw error("bad import name \(name)") }
                     if !isIdent("from") {
-                        guard !moduleAliases.contains(name) else { throw error("duplicate import name \(name)") }
+                        guard !moduleAliases.contains(name) else { throw CompileError(message: "duplicate import name \(name)", line: l.line, column: l.column) }
                         f.imports.insert(name)
                         imports.insert(name)
                         continue
                     }
                     next()
-                    guard !imports.contains(name), moduleAliases.insert(name).inserted else { throw error("duplicate import name \(name)") }
+                    guard !imports.contains(name), moduleAliases.insert(name).inserted else { throw CompileError(message: "duplicate import name \(name)", line: l.line, column: l.column) }
                     alias = name
                 }
                 guard case let .string(path) = tok.kind else { throw error("expected library name or relative module path") }

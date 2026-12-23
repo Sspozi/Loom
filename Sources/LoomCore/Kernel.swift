@@ -103,6 +103,7 @@ enum KOp: UInt8 {
     case jmp, jmpF, jmpFV, jmpT, jmpTV
     case listLoad, listCount, rangeInit, loopTest, loopNext, rangeItem
     case listReserve, listAppend, listAppendItem, listFinish, sinc, minmax, sumV, sortList
+    case sumSlotFieldS, sumSlotFieldV
     case slotIndexV, slotElemFieldV, slotElemFieldS, stIndex, stField, astep, lhead, listIndexV, listIndexS
     case elemColS, cltF, cleF, cgtF, cgeF
     case mulAddL, mulAddR, mulSubL, mulSubR, subMulL, subMulR, addMulL, addMulR, mulMulL, mulMulR, smov2, smovJ
@@ -460,6 +461,8 @@ final class Kernel {
             case .sortList: ok = V(i.d) && L(i.a) && L(i.b) && i.a != i.b
             case .minmax: ok = V(i.d) && O(i.a) && V(i.b) && O(i.e)
             case .sumV: ok = V(i.d) && O(i.a)
+            case .sumSlotFieldS: ok = S(i.d) && i.a >= 0 && K(i.c) && N(i.e)
+            case .sumSlotFieldV: ok = V(i.d) && i.a >= 0 && K(i.c) && N(i.e)
             case .slotIndexV: ok = V(i.d) && O(i.b)
             case .slotElemFieldV: ok = V(i.d) && O(i.b) && K(i.c) && N(i.e)
             case .slotElemFieldS: ok = S(i.d) && O(i.b) && K(i.c) && N(i.e)
@@ -747,6 +750,32 @@ final class Kernel {
                 if !v[Int(i.b)].isTruthy { pc = Int(i.a) }
             case .jmpTV:
                 if v[Int(i.b)].isTruthy { pc = Int(i.a) }
+            case .sumSlotFieldS:
+                let source = f.slot(Int(i.a))
+                var total = KS.int(0)
+                if case let .list(rows) = source {
+                    for row in rows {
+                        guard let field = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e) else { return false }
+                        total = KMath.add(total, field)
+                        st &+= 3
+                        if st > VM.stepLimit { return false }
+                    }
+                } else if case .record = source { return false }
+                s[d] = total
+            case .sumSlotFieldV:
+                let source = f.slot(Int(i.a))
+                var total = Value.int(0)
+                if case let .list(rows) = source {
+                    for row in rows {
+                        let field = KMath.field(row, &cache[Int(i.c)], f.names, i.e)
+                        st += VM.cost(field)
+                        if st > VM.stepLimit { return false }
+                        total = VM.binary(.add, total, field)
+                        st &+= 3
+                        if st > VM.stepLimit { return false }
+                    }
+                } else if case .record = source { return false }
+                v[d] = total
             case .loopTest:
                 let k = s[Int(i.b)], n = s[Int(i.c)]
                 guard KS.pair(k, n) == KS.ii else { return false }

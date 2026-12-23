@@ -24,8 +24,19 @@ extension Codegen {
         return out
     }
 
+    static func isSingleValue(_ e: ExprAST) -> Bool {
+        switch e {
+        case let .literal(value): return value != .null
+        case .record, .unary(.neg, .literal): return true
+        default: return false
+        }
+    }
+
     func navShapes(_ label: String, _ e: ExprAST, _ loc: Location) throws {
-        guard case let .list(items) = e else { return }
+        guard case let .list(items) = e else {
+            if Codegen.isSingleValue(e) { throw error("NavGrid(\(label):) is a list of shapes such as [[x, z, r]] or [[x, z, w, d]]", loc) }
+            return
+        }
         for item in items {
             if case .list = item, let n = Codegen.navNumbers(item) {
                 guard (3...5).contains(n.count), n[2] > 0, n.count < 4 || n[3] > 0 else {
@@ -59,9 +70,11 @@ extension Codegen {
             case "cell":
                 if case let .literal(v) = e { guard let d = v.asDouble, (0.05...10).contains(d) else { throw error("NavGrid(cell:) is 0.05…10 world units", loc) } }
             case "size":
-                if let n = Codegen.navNumbers(e) { guard n.count == 2, n[0] > 0, n[1] > 0 else { throw error("NavGrid(size:) is [width, depth] in world units, both positive", loc) } }
+                let n = Codegen.navNumbers(e)
+                guard n.map({ $0.count == 2 && $0[0] > 0 && $0[1] > 0 }) ?? !Codegen.isSingleValue(e) else { throw error("NavGrid(size:) is [width, depth] in world units, both positive", loc) }
             case "origin":
-                if let n = Codegen.navNumbers(e) { guard n.count == 2 else { throw error("NavGrid(origin:) is the [x, z] corner with the smallest x and z", loc) } }
+                let n = Codegen.navNumbers(e)
+                guard n.map({ $0.count == 2 }) ?? !Codegen.isSingleValue(e) else { throw error("NavGrid(origin:) is the [x, z] corner with the smallest x and z", loc) }
             default:
                 try navShapes(label, e, loc)
             }

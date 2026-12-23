@@ -1,15 +1,38 @@
 import Foundation
-import LoomCore
+import LoomGeometry
 
-struct ElementInspectionQuery {
-    static let everything = ElementInspectionQuery(limit: 5001, details: true, tokens: 64000, analysis: true)
+public struct ElementInspectionQuery {
+    public static let everything = ElementInspectionQuery(limit: 5001, details: true, tokens: 64000, analysis: true)
 
-    var limit: Int
-    var details = false
-    var element: String?
-    var question: String?
-    var tokens = 8000
-    var analysis = false
+    let limit: Int
+    let details: Bool
+    let element: String?
+    let question: String?
+    let tokens: Int
+    let analysis: Bool
+
+    public init(limit: Int, details: Bool = false, element: String? = nil, question: String? = nil, tokens: Int = 8000, analysis: Bool = false) {
+        (self.limit, self.details, self.element) = (limit, details, element)
+        (self.question, self.tokens, self.analysis) = (question, tokens, analysis)
+    }
+
+    var budget: Int { analysis ? 8 << 20 : min(64000, max(256, tokens)) * 3 }
+}
+
+enum ElementInspectionLimits {
+    static func coordinate(_ value: CGFloat) -> Int {
+        value.isFinite ? Int(max(-1_000_000, min(1_000_000, value))) : 0
+    }
+
+    static func isSecure(_ element: Element) -> Bool {
+        element.style.secure || !element.style.secretField.isEmpty || !element.style.secretText.isEmpty
+    }
+
+    static func markTruncated(_ rows: inout [[String: Any]], limit: Int) {
+        guard rows.count == limit, limit > 1 else { return }
+        rows.removeLast()
+        rows[limit - 2]["more"] = true
+    }
 }
 
 @MainActor
@@ -55,9 +78,9 @@ private struct ElementInspectionWalk<Host: ElementInspectionHost> {
     }
 
     private func summary(_ e: Element, depth: Int, frame: CGRect) -> [String: Any] {
-        let place = [frame.minX, frame.minY, frame.width, frame.height].map(AutomationInspectionPolicy.clampCoordinate)
+        let place = [frame.minX, frame.minY, frame.width, frame.height].map(ElementInspectionLimits.coordinate)
         var item: [String: Any] = ["kind": "\(e.kind)", "depth": depth, "frame": place]
-        if AutomationInspectionPolicy.isSecure(e) {
+        if ElementInspectionLimits.isSecure(e) {
             item["secure"] = true
             if !e.style.text.isEmpty { item["text"] = LoomRuntime.redacted }
         } else {
@@ -71,16 +94,16 @@ private struct ElementInspectionWalk<Host: ElementInspectionHost> {
 }
 
 extension ElementInspectionHost {
-    func inspectionTree(_ query: ElementInspectionQuery) -> [[String: Any]] {
+    public func inspectionTree(_ query: ElementInspectionQuery) -> [[String: Any]] {
         var walk = ElementInspectionWalk(host: self, query: query, redactor: runtime.redactor(),
-                                         remaining: AutomationInspectionPolicy.tokenBudget(tokens: query.tokens, analysis: query.analysis))
+                                         remaining: query.budget)
         walk.visit(runtime.root, depth: 0, path: "@0", inside: query.element == nil)
         return walk.rows
     }
 
-    func inspectionOfEverything() -> [[String: Any]] {
+    public func inspectionOfEverything() -> [[String: Any]] {
         var rows = inspectionTree(.everything)
-        AutomationInspectionPolicy.markTruncated(&rows, limit: ElementInspectionQuery.everything.limit)
+        ElementInspectionLimits.markTruncated(&rows, limit: ElementInspectionQuery.everything.limit)
         return rows
     }
 }

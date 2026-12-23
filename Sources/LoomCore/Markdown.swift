@@ -137,15 +137,20 @@ public struct LoomMarkdown {
     }
 
     static func codeInteriors<Unit: BinaryInteger>(in units: [Unit]) -> [Bool] {
-        let tick = UInt8(ascii: "`")
+        let tick = Unit(UInt8(ascii: "`"))
         var interior = [Bool](repeating: false, count: units.count)
-        let ticks = units.indices.filter { units[$0] == tick }
-        let following = Dictionary(uniqueKeysWithValues: zip(ticks, ticks.dropFirst()))
         var i = 0
         while i < units.count {
-            if units[i] == tick, !escapedTerminator(in: units, at: i), let close = following[i], close > i + 1 {
-                for position in (i + 1)..<close { interior[position] = true }
-                i = close + 1
+            if units[i] == tick, !escapedTerminator(in: units, at: i) {
+                var close = i + 1
+                while close < units.count, units[close] != tick { close += 1 }
+                guard close < units.count else { break }
+                if close > i + 1 {
+                    for position in (i + 1)..<close { interior[position] = true }
+                    i = close + 1
+                } else {
+                    i = close
+                }
             } else {
                 i += 1
             }

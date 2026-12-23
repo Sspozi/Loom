@@ -838,8 +838,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
 
     @objc private func sidebarClicked() {
         let clicked = list.clickedRow
-        guard clicked >= 0 && clicked < sidebar.rows.count, case let .header(section, _) = sidebar.rows[clicked] else { return }
-        sidebar.toggle(section)
+        guard clicked >= 0 && clicked < sidebar.rows.count, case let .header(section, _) = sidebar.rows[clicked], sidebar.clickHeader(section) else { return }
         let current = requested
         selectingRow = true
         list.reloadData()
@@ -890,7 +889,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         case let .header(title, count):
             let id = NSUserInterfaceItemIdentifier("sidebar.header")
             let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? SidebarSectionHeaderCell) ?? SidebarSectionHeaderCell(identifier: id)
-            cell.configure(title: title, count: count, collapsed: sidebar.collapsedSections.contains(title), isFirst: row == 0, dark: isDark)
+            cell.configure(title: title, count: count, collapsed: sidebar.isCollapsed(title), isFirst: row == 0, dark: isDark)
             return cell
         case let .item(index):
             let item = sidebar.items[index]

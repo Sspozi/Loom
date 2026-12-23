@@ -141,4 +141,16 @@ final class DocsUTF8LimitTests: XCTestCase {
         XCTAssertEqual(LoomDocText.symbols("How do I use Slider. Or format.bytes."), LoomDocText.symbols("How do I use Slider Or format.bytes"))
         XCTAssertTrue(LoomDocText.symbols("Open the Drawer.").contains("drawer"))
     }
+
+    func testSymbolsIgnoreAPeriodAfterAQuotedName() {
+        XCTAssertEqual(LoomDocText.symbols("What does `Slider`. or (`format.bytes`). do"), ["what", "does", "slider", "or", "format.bytes", "do"])
+    }
+
+    func testHeadingsThatShareASlugKeepSeparateSections() {
+        let text = "Explains one of the steps in enough words to be kept."
+        let markdown = "# Guide\n\n" + ["Step", "Step", "Step 2"].map { "## \($0)\n\n\($0) \(text)" }.joined(separator: "\n\n")
+        let sections = LoomDocs.markdownSections(markdown, id: "guide", topic: "guide", kind: "topic")
+        XCTAssertEqual(sections.map(\.id), ["guide", "guide/step", "guide/step-2", "guide/step-2-2"])
+        XCTAssertEqual(LoomDocIndex(sections).sections.count, 4)
+    }
 }

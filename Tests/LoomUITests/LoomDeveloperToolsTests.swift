@@ -329,6 +329,21 @@ final class LoomDeveloperToolsTests: XCTestCase {
         XCTAssertEqual(background.alphaComponent, 1, accuracy: 0.001)
     }
 
+    func testBenchSnapshotsShowADarkScenarioInBothThemes() throws {
+        let folder = try workspace()
+        let tools = LoomDeveloperTools()
+        let document = try tools.compile(try write("card.loom", "Rect().fill(.background).frame(width: 40, height: 40)", to: folder))
+        var scenario = LoomScenario()
+        scenario.theme = "dark"
+        try tools.benchSnapshots(document, scenario: scenario, id: "card", into: folder)
+        func brightness(_ name: String) throws -> CGFloat {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: folder.appendingPathComponent(name))))
+            return try XCTUnwrap(bitmap.colorAt(x: 1, y: 1)?.usingColorSpace(.sRGB)).brightnessComponent
+        }
+        XCTAssertGreaterThan(try brightness("card-day.png"), 0.6)
+        XCTAssertLessThan(try brightness("card-night.png"), 0.4)
+    }
+
     func testRecordingReleasesTheSessionRuntimeAndJournal() throws {
         let folder = try workspace()
         let file = try write("release.loom", """

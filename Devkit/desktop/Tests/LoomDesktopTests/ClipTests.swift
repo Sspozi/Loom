@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class ClipTests: XCTestCase {
@@ -38,6 +39,17 @@ final class ClipTests: XCTestCase {
                     XCTAssertEqual(try shot(card, at: place, scale: scale), whole, "card at \(y) in a list at \(place), scale \(scale)")
                 }
             }
+        }
+    }
+
+    func testClipOnGlassLeavesItsChildrenWhole() throws {
+        let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+        for (modifiers, clips) in [(".clip()", true), (".glass(radius: 14)", false), (".glass(radius: 14).clip()", false), (".glass(radius: 14, look: \"baked\").clip()", false)] {
+            let document = try LoomCompiler.compile("ZStack { ZStack { Circle().frame(width: 24, height: 24).offset(x: 45, y: -30) }.frame(width: 100, height: 60)\(modifiers).id(\"card\") }")
+            let session = LoomLayoutSession(document: document, measurer: type), painter = Painter(type: type, images: images, document: document)
+            func find(_ e: Element) -> Element? { e.style.id == "card" ? e : e.children.lazy.compactMap(find).first }
+            let card = try XCTUnwrap(find(session.layout(in: CGSize(width: 200, height: 160))))
+            XCTAssertEqual(painter.look(card).clips, clips, modifiers)
         }
     }
 

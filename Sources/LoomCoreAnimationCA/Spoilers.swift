@@ -29,45 +29,67 @@ public enum SpoilerDust {
         return (cls as AnyObject).makeEmitterBehavior?(type as NSString)
     }
 
-    public static func make() -> CAEmitterLayer {
+    fileprivate static func cell(_ recipe: SpoilerDustRecipe) -> CAEmitterCell {
         let cell = CAEmitterCell()
         cell.contents = speckle
         cell.contentsScale = 1.8
         cell.emissionRange = .pi * 2
-        cell.lifetime = 1
+        cell.lifetime = recipe.lifetime
         cell.scale = 0.5
-        cell.velocityRange = 20
+        cell.velocityRange = recipe.velocityRange
         cell.name = "dustCell"
         cell.alphaRange = 1
         cell.setValue("point", forKey: "particleType")
-        cell.setValue(3.0, forKey: "mass")
-        cell.setValue(2.0, forKey: "massRange")
-        let layer = CAEmitterLayer()
-        layer.anchorPoint = .zero
+        cell.setValue(recipe.mass, forKey: "mass")
+        cell.setValue(recipe.massRange, forKey: "massRange")
+        return cell
+    }
+
+    fileprivate static func fill(_ layer: CAEmitterLayer, with cell: CAEmitterCell, _ recipe: SpoilerDustRecipe) {
         layer.masksToBounds = true
         layer.allowsGroupOpacity = true
         layer.lifetime = 1
-        layer.emitterCells = [cell]
-        layer.emitterPosition = .zero
         layer.seed = arc4random()
+        layer.emitterCells = [cell]
+        let behaviors = recipe.behaviors.compactMap(native)
+        guard behaviors.count == recipe.behaviors.count else { return }
+        layer.setValue(behaviors, forKey: "emitterBehaviors")
+        guard recipe.hasFinger else { return }
+        layer.setValue(SpoilerDustRecipe.fingerStiffness, forKeyPath: "emitterBehaviors.fingerAttractor.stiffness")
+        layer.setValue(false, forKeyPath: "emitterBehaviors.fingerAttractor.enabled")
+    }
+
+    private static func native(_ planned: SpoilerDustRecipe.Behavior) -> NSObject? {
+        switch planned {
+        case .finger:
+            let finger = behavior("simpleAttractor")
+            finger?.setValue("fingerAttractor", forKey: "name")
+            return finger
+        case let .wanderer(index):
+            let wanderer = behavior("simpleAttractor")
+            wanderer?.setValue("randomAttractor\(index)", forKey: "name")
+            wanderer?.setValue(SpoilerDustRecipe.wandererFalloff, forKey: "falloff")
+            wanderer?.setValue(SpoilerDustRecipe.wandererRadius, forKey: "radius")
+            wanderer?.setValue(SpoilerDustRecipe.wandererStiffness, forKey: "stiffness")
+            wanderer?.setValue(NSValue(point: .zero), forKey: "position")
+            return wanderer
+        case let .life(keyPath, values, locations, additive):
+            let life = behavior("valueOverLife")
+            life?.setValue(keyPath, forKey: "keyPath")
+            life?.setValue(values, forKey: "values")
+            if let locations { life?.setValue(locations, forKey: "locations") }
+            if additive { life?.setValue(true, forKey: "additive") }
+            return life
+        }
+    }
+
+    public static func make() -> CAEmitterLayer {
+        let layer = CAEmitterLayer()
+        layer.anchorPoint = .zero
+        fill(layer, with: cell(.text), .text)
+        layer.emitterPosition = .zero
         layer.emitterSize = CGSize(width: 1, height: 1)
         layer.emitterShape = CAEmitterLayerEmitterShape(rawValue: "rectangles")
-        var behaviors: [NSObject] = []
-        if let finger = behavior("simpleAttractor") {
-            finger.setValue("fingerAttractor", forKey: "name")
-            behaviors.append(finger)
-        }
-        if let alpha = behavior("valueOverLife") {
-            alpha.setValue("color.alpha", forKey: "keyPath")
-            alpha.setValue([0.0, 0.0, 1.0, 0.0, -1.0], forKey: "values")
-            alpha.setValue(true, forKey: "additive")
-            behaviors.append(alpha)
-        }
-        if behaviors.count == 2 {
-            layer.setValue(behaviors, forKey: "emitterBehaviors")
-            layer.setValue(4.0, forKeyPath: "emitterBehaviors.fingerAttractor.stiffness")
-            layer.setValue(false, forKeyPath: "emitterBehaviors.fingerAttractor.enabled")
-        }
         return layer
     }
 
@@ -225,14 +247,14 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
         case stationary
     }
 
-    public static let outset: CGFloat = 20
+    public static let outset = MediaDustLayout.outset
 
-    private let cell = CAEmitterCell()
+    private let cell: CAEmitterCell
     private let holes = LoomMediaDustMask()
     private var playback = MediaDustPlayback()
     public var revealed: Bool { playback.revealed }
     private var animatedFor: CGSize?
-    private var holeSignature: [CGFloat] = [0]
+    private var cuts = MediaDustHoles()
     public let mode: Mode
     public var windowFrozen: Bool {
         get { playback.windowFrozen }
@@ -241,61 +263,13 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
 
     public init(mode: Mode) {
         self.mode = mode
+        let recipe: SpoilerDustRecipe = mode == .moving ? .movingMedia : .stationaryMedia
+        cell = SpoilerDust.cell(recipe)
         super.init()
         cell.color = CGColor.loomRGB(0xFFFFFF, 0)
-        cell.contents = SpoilerDust.speckle
-        cell.contentsScale = 1.8
-        cell.emissionRange = .pi * 2
-        cell.lifetime = 8
-        cell.scale = 0.5
-        cell.velocityRange = 0
-        cell.name = "dustCell"
-        cell.alphaRange = 1
-        cell.setValue("point", forKey: "particleType")
-        cell.setValue(1.0, forKey: "mass")
-        cell.setValue(0.01, forKey: "massRange")
-        var behaviors: [NSObject] = []
-        if mode == .moving {
-            for name in ["randomAttractor0", "randomAttractor1"] {
-                guard let b = SpoilerDust.behavior("simpleAttractor") else { continue }
-                b.setValue(name, forKey: "name")
-                b.setValue(20, forKey: "falloff")
-                b.setValue(35, forKey: "radius")
-                b.setValue(5, forKey: "stiffness")
-                b.setValue(NSValue(point: .zero), forKey: "position")
-                behaviors.append(b)
-            }
-            if let finger = SpoilerDust.behavior("simpleAttractor") {
-                finger.setValue("fingerAttractor", forKey: "name")
-                behaviors.append(finger)
-            }
-        }
-        if let alpha = SpoilerDust.behavior("valueOverLife") {
-            alpha.setValue("color.alpha", forKey: "keyPath")
-            alpha.setValue(Array(repeating: [0, 0, 1, 0, -1] as [Double], count: 8).flatMap { $0 }, forKey: "values")
-            alpha.setValue(true, forKey: "additive")
-            behaviors.append(alpha)
-        }
-        if let grow = SpoilerDust.behavior("valueOverLife") {
-            grow.setValue("scale", forKey: "keyPath")
-            grow.setValue([0.0, 0.5], forKey: "values")
-            grow.setValue([0.0, 0.05], forKey: "locations")
-            behaviors.append(grow)
-        }
-        masksToBounds = true
-        allowsGroupOpacity = true
-        lifetime = 1
-        seed = arc4random()
+        SpoilerDust.fill(self, with: cell, recipe)
         emitterShape = .rectangle
-        emitterCells = [cell]
-        if behaviors.count == (mode == .stationary ? 2 : 5) {
-            setValue(behaviors, forKey: "emitterBehaviors")
-        }
         if mode == .moving {
-            if behaviors.count == 5 {
-                setValue(4.0, forKeyPath: "emitterBehaviors.fingerAttractor.stiffness")
-                setValue(false, forKeyPath: "emitterBehaviors.fingerAttractor.enabled")
-            }
             holes.fillRule = .evenOdd
             mask = holes
         }
@@ -303,44 +277,36 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
 
     public override init(layer: Any) {
         self.mode = (layer as? LoomMediaDustLayer)?.mode ?? .moving
+        cell = CAEmitterCell()
         super.init(layer: layer)
     }
 
     public required init?(coder: NSCoder) { fatalError() }
 
     public func layout(in bounds: CGRect, particles cap: Float?) {
-        let outset = mode == .stationary ? 0 : Self.outset
-        let frame = bounds.insetBy(dx: -outset, dy: -outset)
-        guard self.frame != frame else { return }
-        self.frame = frame
-        let size = frame.size
+        let layout = MediaDustLayout(bounds, moving: mode == .moving)
+        guard frame != layout.frame else { return }
+        frame = layout.frame
+        let size = layout.frame.size
         emitterSize = size
-        emitterPosition = CGPoint(x: size.width / 2, y: size.height / 2)
-        let density: Float = mode == .stationary ? 0.016 : 0.02
-        cell.birthRate = SpoilerDustPlan.mediaBirthRate(size: size, density: density, cap: cap, lifetime: cell.lifetime)
+        emitterPosition = layout.center
+        cell.birthRate = SpoilerDustPlan.mediaBirthRate(size: size, density: layout.density, cap: cap, lifetime: cell.lifetime)
         emitterCells = [cell]
         if mode == .moving {
             holes.frame = CGRect(origin: .zero, size: size)
             let attractor = SpoilerDustPlan.attractor(for: size)
             setValue(attractor.radius, forKeyPath: "emitterBehaviors.fingerAttractor.radius")
             setValue(attractor.falloff, forKeyPath: "emitterBehaviors.fingerAttractor.falloff")
-            holeSignature = []
-            if animatedFor == nil, size.width > 0 { wander(size) }
+            cuts.invalidate()
+            if animatedFor != size, size.width > 0 { wander(size) }
         }
     }
 
     public func cut(_ rects: [(CGRect, CGFloat)]) {
-        var signature: [CGFloat] = [bounds.width, bounds.height]
-        for (r, c) in rects { signature += [r.minX, r.minY, r.width, r.height, c] }
-        guard signature != holeSignature else { return }
-        holeSignature = signature
-        let o = LoomMediaDustLayer.outset
+        guard let cut = cuts.cut(rects.map { MediaDustHoles.Hole($0, radius: $1) }, in: bounds.size) else { return }
         let path = CGMutablePath()
         path.addRect(CGRect(origin: .zero, size: bounds.size))
-        for (r, c) in rects where r.width > 0 && r.height > 0 {
-            let radius = min(c, r.width / 2, r.height / 2)
-            path.addRoundedRect(in: r.offsetBy(dx: o, dy: o), cornerWidth: radius, cornerHeight: radius)
-        }
+        for hole in cut { path.addRoundedRect(in: hole.rect, cornerWidth: hole.radius, cornerHeight: hole.radius) }
         holes.path = path
     }
 
@@ -433,22 +399,17 @@ package final class LoomPendingMask: CAGradientLayer {
     private var sweep: LoomPendingSweep?
 
     package func update(_ host: CGRect, sweep: LoomPendingSweep = LoomPendingSweep()) {
-        let band = max(1, sweep.band)
-        let travel = host.width + band
-        let width = host.width + 2 * travel
-        let bounds = CGRect(x: 0, y: 0, width: width, height: host.height)
-        let position = CGPoint(x: host.minX - band / 2, y: host.minY + host.height / 2)
-        guard self.bounds != bounds || self.position != position || self.sweep != sweep || animation(forKey: LoomPendingMask.animationKey) == nil else { return }
+        let track = sweep.track(over: host)
+        guard bounds != track.bounds || position != track.position || self.sweep != sweep || animation(forKey: LoomPendingMask.animationKey) == nil else { return }
         self.sweep = sweep
         colors = [CGColor.loomRGB(0), CGColor.loomRGB(0, sweep.middle), CGColor.loomRGB(0)]
-        let dip = width > 0 ? band / 2 / width : 0
-        locations = [NSNumber(value: Double(0.5 - dip)), 0.5, NSNumber(value: Double(0.5 + dip))]
-        self.bounds = bounds
-        self.position = position
+        locations = track.stops.map(NSNumber.init(value:))
+        bounds = track.bounds
+        position = track.position
         removeAnimation(forKey: LoomPendingMask.animationKey)
         let a = CABasicAnimation(keyPath: "position.x")
         a.fromValue = 0.0
-        a.toValue = host.width + band
+        a.toValue = track.travel
         a.isAdditive = true
         a.duration = sweep.duration
         a.repeatCount = .infinity

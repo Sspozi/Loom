@@ -1077,6 +1077,24 @@ struct KCompiler {
     private mutating func each(_ op: EachOp, _ f: Int32, _ base: Int, _ source: KV, _ initial: KV?, _ env: KEnv) throws -> KV {
         guard f >= 0, Int(f) < program.count, op != .groupBy else { throw KFail() }
         guard depth % VM.tailDepthUnit + 1 < VM.callDepthLimit else { throw KFail() }
+        if op == .sum, !looping, nest == 0, inPlaceSlot == nil, case let .slot(slot) = source {
+            let body = program[Int(f)].code
+            var field: LoomFieldSite?
+            if body.count == 2, case let .local(local) = body[0], local == Int32(base), case let .field(site) = body[1] { field = site }
+            if body.count == 1, case let .localField(local, site) = body[0], local == Int32(base) { field = site }
+            if let field {
+                let name = site(field), cache = newCache()
+                cost += 2
+                if speculate {
+                    let result = try newS()
+                    try emit(KI(op: .sumSlotFieldS, d: result, a: slot, c: cache, e: name))
+                    return .s(result)
+                }
+                let result = try newV()
+                try emit(KI(op: .sumSlotFieldV, d: result, a: slot, c: cache, e: name))
+                return .v(result)
+            }
+        }
         // sortBy collects the keys like map, then sorts the loaded source list by them (`sortList`), so it needs that list.
         if op == .sortBy, case .range = source { throw KFail() }
         let i = try newS()

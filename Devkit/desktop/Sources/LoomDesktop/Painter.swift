@@ -57,6 +57,7 @@ final class Painter {
     var wallpapers: [ObjectIdentifier: WallpaperMotion] = [:]
     var hovered: Element?
     var focusRing: (() -> KeyboardFocus.Ring?)?
+    var overlays: ((Canvas) -> Double?)?
     var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
     var media = 0.0
@@ -70,6 +71,7 @@ final class Painter {
     var timeEntry: TimeEntry?
     var stepChoice: StepChoice?
     var toggleDrag: ToggleDrag?
+    var toggleChoices: [ObjectIdentifier: LoomToggleChoice] = [:]
     let texts = FieldTexts()
     var chartPointer = CGPoint.zero
     var art: ((String, Canvas, CGRect) -> Bool)?
@@ -85,7 +87,7 @@ final class Painter {
     let hoverColors: Bool
     let stateContent: Bool
     var fades = PressFades()
-    var hostMenu: HostMenu?
+    var hostMenu: HostPanel?
     var segmentStrips: [ObjectIdentifier: SegmentStrip] = [:]
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
@@ -119,6 +121,8 @@ final class Painter {
     let clock: Clock
     let document: Document
     private let stacks: Bool
+    private let usesBlend: Bool
+    private let usesMask: Bool
 
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         self.document = document
@@ -132,7 +136,9 @@ final class Painter {
         animations = Animations(document)
         tilts = PointerTilts(document)
         cubes = Cubes(document)
-        stacks = document.nodes.contains { $0.props.contains { $0.key == .zIndex } }
+        stacks = uses([.zIndex])
+        usesBlend = uses([.blend])
+        usesMask = uses([.mask])
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -151,6 +157,7 @@ final class Painter {
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
         fireTimers.removeAll(keepingCapacity: true)
+        mediaPlayers.inActiveWindow = glass.keyWindow()
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.place.bounds(bounds)
         screen = size
@@ -167,8 +174,9 @@ final class Painter {
         if let ring = focusRing?() {
             canvas.fill(ring.frame, Radii(ring.radius).clamped(ring.frame.size), nil, border: 2, borderInk: palette.ink(.token("accent"), "accent").faded(0.6))
         }
+        if let next = overlays?(canvas) { again(next) }
         editMenus(on: canvas)
-        if let hostMenu { paint(hostMenu, over: root, on: canvas) }
+        hostMenu?.paint(with: self, over: root, on: canvas)
         glass.end()
         return wake
     }
@@ -232,7 +240,7 @@ final class Painter {
             if e === reorder.container { gap(reorder, canvas) }
             if e === reorder.loop { return drawRows(reorder, canvas, visible) }
         }
-        guard e.children.contains(where: { look($0).cuts }) else {
+        guard usesBlend, e.children.contains(where: { look($0).cuts }) else {
             for (child, look) in shownChildren(e) { draw(child, look, canvas, visible) }
             return
         }
@@ -334,9 +342,10 @@ final class Painter {
             }
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
-        if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
-        (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
-        let layered = !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.draws && ![.text, .image, .media, .svg].contains(e.kind)
+        if !c.t.isStraight {
+            if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
+            (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
+        }
         func layer(_ canvas: Canvas) -> Bool {
             glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
         }
@@ -344,7 +353,7 @@ final class Painter {
             if c.mixed(e, blend, layer) { return }
             (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
         }
-        if layered, c.alpha < canvas.alpha * 0.999 {
+        if c.alpha < canvas.alpha * 0.999, !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.draws && ![.text, .image, .media, .svg].contains(e.kind) {
             if c.faded(layer) { return }
             (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
         }
@@ -361,9 +370,9 @@ final class Painter {
     }
 
     private func draw(_ e: Element, _ look: Look, _ shown: Shown?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
-        let area = c.t.area(bounds)
-        if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
-            if area.touches(visible) { again(1.0 / 60) }
+        let hasMask = usesMask && e.style.mask != .null
+        if hasMask, let strips = maskStrips(e, c, bounds) {
+            if c.t.area(bounds).touches(visible) { again(1.0 / 60) }
             for strip in strips {
                 guard strip.area.touches(visible) else { continue }
                 c.clipped(to: strip.area) { clipped in
@@ -374,7 +383,7 @@ final class Painter {
             }
             return
         }
-        if e.style.mask != .null, let mask = mask(e, bounds) {
+        if hasMask, let mask = mask(e, bounds) {
             if shown == nil, fills(mask, e, look, c, bounds, radii), !mask.isImage { return }
             if !(mask.isImage && fills(mask, e, look, c, bounds, radii)) {
                 return masked(e, mask, c, bounds, visible) {
@@ -389,7 +398,7 @@ final class Painter {
     }
 
     private func paint(_ e: Element, _ look: Look, _ shown: Shown?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
-        let area = c.t.area(bounds), leaf = !e.hasChildren
+        let leaf = !e.hasChildren
         let paintBorder: (() -> Void)?
         var surface = c
         surface.blend = c.frame == nil && c.mixing !== e ? look.blend : nil
@@ -418,6 +427,7 @@ final class Painter {
                 _ = e.takeRevealAnimation()
             }
             if look.clips || scrolls {
+                let area = c.t.area(bounds)
                 func descend(_ clipped: Canvas, _ area: Area, source: Bool = false) {
                     var inner = clipped
                     if scrolls { inner.t = clipped.t.moved(-e.scrollOffset.x.native, -e.scrollOffset.y.native) }
@@ -580,10 +590,11 @@ final class Painter {
     }
 
     func animated(_ e: Element) -> Shown? {
+        animations.follow(e)
         guard animations.covers(e), !isFixture || e.style.scrub != nil else { return nil }
         let shown = shown(e)
         guard shown.running || e.style.scrub != nil else { return nil }
-        if shown.running { again(1.0 / 60) }
+        if shown.running, !animations.stands(e) { again(1.0 / 60) }
         return shown.look
     }
 
@@ -1042,10 +1053,10 @@ final class Painter {
             if case .record = s.symbol { return }
             return standIn(c, rect, tint ?? palette.ink(e.effectiveForeground, "accent"))
         }
-        draw(name, c, rect, radii, mode: s.contentMode, current: palette.ink(e.effectiveForeground, "text"), tint: tint, blur: blur ?? look(e).blur, gray: s.linearGray && tint == nil)
+        draw(name, c, rect, radii, mode: s.contentMode, current: palette.ink(e.effectiveForeground, "text"), tint: tint, blur: blur ?? look(e).blur, gray: s.linearGray && tint == nil, sampling: LoomImageSampling(s.sampling))
     }
 
-    func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?, blur: Double = 0, gray: Bool = false) {
+    func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?, blur: Double = 0, gray: Bool = false, sampling: LoomImageSampling = .linear) {
         if art?(name, c, rect) == true || hosted(name, c, rect, radii, mode: mode, tint: tint) { return }
         switch gray ? images.gray(name) : images.art(name) {
         case let .vector(vector, icon)?:
@@ -1076,7 +1087,7 @@ final class Painter {
             let soft = blur > 0 && !mode.hasPrefix("slice") && !mode.hasPrefix("nine") && c.blurred(id, rect, picture: Self.placed(size, in: rect, mode: mode), radius: blur, time: time, tint: tint)
             if mode.hasPrefix("slice") || mode.hasPrefix("nine"), size.width > 0 {
                 slices(id, size, mode, c, rect, tint)
-            } else if !soft, !c.image(id, rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: time, tint: tint) {
+            } else if !soft, !c.image(sampled(id, sampling, c, Self.placed(size, in: rect, mode: mode)), rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: time, tint: tint) {
                 placeholder(name, c, rect, radii)
             }
             if loom_image_duration(id) > 0, loom_image_frame_count(id) > 1 { again(1.0 / 60) }
@@ -1207,7 +1218,8 @@ final class Painter {
             return
         }
         let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id))), played = mediaPlayers.show(e, name, id, at: time)
-        if !c.image(id, rect, picture: Self.placed(size, in: rect, mode: mode), radii, time: played?.time ?? time, tint: tint) {
+        let picture = Self.placed(size, in: rect, mode: mode)
+        if !c.image(sampled(id, LoomImageSampling(e.style.sampling), c, picture), rect, picture: picture, radii, time: played?.time ?? time, tint: tint) {
             placeholder(name, c, rect, radii)
         }
         if played?.moves ?? (loom_image_duration(id) > 0 && loom_image_frame_count(id) > 1) { again(1.0 / 60) }
@@ -1224,9 +1236,18 @@ final class Painter {
         }
     }
 
+    func toggleChoice(_ e: Element) -> Bool? {
+        guard let choice = toggleChoices[ObjectIdentifier(e)], choice.toggle === e else { return nil }
+        return choice.side
+    }
+
+    func settleToggles() {
+        for key in toggleChoices.keys where toggleChoices[key]?.outlivesRender() != true { toggleChoices[key] = nil }
+    }
+
     private func toggle(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let drag = toggleDrag.flatMap { $0.element === e && $0.motion.isDragged ? $0.motion : nil }
-        let on = drag?.side ?? (e.style.value != 0)
+        let on = drag?.side ?? toggleChoice(e) ?? (e.style.value != 0)
         let k = max(0, min(bounds.width / 44, bounds.height / 24))
         let disabled = e.style.disabled
         let track = CGRect(x: bounds.midX - 22 * k, y: bounds.midY - 10 * k, width: 44 * k, height: 20 * k)

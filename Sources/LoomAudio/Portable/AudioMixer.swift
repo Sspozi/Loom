@@ -300,12 +300,11 @@ final class LoomAudioReader {
     static let chunk = 1024
 
     private let clip: LoomAudioClip
-    private let loop: Bool
     private let mono: Bool
     private let ratio: Double
     private var fraction = 0.0
     private var frames: (SIMD2<Float>, SIMD2<Float>, SIMD2<Float>, SIMD2<Float>) = (.zero, .zero, .zero, .zero)
-    private var cursor: Int
+    private var head: LoomAudioReadHead
     private var tail = 0
     private var scratch: [[Float]]
     private var filled = 0
@@ -313,10 +312,9 @@ final class LoomAudioReader {
 
     init(_ clip: LoomAudioClip, loop: Bool, from offset: Double, mono: Bool) {
         self.clip = clip
-        self.loop = loop
         self.mono = mono
         ratio = Double(clip.sourceRate) / LoomAudioEngine.sampleRate
-        cursor = min(clip.sourceFrames, max(0, Int(offset * Double(clip.sourceRate))))
+        head = LoomAudioReadHead(clip, loop: loop, from: offset)
         scratch = [[Float]](repeating: [Float](repeating: 0, count: Self.chunk), count: clip.channels)
         frames.1 = pull()
         frames.2 = pull()
@@ -357,13 +355,8 @@ final class LoomAudioReader {
 
     private func refill() {
         (used, filled) = (0, 0)
-        if cursor >= clip.sourceFrames {
-            guard loop, clip.sourceFrames > 0 else { return }
-            cursor = 0
-        }
-        let count = min(Self.chunk, clip.sourceFrames - cursor)
-        for channel in 0..<clip.channels { clip.read(channel: channel, from: cursor, count: count, into: &scratch[channel], at: 0) }
-        cursor += count
-        filled = count
+        guard let part = head.take(Self.chunk) else { return }
+        for channel in 0..<clip.channels { clip.read(channel: channel, from: part.lowerBound, count: part.count, into: &scratch[channel], at: 0) }
+        filled = part.count
     }
 }

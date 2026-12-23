@@ -4278,7 +4278,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 activate(e, directInput: true, turning: l.isOn)
                 updateNow()
             }
-            if e.style.disabled || t.style.disabled || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
+            if !LoomToggleChoice.isKept(by: t, in: e), l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
             return
         }
         guard !disabledButton, windowPress?.hasDragged != true else { return }
@@ -4306,7 +4306,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func activate(_ e: Element, flipping t: Element, directInput: Bool = false, at local: CGPoint? = nil) {
         if runtime.hasBusy, e.isInBusySubtree || t.isInBusySubtree { return }
-        guard let l = t.renderObject as? ToggleLayer, !t.style.controlled, !t.style.disabled, !e.style.disabled else {
+        guard let l = t.renderObject as? ToggleLayer, LoomToggleChoice.isKept(by: t, in: e) else {
             activate(e, directInput: directInput, at: local)
             return
         }

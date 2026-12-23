@@ -72,7 +72,7 @@ extension Screen {
         } else if name == "space" || name == "enter" {
             guard KeyboardFocus.presses(e) else { return true }
             let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
-            activate(e, center, window(e).apply(center), 0)
+            activate(e, center, window(e).apply(center), 0, flipping: e.kind == .toggle ? e : nil)
         } else if !e.style.disabled {
             step(e, to: (e.kind == .stepSlider ? Double(shownStep(e)) : currentValue(e.style)) + KeyboardFocus.change(name, e))
         }

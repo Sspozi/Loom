@@ -1,6 +1,5 @@
 import LoomCompiler
-import LoomCore
-@testable import LoomUI
+@testable import LoomCore
 import XCTest
 
 final class ElementInspectionTests: XCTestCase {
@@ -190,5 +189,17 @@ final class ElementInspectionTests: XCTestCase {
         XCTAssertEqual((name["text"] as? String)?.count, 256)
         XCTAssertNotNil(name["value"])
         XCTAssertEqual((host.inspectionTree(.init(limit: 50)).last?["text"] as? String)?.count, 300)
+    }
+
+    func testInspectionLimits() {
+        var rows = Array(repeating: [String: Any](), count: 5001)
+        ElementInspectionLimits.markTruncated(&rows, limit: 5001)
+        XCTAssertEqual(rows.count, 5000)
+        XCTAssertEqual(rows.last?["more"] as? Bool, true)
+        XCTAssertEqual(ElementInspectionQuery(limit: 1, tokens: 1).budget, 768)
+        XCTAssertEqual(ElementInspectionQuery(limit: 1, tokens: 70000).budget, 192000)
+        XCTAssertEqual(ElementInspectionQuery(limit: 1, tokens: 1, analysis: true).budget, 8 << 20)
+        XCTAssertEqual(ElementInspectionLimits.coordinate(.infinity), 0)
+        XCTAssertEqual(ElementInspectionLimits.coordinate(-2000000), -1000000)
     }
 }

@@ -175,6 +175,7 @@ struct State {
     rows: Vec<Row>,
     clusters: Vec<LoomTextCluster>,
     breaks: Vec<u32>,
+    features: HashMap<u32, Vec<String>>,
     blocks: HashMap<u32, Rc<Block>>,
     sources: HashMap<u64, Vec<u32>>,
     next: u32,
@@ -202,7 +203,7 @@ pub fn count() -> u32 {
 
 pub fn reset() {
     STATE.with_borrow_mut(|s| {
-        *s = State { system: s.system.take(), ..State::default() };
+        *s = State { system: s.system.take(), features: std::mem::take(&mut s.features), ..State::default() };
     });
 }
 
@@ -1094,9 +1095,12 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
         face.style = FontStyle::Italic;
     }
     let kern = finite(kern);
-    let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
-    let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen);
-    face.features = FontFeatures::new(chosen.filter_map(|(tag, value, _)| Some((tag.parse().ok()?, value))));
+    face.features = STATE.with_borrow(|s| {
+        let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
+        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
+        let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
+        FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
+    });
     Style {
         font: face,
         size: finite(size).clamp(1., 400.),
@@ -1323,6 +1327,12 @@ pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
 #[ffi_export]
 pub fn loom_text_break(index: u32) -> u32 {
     STATE.with_borrow(|s| s.breaks.get(index as usize).copied().unwrap_or_default())
+}
+
+#[ffi_export]
+pub fn loom_text_features(set: u32, tags: char_p::Ref<'_>) {
+    let tags = tags.to_str().split(',').map(str::to_owned).collect();
+    STATE.with_borrow_mut(|s| s.features.insert(set, tags));
 }
 
 #[ffi_export]
@@ -1916,6 +1926,23 @@ mod tests {
                 assert_eq!(line.index(left + (right - left) * 0.75), letter[1], "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_face_takes_the_features_of_its_set() {
+        let system = bundled();
+        system.add_fonts(vec![include_bytes!("../../fonts/IBMPlexSans-Regular.ttf").as_slice().into()]).unwrap();
+        install(system);
+        loom_text_features(1, c"ss01".into());
+        loom_text_features(2, c"none,sups".into());
+        let width = |text: &std::ffi::CStr, set: u32| -> f32 {
+            let count = loom_text_shape(text.into(), c"IBM Plex Sans".into(), 20., 400., set << 16, 0.);
+            (0..count).map(|index| loom_text_cluster(index).advance).sum()
+        };
+        assert!(width(c"aa", 1) > width(c"aa", 0) + 1.);
+        assert!(width(c"12", 2) < width(c"12", 0) - 5.);
+        assert_eq!(width(c"12", 1), width(c"12", 0));
+        assert_eq!(width(c"12", 3), width(c"12", 0));
     }
 
     #[test]

@@ -107,5 +107,17 @@ final class GPUIAnimationTrackTests: XCTestCase {
         XCTAssertNil(Tracks.Spring(mass: 1, stiffness: 4, damping: 5, velocity: 0))
         XCTAssertNil(Tracks.Spring(mass: 0, stiffness: 4, damping: 1, velocity: 0))
     }
+
+    func testTargetsReadNumbersOrOneBoxedShape() {
+        let boxes: [Tracks.Target: Tracks.Target.Box] = [.position: .point, .boundsOrigin: .point, .boundsSize: .size, .translation: .size,
+                                                         .bounds: .rect, .transform: .transform]
+        let targets: [Tracks.Target] = [.position, .positionX, .positionY, .bounds, .boundsOrigin, .boundsX, .boundsY, .boundsSize, .width,
+                                        .height, .opacity, .cornerRadius, .transform, .scale, .scaleX, .scaleY, .rotation, .translation,
+                                        .translationX, .translationY, .unseen]
+        for target in targets {
+            XCTAssertEqual(target.box, boxes[target])
+            XCTAssertEqual(target.readsNumber, boxes[target] == nil)
+        }
+    }
 }
 #endif

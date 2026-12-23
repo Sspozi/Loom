@@ -1,41 +1,6 @@
 import Foundation
 import LoomCore
 
-typealias LoomAccessibilityText = (string: NSString, links: [(range: NSRange, target: String)])
-
-enum LoomAccessibilityRole {
-    case button, checkBox, radioButton, staticText, link, image, slider, levelIndicator, progressIndicator, group, row, menuItem, tabGroup, textField, radioGroup
-
-    init(_ state: LoomSpokenContent.State) {
-        self = state == .radioButton ? .radioButton : .checkBox
-    }
-
-    init?(named name: String) {
-        if let state = LoomSpokenContent.State(role: name) {
-            self.init(state)
-            return
-        }
-        switch name {
-        case "button", "buttonWithChildren": self = .button
-        case "staticText", "staticTextValue", "text", "sensitive": self = .staticText
-        case "link": self = .link
-        case "image": self = .image
-        case "slider": self = .slider
-        case "levelIndicator": self = .levelIndicator
-        case "progressIndicator": self = .progressIndicator
-        case "group", "groupWithChildren": self = .group
-        case "row": self = .row
-        case "menuItem": self = .menuItem
-        case "tabGroup": self = .tabGroup
-        default: return nil
-        }
-    }
-
-    static func exposesChildren(named name: String) -> Bool { name == "groupWithChildren" || name == "buttonWithChildren" }
-
-    var holdsState: Bool { self == .checkBox || self == .radioButton }
-}
-
 enum LoomAccessibilityValue: Equatable {
     case text(String)
     case number(Double)
@@ -69,65 +34,28 @@ protocol LoomAccessibilityHost: AnyObject {
     func shownControl(_ e: Element) -> LoomShownControl?
 }
 
+private struct LoomAccessibilityHostReader<Host: LoomAccessibilityHost>: LoomAccessibilityReader {
+    let host: Host
+
+    var hasAdjustables: Bool { host.runtime.hasAdjustables }
+    var readsSensitive: Bool { host.readsSensitive }
+    func pressAction(for e: Element) -> Int32? { host.accessibilityPressAction(for: e) }
+    func isReadable(_ e: Element) -> Bool { host.hasNativeView(e) }
+    func offersTextActions(_ e: Element) -> Bool { host.offersTextActions(e) }
+    func styledText(_ e: Element) -> LoomAccessibilityText? { host.styledText(e) }
+    func secretText(_ e: Element) -> String? { host.secretText(e) }
+}
+
 extension LoomAccessibilityHost {
     func accessibilityPressAction(for element: Element) -> Int32? {
         trust == .app ? element.style.onAccessibilityPress : nil
     }
 
-    func accessibilityRole(for e: Element) -> LoomAccessibilityRole? {
-        var parsedText: NSString?
-        return accessibilityRole(for: e, parsedText: &parsedText)
-    }
+    private var reader: LoomAccessibilityHostReader<Self> { LoomAccessibilityHostReader(host: self) }
 
-    private func accessibilityRole(for e: Element, parsedText: inout NSString?) -> LoomAccessibilityRole? {
-        let explicit = e.style.accessibilityRole
-        if explicit == "none" { return nil }
-        if let role = LoomAccessibilityRole(named: explicit) { return role }
-        if runtime.hasAdjustables, e.style.onAccessibilityAdjust != nil, e.style.onTap == nil, accessibilityPressAction(for: e) == nil { return .slider }
-        switch e.kind {
-        case .text:
-            if offersTextActions(e) { return .group }
-            if e.layoutParent?.kind == .button || e.layoutParent?.style.onTap != nil { return nil }
-            if accessibilityPressAction(for: e) != nil { return .button }
-            guard let text = styledText(e) else { return .staticText }
-            parsedText = text.string
-            if text.links.isEmpty { return .staticText }
-            return singleLink(e, in: text) == nil ? .group : .link
-        case .button: return .button
-        case .toggle: return .checkBox
-        case .slider, .stepSlider: return .slider
-        case .progress: return .progressIndicator
-        case .image: return !e.style.checkmark.isEmpty ? .checkBox : (e.style.accessibilityLabel.isEmpty ? nil : .image)
-        case .textField, .searchField, .tokenField: return .textField
-        case .segments: return .radioGroup
-        case .chart: return .image
-        case .chartPreview: return .slider
-        case .chartLegend: return .group
-        default:
-            if e.style.onTap != nil || accessibilityPressAction(for: e) != nil { return .button }
-            return e.style.accessibilityLabel.isEmpty || holdsReadableViews(e) ? nil : .group
-        }
-    }
+    func accessibilityRole(for e: Element) -> LoomAccessibilityRole? { reader.role(of: e) }
 
-    private func holdsReadableViews(_ e: Element) -> Bool {
-        e.children.contains { child in
-            guard !child.style.hidden, child.style.accessibilityRole != "none", e.hostsChosenAlternative(child) else { return false }
-            return child.kind.isScroll || child.kind.isFieldInput || hasNativeView(child) || !child.style.accessibilityLabel.isEmpty
-                || accessibilityRole(for: child) != nil || holdsReadableViews(child)
-        }
-    }
-
-    func text(of e: Element, parsed: NSString? = nil) -> String {
-        let raw: String
-        if !e.style.secretText.isEmpty {
-            raw = readsSensitive ? secretText(e) ?? "" : ""
-        } else if let styled = parsed ?? styledText(e)?.string {
-            raw = styled as String
-        } else {
-            raw = e.style.text
-        }
-        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    func text(of e: Element, parsed: NSString? = nil) -> String { reader.text(of: e, parsed: parsed) }
 
     func accessibilityTextLinks(_ e: Element) -> LoomAccessibilityText? {
         e.kind == .text ? styledText(e) : nil
@@ -138,10 +66,7 @@ extension LoomAccessibilityHost {
     }
 
     func singleLink(_ e: Element, in content: @autoclosure () -> LoomAccessibilityText?) -> String? {
-        guard e.style.onTap == nil, let text = content(), text.links.count == 1, let link = text.links.first else { return nil }
-        let whole = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let part = text.string.substring(with: link.range).trimmingCharacters(in: .whitespacesAndNewlines)
-        return !whole.isEmpty && part == whole ? link.target : nil
+        e.singleLink(in: content())
     }
 
     func label(for e: Element) -> String {
@@ -151,7 +76,7 @@ extension LoomAccessibilityHost {
     func accessibilityInfo(for e: Element, prefix: String) -> LoomAccessibilityInfo {
         let style = e.style, explicit = style.accessibilityValue, help = style.accessibilityHelp
         var parsedText: NSString?
-        let role = accessibilityRole(for: e, parsedText: &parsedText) ?? .group
+        let role = reader.role(of: e, parsedText: &parsedText) ?? .group
         var info = LoomAccessibilityInfo(role: role, label: style.accessibilityLabel, help: help.isEmpty ? nil : help, enabled: !style.disabled)
         switch e.kind {
         case .text where style.accessibilityRole == "staticTextValue":

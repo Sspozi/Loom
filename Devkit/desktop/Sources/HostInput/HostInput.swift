@@ -4,16 +4,21 @@ import PlatformServices
 public final class HostInput: PlatformInput {
     private let base: PlatformInput
     private let idle: () -> TimeInterval
+    private let languages: () -> (all: [String], selected: String?)?
 
-    public init(base: PlatformInput, idle: @escaping () -> TimeInterval) {
+    public init(base: PlatformInput, idle: @escaping () -> TimeInterval, languages: @escaping () -> (all: [String], selected: String?)? = { nil }) {
         self.base = base
         self.idle = idle
+        self.languages = languages
     }
 
     public var idleTime: TimeInterval { idle() }
     public var interactionIdleTime: TimeInterval { idle() }
-    public var keyboardLanguages: [String] { base.keyboardLanguages }
-    public var keyboardLanguage: String? { base.keyboardLanguage }
+    public var keyboardLanguages: [String] { languages()?.all ?? base.keyboardLanguages }
+    public var keyboardLanguage: String? {
+        guard let languages = languages() else { return base.keyboardLanguage }
+        return languages.selected
+    }
     public var keyboardSelectionDidChange: Notification.Name { base.keyboardSelectionDidChange }
     public var currentEvent: PlatformInputEvent? { base.currentEvent }
     public var mouseLocation: CGPoint { base.mouseLocation }

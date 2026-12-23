@@ -585,6 +585,43 @@ final class PhysicsTests: XCTestCase {
     }
     #endif
 
+    func testJointReactionForceCarriesTheWeightOfTheHangingBody() {
+        for type in [P2JointType.distance, .prismatic, .revolute] {
+            let w = P2World()
+            w.gravity = V2(0, 10)
+            let hook = w.createBody(P2BodyDef(type: .static))
+            let load = w.createBody(P2BodyDef(type: .dynamic, position: V2(0, type == .revolute ? 0 : 2)))
+            w.addShape(load, .box(0.5, 0.5))
+            var definition = P2JointDef(type: type, bodyA: hook, bodyB: load)
+            definition.length = 2
+            definition.localAxisA = V2(0, 1)
+            definition.enableLimit = true
+            definition.lower = 2
+            definition.upper = 2
+            if type == .revolute { definition.enableLimit = false }
+            let joint = w.createJoint(definition)
+            for _ in 0..<60 { w.step(1 / 60.0) }
+            let force = w.jointReactionForce(joint)
+            XCTAssertEqual(force.x, 0, accuracy: 0.1, "\(type)")
+            XCTAssertEqual(force.y, -10 * w.mass(load), accuracy: 0.5, "\(type)")
+        }
+    }
+
+    func testPrismaticReactionForcePushesAcrossTheAxis() {
+        let w = P2World()
+        w.gravity = V2(0, 10)
+        let rail = w.createBody(P2BodyDef(type: .static))
+        let load = w.createBody(P2BodyDef(type: .dynamic, position: V2(1, 0)))
+        w.addShape(load, .box(0.5, 0.5))
+        var definition = P2JointDef(type: .prismatic, bodyA: rail, bodyB: load)
+        definition.localAxisA = V2(1, 0)
+        let joint = w.createJoint(definition)
+        for _ in 0..<60 { w.step(1 / 60.0) }
+        let force = w.jointReactionForce(joint)
+        XCTAssertEqual(force.x, 0, accuracy: 0.1)
+        XCTAssertEqual(force.y, -10 * w.mass(load), accuracy: 0.5)
+    }
+
     func testRejectsNonFiniteInput() {
         let w = P2World()
         let b = w.createBody(P2BodyDef(type: .dynamic, position: V2(.nan, .infinity)))

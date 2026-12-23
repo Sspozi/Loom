@@ -81,12 +81,18 @@ public final class LoomFrameClockRegistry {
         let interval: Double
         let fast: Bool
         let tick: (Double) -> Void
-        var last: Double = 0
+        var last: Double? { didSet { paused = 0 } }
+        var paused: Double = 0
 
         init(maxFps: Double, fast: Bool, tick: @escaping (Double) -> Void) {
             self.interval = maxFps > 0 ? 1 / maxFps : 0
             self.fast = fast
             self.tick = tick
+        }
+
+        func wait(at now: Double) -> Double {
+            guard let last, interval > 0 else { return 0 }
+            return interval * 0.9 - (now - last)
         }
     }
 
@@ -114,7 +120,11 @@ public final class LoomFrameClockRegistry {
         return rate > 0 ? rate : screenRate
     }
 
-    public func add(maxFps: Double, fast: Bool = false, initialTimestamp: Double = 0, tick: @escaping (Double) -> Void) -> Int {
+    public func nextTick(after now: Double) -> Double? {
+        subscribers.values.map { now + $0.wait(at: now) }.min()
+    }
+
+    public func add(maxFps: Double, fast: Bool = false, initialTimestamp: Double? = nil, tick: @escaping (Double) -> Void) -> Int {
         let id = nextId
         nextId += 1
         let subscriber = Subscriber(maxFps: maxFps, fast: fast, tick: tick)
@@ -127,16 +137,20 @@ public final class LoomFrameClockRegistry {
         subscribers[id] = nil
     }
 
-    public func resetLastTimestamps(to timestamp: Double) {
+    public func resetLastTimestamps(to timestamp: Double?) {
         for subscriber in subscribers.values { subscriber.last = timestamp }
+    }
+
+    public func pause(for seconds: Double) {
+        for subscriber in subscribers.values { subscriber.paused += seconds }
     }
 
     public func deliver(at now: Double, ordered: Bool, bracket: ((Bool, () -> Void) -> Void)? = nil, onSubscriberTick: ((Int, Bool, () -> Void) -> Void)? = nil, afterTicks: (() -> Void)? = nil) {
         let snapshot = subscribers
         let shared = snapshot.count > 1
         func notify(_ id: Int, _ subscriber: Subscriber) {
-            if subscriber.last > 0, subscriber.interval > 0, now - subscriber.last < subscriber.interval * 0.9 { return }
-            let dt = subscriber.last > 0 ? now - subscriber.last : 0
+            guard subscriber.wait(at: now) <= 0 else { return }
+            let dt = subscriber.last.map { now - $0 - subscriber.paused } ?? 0
             subscriber.last = now
             let invoke = { subscriber.tick(dt) }
             if let onSubscriberTick {

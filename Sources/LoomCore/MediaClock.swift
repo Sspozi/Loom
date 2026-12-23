@@ -61,7 +61,7 @@ public struct LoomMediaClock {
 
     public init() {}
 
-    public mutating func show(_ source: LoomMediaSource, _ timeline: LoomMediaTimeline, at now: Double) -> Shown {
+    public mutating func show(_ source: LoomMediaSource, _ timeline: LoomMediaTimeline, at now: Double, inActiveWindow: Bool = true) -> Shown {
         guard let range = source.frameRange(count: timeline.starts.count) else { return Shown(frame: 0, moves: false, events: []) }
         var events: [Value] = []
         if loaded != source.identity {
@@ -78,7 +78,8 @@ public struct LoomMediaClock {
             run = next
             (start, held, step) = (now, nil, -1)
         }
-        if source.playing {
+        let plays = source.playing && inActiveWindow
+        if plays {
             if let held { start = now - held }
             held = nil
         } else if held == nil {
@@ -89,7 +90,7 @@ public struct LoomMediaClock {
         let frame = ended ? range.upperBound : min(range.upperBound, max(range.lowerBound, timeline.frame(at: from + elapsed - pass * length)))
         let reached = Int(min(pass, 1e9)) * range.count + frame - range.lowerBound
         passed(source, timeline, range, to: ended ? range.count : reached, &events)
-        return Shown(frame: frame, moves: source.playing && !ended, events: events)
+        return Shown(frame: frame, moves: plays && !ended, events: events)
     }
 
     private mutating func passed(_ source: LoomMediaSource, _ timeline: LoomMediaTimeline, _ range: ClosedRange<Int>, to reached: Int, _ events: inout [Value]) {

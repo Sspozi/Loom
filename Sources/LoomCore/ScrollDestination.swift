@@ -7,18 +7,19 @@ public struct LoomScrollDestination {
 }
 
 public extension LoomScrollRequest {
-    func destination(from element: Element) -> LoomScrollDestination? {
-        destination(from: element, frame: LoomFocusTraversal.absoluteFrame)
+    func destination(from element: Element, goal: CGFloat? = nil) -> LoomScrollDestination? {
+        destination(from: element, goal: goal, frame: LoomFocusTraversal.absoluteFrame)
     }
 
-    func destination(from element: Element, frame: (Element) -> CGRect) -> LoomScrollDestination? {
+    func destination(from element: Element, goal: CGFloat? = nil, frame: (Element) -> CGRect) -> LoomScrollDestination? {
         switch target {
         case let .offset(offset):
             guard element.kind.isScroll else { return nil }
             return .init(scroll: element, offset: element.leadingScrollOffset(offset), sticksToBottom: false)
         case let .by(delta):
             guard element.kind.isScroll else { return nil }
-            let current = element.kind == .hscroll ? element.leadingScrollOffset(element.scrollOffset.x) : element.scrollOffset.y
+            let position = goal ?? (element.kind == .hscroll ? element.scrollOffset.x : element.scrollOffset.y)
+            let current = element.kind == .hscroll ? element.leadingScrollOffset(position) : position
             return .init(scroll: element, offset: element.leadingScrollOffset(current + delta), sticksToBottom: false)
         case let .anchor(anchor, _) where element.kind.isScroll:
             return edge(of: element, isEnd: LoomScrollTargeting.isEndAnchor(anchor))

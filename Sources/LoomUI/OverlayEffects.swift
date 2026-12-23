@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+@_exported import enum LoomCore.LoomParabola
 
 extension LoomView {
     static let installEffectsLibrary: Void = {

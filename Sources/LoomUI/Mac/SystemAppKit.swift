@@ -94,3 +94,5 @@ public final class LoomSystemHapticPerformer: LoomHapticPerformer {
         NSHapticFeedbackManager.defaultPerformer.perform(kind.feedbackPattern, performanceTime: timing.performanceTime)
     }
 }
+
+extension NSView: GlassMountView {}

@@ -17,7 +17,7 @@ struct Options {
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
                        [--icons folder|set.lvt] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose] [--fixture]
-                       [--shot out.png] [--element id] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
+                       [--shot out.png] [--element id] [--tree out.json] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
                        [--mouse-down x,y] [--mouse-drag x,y] [--mouse-up x,y]
@@ -38,6 +38,7 @@ struct Options {
     var scale = 2.0
     var shot: String?
     var element: String?
+    var tree: URL?
     var steps: [Step] = []
     var verbose = false
     var isFixture = false
@@ -130,6 +131,7 @@ struct Options {
             case "--scale": scale = try numbers(value, 1, argument)[0]
             case "--shot": shot = value
             case "--element": element = value
+            case "--tree": tree = URL(fileURLWithPath: value)
             case "--click": let v = try numbers(value, 2, argument); steps.append(.click(v[0], v[1]))
             case "--tap": steps.append(.tap(value))
             case "--select": let v = try numbers(value, 5, argument); steps.append(.select(CGPoint(x: v[0], y: v[1]), CGPoint(x: v[2], y: v[3]), clicks: UInt32(max(1, min(3, v[4])))))
@@ -166,6 +168,7 @@ struct Options {
             }
         }
         if element != nil, shot == nil { throw Failure("--element needs --shot") }
+        if tree != nil, shot == nil { throw Failure("--tree needs --shot") }
         home = screen == nil && bench == nil
         if let screen {
             self.screen = URL(fileURLWithPath: screen)

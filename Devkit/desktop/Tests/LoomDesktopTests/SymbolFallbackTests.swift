@@ -57,6 +57,13 @@ final class SymbolFallbackTests: XCTestCase {
         XCTAssertEqual(try star("Image(\"star\").contentMode(\"center\").symbol(size: 48).frame(width: 20, height: 40)"), try star(bar(20, 24)))
     }
 
+    func testADocumentCanAskForASymbolOfTheIconSet() throws {
+        let choice = { (name: String) in "if symbolAvailable(\"\(name)\") { \(self.bar(40, 20)) } else { \(self.bar(12, 6)) }" }
+        XCTAssertEqual(try star(choice("star")), try star(bar(40, 20)))
+        XCTAssertEqual(try star(choice("no.such.symbol")), try star(bar(12, 6)))
+        XCTAssertEqual(try star(choice("Star/..")), try star(bar(12, 6)))
+    }
+
     func testASymbolWithoutAFrameTakesItsOwnRoom() throws {
         XCTAssertEqual(try star("HStack { Image(\"star\").symbol(size: 12) \(bar(4, 4)) }"), try star("HStack { \(bar(12, 6)) \(bar(4, 4)) }"))
     }

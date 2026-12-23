@@ -76,33 +76,47 @@ final class WallpaperMotion {
     private var colors: [[Float]] = []
     private var size = CGSize.zero
     private var phase = 0
-    private var from = 0
+    private var from: [CGPoint] = []
     private var steps: [CGFloat] = []
     private var started = 0.0
     private var duration = 0.0
     private var shown: (step: CGFloat, picture: Picture)?
 
-    func picture(_ wallpaper: Wallpaper, in frame: CGSize, at time: Double) -> (picture: Picture, moving: Bool)? {
+    func picture(_ wallpaper: Wallpaper, in frame: CGSize, at time: Double, reducesMotion: Bool = false) -> (picture: Picture, moving: Bool)? {
         let size = LoomWallpaperGradient.imageSize(frame), colors = wallpaper.colors
         guard size.width > 0, size.height > 0 else { return nil }
-        if colors != self.colors || size != self.size {
-            (self.colors, self.size, phase, steps, shown) = (colors, size, wallpaper.phase, [], nil)
+        if reducesMotion { steps = [] }
+        if colors != self.colors || size != self.size && steps.isEmpty {
+            (self.colors, phase, steps, shown) = (colors, wallpaper.phase, [], nil)
         } else if wallpaper.phase != phase {
-            steps = wallpaper.duration > 0.001 && wallpaper.duration.isFinite ? LoomWallpaperGradient.morphSteps(duration: min(wallpaper.duration, 60)) : []
-            (from, phase, started, duration, shown) = (phase, wallpaper.phase, time, min(wallpaper.duration, 60), nil)
+            from = positions(at: step(at: time))
+            duration = min(wallpaper.duration, 60)
+            steps = !reducesMotion && wallpaper.duration > 0.001 && wallpaper.duration.isFinite ? LoomWallpaperGradient.morphSteps(duration: duration) : []
+            (phase, started, shown) = (wallpaper.phase, time, nil)
         }
-        let place = steps.isEmpty ? 1 : max(0, time - started) / duration
-        if place >= 1, !steps.isEmpty { steps = [] }
-        let step = steps.isEmpty ? 1 : at(place)
+        if size != self.size {
+            self.size = size
+            shown = nil
+        }
+        let step = step(at: time)
         if let shown, shown.step == step { return (shown.picture, !steps.isEmpty) }
-        let end = LoomWallpaperGradient.positions(phase)
-        let positions = steps.isEmpty ? end : LoomWallpaperGradient.morphedPositions(from: LoomWallpaperGradient.positions(from), to: end, step: step)
-        let picture = Self.picture(size, colors, positions)
+        let picture = Self.picture(size, colors, positions(at: step))
         shown = (step, picture)
         return (picture, !steps.isEmpty)
     }
 
-    private func at(_ place: Double) -> CGFloat {
+    private func positions(at step: CGFloat) -> [CGPoint] {
+        let end = LoomWallpaperGradient.positions(phase)
+        return steps.isEmpty ? end : LoomWallpaperGradient.morphedPositions(from: from, to: end, step: step)
+    }
+
+    private func step(at time: Double) -> CGFloat {
+        guard !steps.isEmpty else { return 1 }
+        let place = max(0, time - started) / duration
+        if place >= 1 {
+            steps = []
+            return 1
+        }
         let index = place * Double(steps.count - 1), low = Int(index), part = CGFloat(index - Double(low))
         return steps[low] + (steps[min(low + 1, steps.count - 1)] - steps[low]) * part
     }
@@ -139,7 +153,7 @@ extension Painter {
             let motion = wallpapers[ObjectIdentifier(e)] ?? WallpaperMotion()
             wallpapers[ObjectIdentifier(e)] = motion
             motion.turn = turn
-            guard let (picture, moving) = motion.picture(wallpaper, in: frame.size, at: time) else { return }
+            guard let (picture, moving) = motion.picture(wallpaper, in: frame.size, at: time, reducesMotion: reducesMotion) else { return }
             c.pixels(picture.bgra, width: picture.width, bounds, picture: picture.frame(over: frame), radii)
             if moving { again(1.0 / 60) }
         }

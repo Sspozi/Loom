@@ -270,7 +270,7 @@ private struct DesktopKeyframes {
     let gradientStops: GradientTrack<Double>?
     let gradientAngle: LoomKeyframeTrack?
 
-    init(_ k: LoomKeyframes, for element: Element, at now: Double) {
+    init(_ k: LoomKeyframes, for element: Element, at now: Double, on clock: (Double) -> Double) {
         path = element.style.pathData.isEmpty ? nil : PathTrack(k)
         gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
             let colors = list.map { ColorRef($0) }
@@ -282,12 +282,12 @@ private struct DesktopKeyframes {
         }
         fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
         source = k
-        var start = (k.since ?? now) + k.delay
+        var start = clock(k.since ?? now) + k.delay
         if k.globalPhase && k.since == nil {
-            let period = max(0.001, k.duration) * (k.autoreverse ? 2 : 1)
-            start -= start.truncatingRemainder(dividingBy: period)
+            let period = max(0.001, k.duration) * (k.autoreverse ? 2 : 1), begin = now + k.delay
+            start = clock(begin) - begin.truncatingRemainder(dividingBy: period)
         }
-        clock = LoomKeyframeClock(k, start: start)
+        self.clock = LoomKeyframeClock(k, start: start)
         var channels: [String: LoomKeyframeTrack] = [:]
         for name in ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius", "width", "height"] {
             if let values = k.values[name], !values.isEmpty {
@@ -390,7 +390,23 @@ final class Animations {
         }
     }
 
+    private final class Timing {
+        weak var element: Element?
+        let link: ElementLink
+        var clock: ViewClock
+        var paint: Int
+
+        init(_ e: Element, clock: ViewClock, paint: Int) {
+            element = e
+            link = e.link
+            self.clock = clock
+            self.paint = paint
+        }
+    }
+
     private let nodes: Set<Int32>
+    private let timed: Set<Int32>
+    private var timings: [ObjectIdentifier: Timing] = [:]
     private var motions: [ObjectIdentifier: Motion] = [:]
     private var offsets: [ObjectIdentifier: CGPoint] = [:]
     private var lastOffsets: [ObjectIdentifier: CGPoint] = [:]
@@ -403,14 +419,43 @@ final class Animations {
     weak var reordered: Element?
 
     init(_ document: Document) {
-        nodes = Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { $0.key == .animation || $0.key == .colorAnimation || $0.key == .keyframes } }.map(Int32.init))
+        nodes = Self.nodes(of: document, with: [.animation, .colorAnimation, .keyframes])
+        timed = nodes.isEmpty ? [] : Self.nodes(of: document, with: [.speed, .timeOffset, .beginTime])
+    }
+
+    private static func nodes(of document: Document, with keys: Set<PropKey>) -> Set<Int32> {
+        Set(document.nodes.indices.lazy.filter { document.nodes[$0].props.contains { keys.contains($0.key) } }.map(Int32.init))
     }
 
     func covers(_ e: Element) -> Bool { !nodes.isEmpty && nodes.contains(e.node) }
 
+    func follow(_ e: Element) {
+        guard !timed.isEmpty, timed.contains(e.node) else { return }
+        let id = ObjectIdentifier(e), now = e.layoutParent.map { local($0, time) } ?? time
+        if let timing = timings[id], timing.element === e, timing.link === e.link {
+            timing.paint = paint
+            timing.clock.follow(e.style, at: now)
+        } else {
+            timings[id] = Timing(e, clock: ViewClock(e.style, at: now), paint: paint)
+        }
+    }
+
+    func stands(_ e: Element) -> Bool {
+        guard !timed.isEmpty else { return false }
+        return sequence(first: e, next: { $0.layoutParent }).contains { timed.contains($0.node) && ViewClock.stands($0.style) }
+    }
+
+    private func local(_ e: Element, _ time: Double) -> Double {
+        guard !timed.isEmpty else { return time }
+        let outer = e.layoutParent.map { local($0, time) } ?? time
+        guard timed.contains(e.node), let timing = timings[ObjectIdentifier(e)], timing.element === e else { return outer }
+        return timing.clock.time(at: outer)
+    }
+
     func begin(at time: Double, size: CGSize, tracking: Bool) {
         guard !nodes.isEmpty else { return }
         if !motions.isEmpty { motions = motions.filter { $0.value.paint == paint } }
+        if !timings.isEmpty { timings = timings.filter { $0.value.paint == paint } }
         paint += 1
         still = size != self.size
         self.tracking = tracking
@@ -431,7 +476,7 @@ final class Animations {
     }
 
     func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool) -> (look: Shown, running: Bool) {
-        let id = ObjectIdentifier(e), s = e.style
+        let id = ObjectIdentifier(e), s = e.style, now = self.time, time = local(e, now)
         func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
             guard !reduced else {
                 (motion.frames, motion.settling) = (nil, nil)
@@ -446,7 +491,7 @@ final class Animations {
                     output = model
                     _ = motion.settling?.apply(to: &output, at: time)
                 }
-                motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: time) }
+                motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: now) { local(e, $0) } }
             }
             let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time) == true
             return (output, playing || motion.settling != nil || motion.running)

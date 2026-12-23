@@ -148,7 +148,11 @@ final class FilesTests: XCTestCase {
         let workspace = Platform.current.workspace
         let icon = try XCTUnwrap(workspace.iconImage(forFile: file.path, pixelSize: CGSize(width: 32, height: 32)))
         XCTAssertEqual([icon.width, icon.height], [32, 32])
-        for _ in 0..<2 {
+        let wake = HostMainQueue.wake
+        defer { HostMainQueue.wake = wake }
+        var wakes = 0
+        HostMainQueue.wake = { wakes += 1 }
+        for count in 1...2 {
             let answered = expectation(description: "thumbnail")
             workspace.thumbnail(for: file, size: CGSize(width: 64, height: 64), scale: 2) { image in
                 XCTAssertTrue(Thread.isMainThread)
@@ -157,6 +161,13 @@ final class FilesTests: XCTestCase {
                 answered.fulfill()
             }
             wait(for: [answered], timeout: 5)
+            XCTAssertEqual(wakes, count)
         }
+        let previews = try XCTUnwrap(Platform.current.filePreviews)
+        let closed = ["first", "second"].map { expectation(description: $0) }
+        for closed in closed {
+            previews.show { PlatformFilePreview(file: file, title: "Report", closed: { closed.fulfill() }) }
+        }
+        wait(for: closed, timeout: 5, enforceOrder: true)
     }
 }

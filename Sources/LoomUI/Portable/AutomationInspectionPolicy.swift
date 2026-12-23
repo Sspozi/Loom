@@ -39,23 +39,4 @@ enum AutomationInspectionPolicy {
         }
         return false
     }
-
-    static func tokenBudget(tokens: Int, analysis: Bool) -> Int {
-        analysis ? 8 << 20 : min(64000, max(256, tokens)) * 3
-    }
-
-    static func clampCoordinate(_ v: CGFloat) -> Int {
-        v.isFinite ? Int(max(-1_000_000, min(1_000_000, v))) : 0
-    }
-
-    static func isSecure(_ element: Element) -> Bool {
-        element.style.secure || !element.style.secretField.isEmpty || !element.style.secretText.isEmpty
-    }
-
-    static func markTruncated(_ rows: inout [[String: Any]], limit: Int) {
-        if rows.count == limit {
-            rows.removeLast()
-            rows[limit - 2]["more"] = true
-        }
-    }
 }

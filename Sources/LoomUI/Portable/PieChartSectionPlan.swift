@@ -6,17 +6,6 @@ enum PieChartSectionPlan {
     static let edgeBrightnessFactor: CGFloat = 0.96
     static let fontCacheLimit = 64
     static let labelCacheLimit = 256
-    static let tooltipHorizontalPadding: CGFloat = 16
-    static let tooltipVerticalPadding: CGFloat = 10
-    static let tooltipMaterialOrigin = CGPoint(x: -10, y: -5)
-    static let tooltipMaterialExtra = CGSize(width: 20, height: 10)
-
-    struct TooltipMetrics: Equatable {
-        let size: CGSize
-        let textPosition: CGPoint
-        let materialSize: CGSize
-        let materialOrigin: CGPoint
-    }
 
     static func replicatorAngle(instances: Int) -> CGFloat {
         guard instances > 0 else { return 0 }
@@ -30,27 +19,6 @@ enum PieChartSectionPlan {
     static func particleSize(pixelWidth: Int, pixelHeight: Int, imageScale: CGFloat) -> CGSize {
         let factor = particleScale(imageScale)
         return CGSize(width: CGFloat(pixelWidth) / factor, height: CGFloat(pixelHeight) / factor)
-    }
-
-    static func tooltipMetrics(labelSize: CGSize) -> TooltipMetrics {
-        let size = CGSize(
-            width: labelSize.width + tooltipHorizontalPadding,
-            height: labelSize.height + tooltipVerticalPadding
-        )
-        let textPosition = CGPoint(
-            x: ((size.width - labelSize.width) / 2).rounded(),
-            y: ((size.height - labelSize.height) / 2).rounded()
-        )
-        let materialSize = CGSize(
-            width: size.width + tooltipMaterialExtra.width,
-            height: size.height + tooltipMaterialExtra.height
-        )
-        return TooltipMetrics(
-            size: size,
-            textPosition: textPosition,
-            materialSize: materialSize,
-            materialOrigin: tooltipMaterialOrigin
-        )
     }
 
     static func totalLimit(for size: CGSize) -> CGFloat {

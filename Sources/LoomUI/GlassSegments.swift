@@ -247,7 +247,7 @@ final class SegmentsLayer: LoomLayer {
                 layer.contents = nil
                 layer.removeFromSuperlayer()
             }
-            LoomLensLayers.pop(layer, from: 1, to: 0, duration: 0.25)
+            LoomLensLayers.pop(layer, from: 1, to: 0, duration: LoomSegmentIcons.exit)
             layer.opacity = 0
             LoomLayerTransaction.commit()
         }
@@ -499,7 +499,7 @@ final class SegmentsLayer: LoomLayer {
                 guard let icon, icon.load.generation == generation else { return }
                 let appears = icon.layer.contents == nil && image != nil && icon.animatesIn
                 LoomLayerTransaction.still { icon.layer.contents = image }
-                if appears { LoomLensLayers.pop(icon.layer, from: 0, to: 1, duration: 0.2) }
+                if appears { LoomLensLayers.pop(icon.layer, from: 0, to: 1, duration: LoomSegmentIcons.entrance) }
             }
         }
     }

@@ -418,7 +418,7 @@ final class TimePickerTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === picker.responder)
         XCTAssertTrue(hour.accessibilityPerformIncrement())
         view.updateNow()
-        XCTAssertEqual(picker.accessibilityTimeValue, "10:05")
+        XCTAssertEqual(picker.speech.value, "10:05")
         XCTAssertEqual(view.runtime.value(of: "changes"), .int(1))
 
         view.runtime.set("locked", .bool(true))
@@ -435,7 +435,7 @@ final class TimePickerTests: XCTestCase {
         view.mouseDown(with: event)
         view.updateNow()
         XCTAssertFalse(window.firstResponder === picker.responder)
-        XCTAssertEqual(picker.accessibilityTimeValue, "10:05")
+        XCTAssertEqual(picker.speech.value, "10:05")
         XCTAssertEqual(view.runtime.value(of: "changes"), .int(1))
 
         view.runtime.set("locked", .bool(false))
@@ -444,7 +444,7 @@ final class TimePickerTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === picker.responder)
         digit(5, picker)
         view.updateNow()
-        XCTAssertEqual(picker.accessibilityTimeValue, "05:05")
+        XCTAssertEqual(picker.speech.value, "05:05")
         XCTAssertEqual(view.runtime.value(of: "changes"), .int(2))
     }
 
@@ -463,7 +463,7 @@ final class TimePickerTests: XCTestCase {
         XCTAssertIdentical(fields.first, layer.fieldAccessibilityElements.first)
         let current = try XCTUnwrap(layer.fieldAccessibilityElements.last)
         XCTAssertTrue(current.accessibilityPerformIncrement())
-        XCTAssertEqual(layer.accessibilityTimeValue, "01:02:05")
+        XCTAssertEqual(layer.speech.value, "01:02:05")
     }
 
     func testReusedPickerRejectsInputFromItsPreviousOwner() throws {
@@ -505,13 +505,13 @@ final class TimePickerTests: XCTestCase {
         XCTAssertFalse(view.focusesKeyField)
         XCTAssertNil(group.accessibilityValue())
         view.updateNow()
-        XCTAssertEqual(layer.accessibilityTimeValue, "17:45")
+        XCTAssertEqual(layer.speech.value, "17:45")
 
         XCTAssertTrue(view.focusField(id: "end"))
         let current = try XCTUnwrap(layer.accessibilityGroup.accessibilityChildren()?.first as? LoomTimeFieldElement)
         XCTAssertTrue(current.accessibilityPerformIncrement())
         view.updateNow()
-        XCTAssertEqual(layer.accessibilityTimeValue, "18:45")
+        XCTAssertEqual(layer.speech.value, "18:45")
     }
 
     func testLeavingTheWindowOrBeingRemovedDropsTheFocusedField() throws {

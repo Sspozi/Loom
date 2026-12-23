@@ -168,6 +168,57 @@ final class SegmentsTests: XCTestCase {
         XCTAssertEqual(screen.painter.strip(segments).offset, 0)
     }
 
+    private func liftable(_ body: () throws -> Void) rethrows {
+        let lift = Screen.reportsLift
+        Screen.reportsLift = true
+        defer { Screen.reportsLift = lift }
+        try body()
+    }
+
+    func testATrackpadGestureOverTheTitlesKeepsTheAxisItChose() throws {
+        try liftable {
+            let (screen, segments) = try open("state folder = 0\nScrollView { VStack { \(Self.folders); Rect().frame(width: 10, height: 900) } }", CGSize(width: 400, height: 200))
+            let p = CGPoint(x: 200, y: 20), page = try XCTUnwrap(screen.hit(p) { $0.kind == .scroll }?.element)
+            func offsets() -> [CGFloat] { [screen.painter.strip(segments).offset, page.scrollOffset.y] }
+            XCTAssertTrue(screen.scroll(p, dx: -1, dy: -2, precise: true))
+            XCTAssertEqual(offsets(), [0, 0])
+            screen.scroll(p, dx: -5, dy: 0, precise: true)
+            XCTAssertEqual(offsets(), [6, 0])
+            XCTAssertTrue(screen.scroll(p, dx: 0, dy: -40, precise: true))
+            XCTAssertEqual(offsets(), [6, 0])
+            _ = screen.lift()
+            XCTAssertTrue(screen.scroll(p, dx: -2, dy: -1, precise: true))
+            screen.scroll(p, dx: 0, dy: -5, precise: true)
+            XCTAssertEqual(offsets(), [6, 6])
+            screen.scroll(p, dx: -30, dy: -1, precise: true)
+            XCTAssertEqual(offsets(), [6, 7])
+        }
+    }
+
+    func testAShortGestureOverTheTitlesCountsWhenTheFingersLift() throws {
+        try liftable {
+            let (screen, segments) = try open("state folder = 0\nZStack { \(Self.folders) }"), p = CGPoint(x: 200, y: 30)
+            screen.scroll(p, dx: -3, dy: 0, precise: true)
+            XCTAssertEqual(screen.painter.strip(segments).offset, 0)
+            _ = screen.lift()
+            XCTAssertEqual(screen.painter.strip(segments).offset, 3)
+            _ = screen.lift()
+            XCTAssertEqual(screen.painter.strip(segments).offset, 3)
+            screen.scroll(p, dx: -3, dy: 0, precise: true)
+            screen.cancelScroll()
+            _ = screen.lift()
+            XCTAssertEqual(screen.painter.strip(segments).offset, 3)
+        }
+    }
+
+    func testTitlesAtTheirEndKeepAHorizontalGesture() throws {
+        try liftable {
+            let (screen, segments) = try open("state folder = 0\nZStack { \(Self.folders) }")
+            XCTAssertTrue(screen.scroll(CGPoint(x: 200, y: 30), dx: 50, dy: 0, precise: true))
+            XCTAssertEqual(screen.painter.strip(segments).offset, 0)
+        }
+    }
+
     func testASwipeThatTurnsThePageGoesOnOverTheTitles() throws {
         let size = CGSize(width: 300, height: 100)
         let (screen, segments) = try open("state folder = 0\nstate page = 0\nZStack { Pager(selection: $page) { Rect(); \(Self.folders) }.frame(width: 300, height: 100) }", size)
@@ -200,6 +251,37 @@ final class SegmentsTests: XCTestCase {
                 XCTAssertEqual(rect, CGRect(x: place, y: 11, width: 18, height: 18), name)
             }
         }
+    }
+
+    func testAnIconThatJoinsOrLeavesATitleFadesAndGrows() throws {
+        let titles = { (icons: String) in "[[\"id\": \"a\", \"title\": \"Stars\", \"icons\": [\(icons)]], \"All\"]" }
+        let (screen, _) = try open("state tab = 0\nstate both = false\nZStack { Segments(titles: both ? \(titles("\"star\", \"new\"")) : \(titles("\"star\"")), selected: tab) }")
+        var drawn: [String: (alpha: Double, rect: CGRect)] = [:]
+        screen.draw { name, c, rect in drawn[name] = (c.alpha, rect); return true }
+        func frame(_ time: Double) {
+            drawn = [:]
+            screen.frame(CGSize(width: 400, height: 60), scale: 1, time: time)
+        }
+        frame(1)
+        XCTAssertEqual(drawn["star"]?.alpha, 1)
+        screen.clock.uptime = { 0 }
+        screen.show(["both": .bool(true)])
+        frame(2)
+        frame(2.1)
+        XCTAssertEqual(drawn["star"]?.alpha, 1)
+        XCTAssertEqual(try XCTUnwrap(drawn["new"]).alpha, 0.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(drawn["new"]).rect.width, 18 * 0.505, accuracy: 0.001)
+        XCTAssertNotNil(screen.painter.wake)
+        frame(2.3)
+        let place = try XCTUnwrap(drawn["new"]).rect
+        XCTAssertEqual(place.width, 18)
+        screen.show(["both": .bool(false)])
+        frame(3)
+        frame(3.125)
+        XCTAssertEqual(try XCTUnwrap(drawn["new"]).alpha, 0.5, accuracy: 0.001)
+        frame(3.3)
+        XCTAssertNil(drawn["new"])
+        XCTAssertNil(screen.painter.wake)
     }
 
     private func pill(_ screen: Screen, _ segments: Element, at time: Double) throws -> CGFloat {

@@ -1,8 +1,15 @@
 import Foundation
 
 public enum LoomSymbolAvailability {
+    static let longestName = 128
+
     public static func isAvailable(_ name: String) -> Bool {
         system?.isAvailable(name) ?? false
+    }
+
+    static func isAvailable(_ name: String, host: LoomEnvironment?) -> Bool {
+        guard !name.isEmpty, name.utf8.count <= longestName else { return false }
+        return host?.drawsSymbol(name) ?? isAvailable(name)
     }
 }
 
@@ -16,7 +23,7 @@ final class LoomSymbolCache {
     }
 
     func isAvailable(_ name: String) -> Bool {
-        guard !name.isEmpty, name.utf8.count <= 128 else { return false }
+        guard !name.isEmpty, name.utf8.count <= LoomSymbolAvailability.longestName else { return false }
         lock.lock()
         let cached = known[name]
         lock.unlock()

@@ -50,16 +50,16 @@ extension LoomDocs {
             blocks[blocks.count - 1].lines.append(line)
         }
         var out: [LoomDocSection] = []
-        var used: [String: Int] = [:]
+        var used: Set<String> = []
         for block in blocks {
             let text = block.lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             guard text.count > (block.heading.isEmpty ? 0 : block.heading.count + 6) else { continue }
-            var id = block.heading.isEmpty ? base : base + "/" + slug(block.heading.replacingOccurrences(of: "`", with: ""))
-            if let count = used[id] {
-                used[id] = count + 1
-                id += "-\(count + 1)"
-            } else {
-                used[id] = 1
+            let name = block.heading.isEmpty ? base : base + "/" + slug(block.heading.replacingOccurrences(of: "`", with: ""))
+            var id = name
+            var count = 1
+            while !used.insert(id).inserted {
+                count += 1
+                id = "\(name)-\(count)"
             }
             let heading = block.heading.isEmpty ? title : block.heading
             let names = headingNames(block.heading).joined(separator: " ")

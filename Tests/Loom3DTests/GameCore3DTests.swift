@@ -313,6 +313,21 @@ final class GameCoreGalleryTests: XCTestCase {
         XCTAssertEqual(v.runtime.value(of: "sy"), .int(0))
     }
 
+    func testJointsDemoResetReturnsTheMotorValues() throws {
+        Loom3D.install()
+        Loom3D.headless = true
+        defer { Loom3D.headless = false }
+        let page = try XCTUnwrap(LoomGallery.page("g3d-joints"))
+        let v = LoomView(document: try LoomCompiler.compile(page.source), frame: NSRect(x: 0, y: 0, width: 640, height: 600), trust: .app)
+        v.updateNow()
+        v.handle("key", [.string("right"), .bool(true)])
+        v.handle("key", [.string("down"), .bool(true)])
+        XCTAssertEqual(v.runtime.value(of: "speed")?.asDouble, 90)
+        v.handle("key", [.string("r"), .bool(true)])
+        XCTAssertEqual(v.runtime.value(of: "speed")?.asDouble, 60)
+        XCTAssertEqual(v.runtime.value(of: "lift")?.asDouble, 0.8)
+    }
+
     func testPlatformerPageHeroRunsAndCollectsCoins() throws {
         let page = try XCTUnwrap(LoomGallery.page("gamecore-platformer"))
         let v = LoomView(document: try LoomCompiler.compile(page.source), frame: NSRect(x: 0, y: 0, width: 720, height: 600), trust: .user)

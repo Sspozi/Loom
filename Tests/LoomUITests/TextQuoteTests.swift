@@ -49,6 +49,15 @@ final class TextQuoteTests: XCTestCase {
         XCTAssertEqual(b.size.height, 4 + spacing + b.lineHeight + spacing)
     }
 
+    func testATruncatedQuoteStaysInsideTheWidth() throws {
+        let b = try box("[[\"text\": \"A quote truncated to two lines in the reply panel, which is much longer than both of the lines\", \"quote\": \(quote)]]", limit: 2)
+        XCTAssertEqual(b.lines.count, 2)
+        XCTAssertTrue(b.truncated)
+        XCTAssertLessThanOrEqual(b.size.width, 240)
+        let last = try XCTUnwrap(b.lines.last)
+        XCTAssertLessThanOrEqual(CGFloat(CTLineGetTypographicBounds(last, nil, nil, nil)), 240 - 28, "the last line breaks 28 pt narrower too")
+    }
+
     func testTwoColourBarAndIconResolveFromTheSpan() throws {
         let b = try box("[[\"text\": \"Quoted\", \"quote\": [\"id\": \"q\", \"color\": \"accent\", \"secondary\": \"#ff9500\", \"icon\": \"missing\"]]]")
         let q = try XCTUnwrap(b.quotes.first)

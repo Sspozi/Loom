@@ -594,6 +594,8 @@ public final class LoomAudioSession {
             if v.loop, let clip = v.clip {
                 load(v, clip, loop: true)
                 if !paused { startPlayer(v) }
+            } else if let clip = v.clip, engine.isWaiting(v.player) {
+                load(v, clip, loop: false)
             } else {
                 v.halt()
                 v.active = false

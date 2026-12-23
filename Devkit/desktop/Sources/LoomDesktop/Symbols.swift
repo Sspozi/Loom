@@ -2,6 +2,8 @@ import Foundation
 import LoomCore
 
 extension Images {
+    func drawsSymbol(_ name: String) -> Bool { Self.isSymbol(name) && holds(name) }
+
     func symbolSize(_ name: String, _ symbol: Value) -> CGSize? {
         guard let style = LoomSymbolStyle.style(from: symbol, isSymbol: Self.isSymbol(name)), style.size > 0, let art = size(name) else { return nil }
         return style.natural(art)

@@ -58,6 +58,8 @@ final class BlendTests: XCTestCase {
         for name in ["destinationOut", "sourceOut"] {
             func cut(_ color: String, _ blend: String) throws -> Data { try shot(over("#0000ff", "Circle().fill(\"\(color)\").frame(width: 20, height: 20)\(blend)")) }
             let hole = try cut("#ff0000", ".blend(\"\(name)\")")
+            let dynamic = "state effect = \"\(name)\"\n" + over("#0000ff", "Circle().fill(\"#ff0000\").frame(width: 20, height: 20).blend(effect)")
+            XCTAssertEqual(try shot(dynamic), hole, name)
             XCTAssertNotEqual(hole, empty, name)
             XCTAssertEqual(hole, try cut("#00ff00", ".blend(\"\(name)\")"), name)
             XCTAssertNotEqual(hole, try cut("#ff0000", ""), name)

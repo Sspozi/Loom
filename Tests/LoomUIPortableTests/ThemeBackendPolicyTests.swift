@@ -2,11 +2,9 @@
 import XCTest
 
 final class ThemeBackendPolicyTests: XCTestCase {
-    func testNamedSystemPaletteAndAppearance() {
+    func testNamedSystemPalette() {
         let palette = LoomThemeBackendPolicy.systemColors(blue: 1, teal: 2, orange: 3, yellow: 4)
         XCTAssertEqual(palette, ["systemBlue": 1, "systemTeal": 2, "systemOrange": 3, "systemYellow": 4])
-        XCTAssertEqual(LoomThemeBackendPolicy.appearance(dark: true, lightName: "day", darkName: "night"), "night")
-        XCTAssertEqual(LoomThemeBackendPolicy.appearance(dark: false, lightName: "day", darkName: "night"), "day")
     }
 
     func testBrightnessPassesUnclampedProductToBackend() {

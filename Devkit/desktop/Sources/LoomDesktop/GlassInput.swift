@@ -44,7 +44,7 @@ extension Screen {
     func lens(_ e: Element) -> LensGlass {
         let id = ObjectIdentifier(e)
         if let held = painter.lenses[id], held.element === e { return held }
-        let made = LensGlass(e, on: currentValue(e.style) != 0)
+        let made = LensGlass(e, on: isOn(e))
         painter.lenses[id] = made
         return made
     }

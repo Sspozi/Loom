@@ -131,6 +131,35 @@ final class HostedDocumentTests: XCTestCase {
         XCTAssertEqual(hit(70, 10), "box")
     }
 
+    func testABusyElementTakesTheClickWithoutActing() throws {
+        let page = try Page("""
+        state loading = true
+        state taps = 0
+        state behind = 0
+        state on = false
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 200, height: 200).onTap { behind += 1 }
+            VStack(spacing: 0) {
+                Rect().frame(width: 40, height: 40).onTap { taps += 1 }
+                Toggle(isOn: $on).id("toggle")
+            }.busy(loading)
+            Rect().frame(width: 40, height: 40).margin(leading: 160).onTap { loading = false }
+        }.frame(width: 200, height: 200)
+        """)
+        let toggle = page.document.frame(of: try XCTUnwrap(page.document.element(id: "toggle")))
+        let points = [CGPoint(x: 20, y: 20), CGPoint(x: toggle.midX, y: toggle.midY)]
+        for point in points { XCTAssertFalse(page.document.click(at: point)) }
+        XCTAssertEqual(page.value("taps"), .int(0))
+        XCTAssertEqual(page.value("behind"), .int(0))
+        XCTAssertEqual(page.value("on"), .bool(false))
+
+        XCTAssertTrue(page.document.click(at: CGPoint(x: 180, y: 20)))
+        page.layout()
+        for point in points { XCTAssertTrue(page.document.click(at: point)) }
+        XCTAssertEqual(page.value("taps"), .int(1))
+        XCTAssertEqual(page.value("on"), .bool(true))
+    }
+
     func testAnElementHiddenSinceTheLastLayoutTakesNoClick() throws {
         let page = try Page("""
         state gone = false

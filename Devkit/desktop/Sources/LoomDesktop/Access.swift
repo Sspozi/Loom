@@ -6,23 +6,41 @@ struct Access {
     enum Role: UInt32 {
         case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle
 
+        init(_ state: LoomSpokenContent.State) {
+            switch state {
+            case .checkBox: self = .checkBox
+            case .radioButton: self = .radioButton
+            case .toggle: self = .toggle
+            }
+        }
+
+        init(_ role: LoomAccessibilityRole) {
+            switch role {
+            case .button: self = .button
+            case .checkBox: self = .checkBox
+            case .radioButton: self = .radioButton
+            case .staticText: self = .text
+            case .link: self = .link
+            case .image: self = .image
+            case .slider: self = .slider
+            case .levelIndicator: self = .meter
+            case .progressIndicator: self = .progress
+            case .group: self = .group
+            case .row: self = .row
+            case .menuItem: self = .menuItem
+            case .tabGroup: self = .tabGroup
+            case .textField: self = .field
+            case .radioGroup: self = .radioGroup
+            }
+        }
+
         init?(named name: String) {
-            switch name {
-            case "button", "buttonWithChildren": self = .button
-            case "checkBox", "checkbox": self = .checkBox
-            case "switch": self = .toggle
-            case "radioButton", "radio": self = .radioButton
-            case "staticText", "staticTextValue", "text": self = .text
-            case "link": self = .link
-            case "image": self = .image
-            case "slider": self = .slider
-            case "levelIndicator": self = .meter
-            case "progressIndicator": self = .progress
-            case "group", "groupWithChildren": self = .group
-            case "row": self = .row
-            case "menuItem": self = .menuItem
-            case "tabGroup": self = .tabGroup
-            default: return nil
+            if let state = LoomSpokenContent.State(role: name) {
+                self.init(state)
+            } else if let role = LoomAccessibilityRole(named: name) {
+                self.init(role)
+            } else {
+                return nil
             }
         }
 
@@ -90,6 +108,12 @@ struct Access {
     let strings: [String: String]
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
+    private let parsed = Parsed()
+
+    private final class Parsed {
+        var element: Element?
+        var text: LoomAccessibilityText?
+    }
 
     func nodes(_ root: Element) -> [Node] {
         var found: [Node] = []
@@ -111,19 +135,19 @@ struct Access {
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
         if e.kind == .timePicker { return found.append(contentsOf: timeFields(e)) }
         if e.kind == .tokenField { found.append(contentsOf: tokens(e)) }
-        let rich = rich(e)
-        if let role = role(e, rich) {
-            var node = describe(e, role, rich)
+        if let role = shownRole(e) {
+            var node = describe(e, role)
+            let text = styledText(e)
             node.frame = e.kind == .tokenField ? shown(type.tokens(e).input, in: e) : place(e).bounds(CGRect(origin: .zero, size: e.frame.size))
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
             node.names = screen.rowMoves(e).map(\.name) + Self.names(e) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
-            node.link = single(e, rich)
+            node.link = e.singleLink(in: text)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             found.append(node)
-            if node.link == nil, Self.linked(rich) { found.append(contentsOf: links(e)) }
-            guard s.accessibilityRole.hasSuffix("WithChildren") else { return }
+            if node.link == nil, text?.links.isEmpty == false { found.append(contentsOf: links(e)) }
+            guard LoomAccessibilityRole.exposesChildren(named: s.accessibilityRole) else { return }
         }
         if e.isPager {
             let pages = e.layoutChildren
@@ -157,60 +181,37 @@ struct Access {
         return allowed
     }
 
-    private func role(_ e: Element, _ rich: LoomParsedSpans?) -> Role? {
+    private func shownRole(_ e: Element) -> Role? {
         let s = e.style
         if let role = Role(named: s.accessibilityRole) { return role }
         switch e.kind {
         case .text:
-            if e.layoutParent?.kind == .button || e.layoutParent?.style.onTap != nil { return nil }
-            if s.onAccessibilityPress != nil || s.onTap != nil { return .button }
-            return words(e, rich).isEmpty ? nil : single(e, rich) == nil ? .text : .link
-        case .button: return .button
+            guard let role = role(of: e), role == .button || role == .slider || !text(of: e).isEmpty else { return nil }
+            return role == .group ? .text : Role(role)
         case .toggle: return .toggle
-        case .slider, .stepSlider: return .slider
-        case .progress: return .progress
-        case .image: return !s.checkmark.isEmpty ? .checkBox : s.onTap != nil ? .button : s.accessibilityLabel.isEmpty ? nil : .image
+        case .image where s.checkmark.isEmpty && s.onTap != nil: return .button
         case .textField: return Field.secret(e) ? .secret : Field.multiline(e) ? .area : .field
         case .searchField: return .search
         case .tokenField, .codeField: return Field.secret(e) ? .secret : .field
         case .keyEntry: return .field
-        case .chart: return .image
-        case .chartPreview: return .slider
-        case .chartLegend: return .group
-        default: return s.onTap != nil || s.onAccessibilityPress != nil ? .button : s.onAccessibilityAdjust != nil ? .slider : nil
+        default: return role(of: e).map(Role.init)
         }
-    }
-
-    private func rich(_ e: Element) -> LoomParsedSpans? {
-        e.kind != .text || (e.style.markdown.isEmpty && e.style.spans.isNull) ? nil : e.textRuns
-    }
-
-    private static func linked(_ rich: LoomParsedSpans?) -> Bool { rich?.rich.runs.contains { $0.link != nil || $0.opensHeader } ?? false }
-
-    private func words(_ e: Element, _ rich: LoomParsedSpans?) -> String {
-        e.style.secretText.isEmpty ? Self.bare(rich?.string ?? e.style.rawText) : ""
-    }
-
-    private static func bare(_ text: String) -> String {
-        let solid = { (c: Unicode.Scalar) in (33...126).contains(c.value) || c.properties.isAlphabetic }
-        guard let first = text.unicodeScalars.first, let last = text.unicodeScalars.last, !solid(first) || !solid(last) else { return text }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func explicit(_ e: Element) -> String { e.style.accessibilityValue == .null ? "" : e.style.accessibilityValue.text }
 
-    private func describe(_ e: Element, _ role: Role, _ rich: LoomParsedSpans?) -> Node {
+    private func describe(_ e: Element, _ role: Role) -> Node {
         let s = e.style
         var node = Node(element: e, screen: screen, role: role, label: s.accessibilityLabel, value: Self.explicit(e), help: s.accessibilityHelp, enabled: !s.disabled)
         switch e.kind {
         case .text:
             if s.accessibilityRole == "staticTextValue" {
-                if node.value.isEmpty { node.value = words(e, rich) }
+                if node.value.isEmpty { node.value = text(of: e) }
             } else if node.label.isEmpty {
-                node.label = words(e, rich)
+                node.label = text(of: e)
             }
         case .toggle:
-            node.on = s.value != 0
+            node.on = screen.painter.toggleChoice(e) ?? (s.value != 0)
         case .image where !s.checkmark.isEmpty:
             node.on = s.value != 0
         case .slider, .progress:
@@ -242,14 +243,8 @@ struct Access {
     }
 
     private func gather(_ e: Element, _ node: inout Node) {
-        let content = e.style.accessibilityRole.hasSuffix("WithChildren") ? LoomSpokenContent() : LoomSpokenContent(of: e, readsSensitive: false) { words($0, rich($0)) }
-        if Role(named: e.style.accessibilityRole) == nil, let state = content.state {
-            switch state.kind {
-            case .checkBox: node.role = .checkBox
-            case .radioButton: node.role = .radioButton
-            case .toggle: node.role = .toggle
-            }
-        }
+        let content = LoomAccessibilityRole.exposesChildren(named: e.style.accessibilityRole) ? LoomSpokenContent() : LoomSpokenContent(of: e, readsSensitive: false) { text(of: $0) }
+        if Role(named: e.style.accessibilityRole) == nil, let state = content.state { node.role = Role(state.kind) }
         var details: [String]
         (node.label, details) = content.named(node.label)
         while let last = details.last, last.allSatisfy(LoomSpokenContent.isChevron) { details.removeLast() }
@@ -273,16 +268,6 @@ struct Access {
         }
     }
 
-    private func single(_ e: Element, _ rich: LoomParsedSpans?) -> String? {
-        guard e.style.onTap == nil, let rich, !rich.rich.runs.contains(where: \.opensHeader) else { return nil }
-        let runs = rich.rich.runs.filter { $0.link != nil }
-        guard runs.count == 1, let run = runs.first else { return nil }
-        let text = rich.string as NSString
-        guard run.location >= 0, run.location + run.length <= text.length else { return nil }
-        let part = text.substring(with: NSRange(location: run.location, length: run.length)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return part == text.trimmingCharacters(in: .whitespacesAndNewlines) ? run.link : nil
-    }
-
     private func links(_ e: Element) -> [Node] {
         let pose = place(e)
         return type.links(e).enumerated().map { index, link in
@@ -295,6 +280,27 @@ struct Access {
         let controls = nodes.indices.filter { ![.text, .link, .group].contains(nodes[$0].role) && nodes[$0].part == 0 }
         let headings = LoomSpokenHeadings.find(for: controls, isText: { nodes[$0].role == .text }, label: { nodes[$0].label }, text: { nodes[$0].label })
         for (index, heading) in headings { nodes[index].label = "\(heading), \(nodes[index].label)" }
+    }
+}
+
+extension Access: LoomAccessibilityReader {
+    var hasAdjustables: Bool { true }
+    var readsSensitive: Bool { false }
+    func pressAction(for e: Element) -> Int32? { e.style.onAccessibilityPress ?? e.style.onTap }
+    func isReadable(_ e: Element) -> Bool { embedded(e) != nil || shownRole(e) != nil }
+    func offersTextActions(_ e: Element) -> Bool { false }
+    func secretText(_ e: Element) -> String? { nil }
+
+    func styledText(_ e: Element) -> LoomAccessibilityText? {
+        guard e.kind == .text, !e.style.markdown.isEmpty || !e.style.spans.isNull else { return nil }
+        if parsed.element !== e {
+            let rich = e.textRuns
+            let links = rich.rich.runs.compactMap { run in run.link.map { (range: NSRange(location: run.location, length: run.length), target: $0) } }
+            let headers = rich.rich.runs.filter(\.opensHeader).compactMap { run in run.quote?.link.map { (range: NSRange(location: NSNotFound, length: 0), target: $0) } }
+            parsed.element = e
+            parsed.text = (rich.string as NSString, links + headers)
+        }
+        return parsed.text
     }
 }
 

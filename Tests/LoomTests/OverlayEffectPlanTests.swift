@@ -1,5 +1,4 @@
-import LoomCore
-@testable import LoomUI
+@testable import LoomCore
 import XCTest
 
 final class OverlayEffectPlanTests: XCTestCase {
@@ -37,6 +36,28 @@ final class OverlayEffectPlanTests: XCTestCase {
         XCTAssertNil(OverlayEffectPlan.fly(from: row, to: row, options(["duration": .int(0)])))
         XCTAssertNotNil(OverlayEffectPlan.play(at: row, options(["duration": .int(0)]), rightToLeft: false))
         XCTAssertNotNil(OverlayEffectPlan.fly(from: empty, to: row, options([:])))
+    }
+
+    func testAFlightGrowsOnItsWayAndLandsAtItsOwnSize() throws {
+        let start = CGRect(x: 0, y: 200, width: 20, height: 20)
+        let plan = try XCTUnwrap(OverlayEffectPlan.fly(from: start, to: row, options(["size": .int(20), "duration": .int(2)])))
+        let path = LoomParabola.points(from: CGPoint(x: 10, y: 210), to: CGPoint(x: 110, y: 115), elevation: 50)
+        let step = 2.0 / 9, grown = 20 + 40.0 / 9
+        let expected: [(time: Double, center: CGPoint, side: Double)] = [
+            (-1, path[0], 20), (0, path[0], 20), (step, path[1], grown), (step * 8, path[8], grown), (2, path[9], 20), (9, path[9], 20)
+        ]
+        for (time, center, side) in expected {
+            let frame = plan.frame(at: time)
+            XCTAssertEqual(frame.midX, center.x, accuracy: 0.001)
+            XCTAssertEqual(frame.midY, center.y, accuracy: 0.001)
+            XCTAssertEqual(Double(frame.width), side, accuracy: 0.001)
+        }
+        let top = plan.frame(at: 1)
+        XCTAssertEqual(top.width, 40, accuracy: 0.001)
+        XCTAssertEqual(top.midY, (path[4].y + path[5].y) / 2, accuracy: 0.001)
+        XCTAssertGreaterThan(top.midY, 210)
+        let still = try XCTUnwrap(OverlayEffectPlan.play(at: row, options([:]), rightToLeft: false))
+        XCTAssertEqual(still.frame(at: 1), row)
     }
 
     func testOnlyTrustedDocumentsRunManyEffects() {

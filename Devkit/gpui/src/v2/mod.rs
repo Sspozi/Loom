@@ -174,7 +174,11 @@ impl Surface {
 
     fn prepare(&mut self, frame: &[&[u8]]) -> Result<()> {
         self.stage(frame)?;
-        if self.painted || self.pending == Damage::None {
+        if self.pending == Damage::None {
+            self.cache.skip_paint();
+            return Ok(());
+        }
+        if self.painted {
             return Ok(());
         }
         #[cfg(has_effects)]

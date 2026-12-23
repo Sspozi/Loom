@@ -386,27 +386,22 @@ extension Screen {
             loom_host_redraw()
             picked(value)
         }) else { return false }
-        top.painter.hostMenu?.finish(nil)
-        top.settlePress()
-        top.hideTooltips()
-        top.painter.menu = nil
-        top.painter.hostMenu = menu
-        loom_host_redraw()
+        top.present(menu)
         return true
     }
 
     func updateMenu(_ values: [Value]) {
-        guard let menu = top.painter.hostMenu, menu.opener === self else { return }
+        guard let menu = top.hostMenu, menu.opener === self else { return }
         menu.update(HostMenu.Item.read(values))
         loom_host_redraw()
     }
 
-    var hostMenu: HostMenu? { painter.hostMenu }
+    var hostMenu: HostMenu? { painter.hostMenu as? HostMenu }
 
     func closeStaleMenu() {
         let active = Screen.isWindowActive(), left = wasActive && !active
         wasActive = active
-        guard let menu = painter.hostMenu, left || menu.opener.map(contains) != true else { return }
+        guard let menu = painter.hostMenu, left && !menu.staysInBackground || menu.opener.map(contains) != true else { return }
         menu.finish(nil)
     }
 

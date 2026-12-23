@@ -17,6 +17,26 @@ final class ShieldTests: XCTestCase {
         XCTAssertFalse(try open("Rect().fill(.red).frame(width: 40, height: 40)").showsGuarded)
     }
 
+    func testStraightAndRotatedChildrenPublishEachStripOnce() throws {
+        let screen = try open("""
+        state angle = 0.0
+        state opacity = 1.0
+        ZStack {
+            ScrollView(.horizontal) { Rect().frame(width: 400, height: 40) }.id("first").frame(width: 120, height: 40)
+            ZStack {
+                ScrollView(.horizontal) { Rect().frame(width: 400, height: 40).preventsCapture() }.id("second").frame(width: 120, height: 40)
+            }.rotation(angle).opacity(opacity)
+            Rect().frame(width: 10, height: 10)
+        }
+        """)
+        for (index, angle) in [0.0, 30, 0, 0].enumerated() {
+            screen.show(["angle": .double(angle), "opacity": .double(index == 1 || index == 2 ? 0.6 : 1)])
+            screen.frame(size, scale: 1, time: Double(index + 1))
+            XCTAssertTrue(screen.showsGuarded)
+            XCTAssertEqual(screen.painter.strips.map { $0.element?.style.id }, ["first", "second"])
+        }
+    }
+
     func testTheShieldFollowsTheState() throws {
         let screen = try open("""
         state secret = false

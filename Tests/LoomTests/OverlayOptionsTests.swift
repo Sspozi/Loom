@@ -1,5 +1,4 @@
-import LoomCore
-@testable import LoomUI
+@testable import LoomCore
 import XCTest
 
 final class OverlayOptionsTests: XCTestCase {

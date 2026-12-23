@@ -73,7 +73,7 @@ final class NativeMediaOrderMotionTests: XCTestCase {
         XCTAssertEqual(material.key?.material, LoomMaterialTemplates.selectionRaw)
         XCTAssertEqual(material.key?.dark, true)
         XCTAssertTrue(LoomMaterialTemplates.isFull(LoomMaterialTemplates.selectionRaw))
-        XCTAssertEqual(LoomMaterialTemplates.material("selection"), .selection)
+        XCTAssertEqual(LoomMaterialTemplates.material("selection"), LoomMaterialTemplates.selectionRaw)
         XCTAssertEqual(material.tint.backgroundColor?.alpha ?? 0, 0)
     }
 

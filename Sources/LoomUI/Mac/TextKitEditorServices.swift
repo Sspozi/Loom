@@ -8,10 +8,8 @@ extension LoomTextKitEditor {
     }
 
     public func acceptsService(sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Bool {
-        guard acceptsTextServices, sendType != nil || returnType != nil else { return false }
-        if let sendType, !(Self.serviceTypes.contains(sendType) && selection.length > 0) { return false }
-        if let returnType, !(Self.serviceTypes.contains(returnType) && isEditable) { return false }
-        return true
+        acceptsTextServices && LoomTextService.isAccepted(sends: sendType.map(Self.serviceTypes.contains), returns: returnType.map(Self.serviceTypes.contains),
+                                                          hasSelection: selection.length > 0, isEditable: isEditable)
     }
 
     public func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
@@ -46,10 +44,12 @@ extension LoomTextKitEditor {
 
 extension LoomTextKitEditor: NSDraggingSource {
     public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        switch context {
-        case .withinApplication: return isEditable ? [.copy, .move] : .copy
-        default: return isEditable ? [.copy, .delete] : .copy
-        }
+        let offer = LoomTextDrop.offer(withinApplication: context == .withinApplication, isEditable: isEditable)
+        var operations: NSDragOperation = []
+        if offer.copy { operations.insert(.copy) }
+        if offer.move { operations.insert(.move) }
+        if offer.delete { operations.insert(.delete) }
+        return operations
     }
 
     public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
@@ -71,8 +71,7 @@ extension LoomTextKitEditor {
 
     func followDraggedText(editedRange: NSRange, changeInLength delta: Int) {
         func follow(_ dragged: NSRange) -> NSRange? {
-            if NSMaxRange(editedRange) - delta <= dragged.location { return NSRange(location: dragged.location + delta, length: dragged.length) }
-            return editedRange.location >= NSMaxRange(dragged) ? dragged : nil
+            LoomTextDrop.range(dragged, afterEditing: editedRange, changeInLength: delta)
         }
         draggedRange = draggedRange.flatMap(follow)
         pendingDrag = pendingDrag.flatMap { pending in

@@ -17,8 +17,7 @@ extension Screen {
     func liftToggle(_ e: Element, _ p: CGPoint) -> Bool {
         let found = e.kind == .toggle ? e : hit(p, { $0.kind == .toggle && !$0.style.disabled })?.element
         guard let toggle = found, !toggle.style.disabled, painter.below(e, toggle), let local = window(toggle).inverse?.apply(p) else { return false }
-        let on = currentValue(toggle.style) != 0
-        painter.toggleDrag = ToggleDrag(element: toggle, motion: LoomToggleDrag(at: local, shown: on, value: on))
+        painter.toggleDrag = ToggleDrag(element: toggle, motion: LoomToggleDrag(at: local, shown: isOn(toggle), value: currentValue(toggle.style) != 0))
         if painter.glass.enabled {
             let lens = lens(toggle)
             lens.offset = 0
@@ -67,7 +66,16 @@ extension Screen {
         guard let e = pressed, !e.style.tapOnPress, !isBusy(e), LoomLazyAnchor.isAttached(e, in: runtime), painter.below(e, drag.element),
               drag.motion.turns(to: drag.motion.side, from: currentValue(drag.element.style) != 0),
               let local = window(e).inverse?.apply(p) else { return true }
-        activate(e, local, p, modifiers, turning: drag.motion.side)
+        activate(e, local, p, modifiers, flipping: drag.element, to: drag.motion.side)
         return true
+    }
+
+    func isOn(_ toggle: Element) -> Bool { painter.toggleChoice(toggle) ?? (currentValue(toggle.style) != 0) }
+
+    func activate(_ e: Element, _ local: CGPoint, _ p: CGPoint, _ modifiers: UInt32, flipping toggle: Element?, to side: Bool? = nil) {
+        guard let toggle else { return activate(e, local, p, modifiers) }
+        let side = side ?? !isOn(toggle), isKept = toggle.style.binding == nil && LoomToggleChoice.isKept(by: toggle, in: e)
+        activate(e, local, p, modifiers, turning: side)
+        if isKept { painter.toggleChoices[ObjectIdentifier(toggle)] = LoomToggleChoice(toggle, side: side) }
     }
 }

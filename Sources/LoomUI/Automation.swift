@@ -12,14 +12,14 @@ extension LoomView {
         AutomationInspectionPolicy.findTappable(in: runtime.root, query: query, isInteractive: isInteractive)
     }
 
-    @_spi(LoomTools) public func inspectionRows() -> [[String: Any]] { inspectionOfEverything() }
+    @_spi(LoomTools) public func inspectionRows() -> [[String: Any]] { LoomViewInspection(self).inspectionOfEverything() }
 
     @_spi(LoomTools) public func layoutFindings(safeArea: CGRect? = nil) -> [[String: Any]] {
         LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
     }
 
     @_spi(LoomTools) public func agentTree(limit: Int, details: Bool = false, element: String? = nil, question: String? = nil, tokens: Int = 8000, analysis: Bool = false) -> [[String: Any]] {
-        inspectionTree(ElementInspectionQuery(limit: limit, details: details, element: element, question: question, tokens: tokens, analysis: analysis))
+        LoomViewInspection(self).inspectionTree(ElementInspectionQuery(limit: limit, details: details, element: element, question: question, tokens: tokens, analysis: analysis))
     }
 
     @_spi(LoomTools) public static func withSoftwareSnapshot<T>(_ body: () throws -> T) rethrows -> T {

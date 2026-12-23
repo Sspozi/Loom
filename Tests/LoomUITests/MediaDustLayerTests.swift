@@ -58,6 +58,22 @@ final class MediaDustLayerTests: XCTestCase {
         XCTAssertTrue(isPlaying(dust))
     }
 
+    func testDustWandersOverTheWholeMediaAfterItGrows() throws {
+        let dust = makeDust()
+        func reach() throws -> CGSize {
+            let wander = try XCTUnwrap(dust.animation(forKey: "emitterBehaviors.randomAttractor1.position") as? CAKeyframeAnimation)
+            let points = try XCTUnwrap(wander.values as? [NSValue]).map(\.pointValue)
+            return CGSize(width: points.map(\.x).max() ?? 0, height: points.map(\.y).max() ?? 0)
+        }
+        XCTAssertLessThan(try reach().width, 160)
+        dust.layout(in: CGRect(x: 0, y: 0, width: 960, height: 760), particles: nil)
+        XCTAssertGreaterThan(try reach().width, 160)
+        XCTAssertGreaterThan(try reach().height, 120)
+        let grown = dust.animation(forKey: "emitterBehaviors.randomAttractor1.position")
+        dust.layout(in: CGRect(x: 0, y: 0, width: 960, height: 760), particles: nil)
+        XCTAssertTrue(dust.animation(forKey: "emitterBehaviors.randomAttractor1.position") === grown)
+    }
+
     func testObsoleteTimerCannotFreezeNewReveal() {
         let dust = makeDust(), ordinaryReveal = makeDust()
         dust.setRevealed(true, animated: true)

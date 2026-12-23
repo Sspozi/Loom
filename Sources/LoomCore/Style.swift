@@ -207,8 +207,23 @@ public enum ColorRef: Hashable {
         c.reduce(UInt32(0)) { $0 << 8 | UInt32((Swift.max(0, Swift.min(1, $1)) * 255).rounded()) }
     }
 
+    @inline(__always)
+    private static func packByte(_ v: Double) -> UInt32 {
+        UInt32((Swift.max(0, Swift.min(1, v)) * 255).rounded())
+    }
+
     static func mixedRGBA(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
-        packed(mixedComponents(components(a), components(b), t))
+        let a3 = Double(a & 0xff) / 255
+        let b3 = Double(b & 0xff) / 255
+        let alpha = a3 + (b3 - a3) * t
+        guard alpha > 0 else { return 0 }
+        let a0 = Double(a >> 24) / 255, b0 = Double(b >> 24) / 255
+        let a1 = Double((a >> 16) & 0xff) / 255, b1 = Double((b >> 16) & 0xff) / 255
+        let a2 = Double((a >> 8) & 0xff) / 255, b2 = Double((b >> 8) & 0xff) / 255
+        let r = (a0 * a3 + (b0 * b3 - a0 * a3) * t) / alpha
+        let g = (a1 * a3 + (b1 * b3 - a1 * a3) * t) / alpha
+        let bl = (a2 * a3 + (b2 * b3 - a2 * a3) * t) / alpha
+        return (packByte(r) << 24) | (packByte(g) << 16) | (packByte(bl) << 8) | packByte(alpha)
     }
 
     public static func scaledBrightness(_ c: [Double], _ k: Double) -> [Double] {
@@ -219,7 +234,13 @@ public enum ColorRef: Hashable {
     }
 
     static func scaledBrightness(_ v: UInt32, _ k: Double) -> UInt32 {
-        packed(scaledBrightness(components(v), k))
+        let r = Double(v >> 24) / 255
+        let g = Double((v >> 16) & 0xff) / 255
+        let b = Double((v >> 8) & 0xff) / 255
+        let value = Swift.max(r, g, b)
+        guard value > 0 else { return v }
+        let ratio = Swift.min(1, value * k) / value
+        return (packByte(r * ratio) << 24) | (packByte(g * ratio) << 16) | (packByte(b * ratio) << 8) | (v & 0xff)
     }
 
     init?(base: Substring) {

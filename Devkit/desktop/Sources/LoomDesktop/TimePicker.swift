@@ -69,13 +69,12 @@ final class TimeEntry {
 extension Access {
     func timeFields(_ e: Element) -> [Node] {
         let s = e.style, time = LoomTimeValue(s.markers), pose = place(e), active = timeEntry?.element === e ? timeEntry?.index : nil
-        func name(_ word: String) -> String { strings["VoiceOver.Common." + word] ?? word }
-        let picker = Node(element: e, screen: screen, role: .group, frame: pose.bounds(CGRect(origin: .zero, size: e.frame.size)), label: s.accessibilityLabel.isEmpty ? name("Time") : s.accessibilityLabel,
-                          value: time.digits.joined(separator: ":"), help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)
-        let units = ["Hours", "Minutes", "Seconds"].map(name)
+        let speech = LoomTimePickerSpeech(time, label: s.accessibilityLabel) { strings[$0] }
+        let picker = Node(element: e, screen: screen, role: .group, frame: pose.bounds(CGRect(origin: .zero, size: e.frame.size)), label: speech.label,
+                          value: speech.value, help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)
         return [picker] + TimeLayout(e, type).fields.enumerated().map { index, field in
             let value = time.fields[index]
-            return Node(element: e, screen: screen, part: UInt32(index + 1), role: .slider, frame: pose.bounds(field.frame), label: units[index], value: String(value), enabled: !s.disabled,
+            return Node(element: e, screen: screen, part: UInt32(index + 1), role: .slider, frame: pose.bounds(field.frame), label: speech.fields[index].label, value: speech.fields[index].value, enabled: !s.disabled,
                         focused: index == active, range: (Double(value), 0, Double(LoomTimeValue.limit(index))), allowed: s.disabled ? .reveal : [.focus, .adjust, .edit, .reveal])
         }
     }

@@ -14,14 +14,6 @@ extension LoomView {
         LoomView.keyFieldKeyCodes.contains(keyCode) && focusesKeyField
     }
 
-    var timePickerNames: TimePickerLayer.Names {
-        func text(_ key: String, _ fallback: String) -> String {
-            let s = runtime.environment?.localized(key) ?? key
-            return s == key ? fallback : s
-        }
-        return TimePickerLayer.Names(time: text("VoiceOver.Common.Time", "Time"), units: [text("VoiceOver.Common.Hours", "Hours"), text("VoiceOver.Common.Minutes", "Minutes"), text("VoiceOver.Common.Seconds", "Seconds")])
-    }
-
     func timePicker(at p: CGPoint) -> TimePickerLayer? {
         guard renderer.timePickersCount > 0, let e = hit(runtime.root, p, { $0.kind == .timePicker })?.0 else { return nil }
         return e.renderObject as? TimePickerLayer
@@ -169,11 +161,6 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
         }
     }
 
-    struct Names {
-        var time: String
-        var units: [String]
-    }
-
     static let font = LoomFont.systemFont(ofSize: 13)
 
     weak var view: LoomView?
@@ -186,7 +173,9 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
         return responder
     }
     private(set) var palette = Style(.light)
-    var names: Names { view?.timePickerNames ?? Names(time: "Time", units: ["Hours", "Minutes", "Seconds"]) }
+    var speech: LoomTimePickerSpeech {
+        LoomTimePickerSpeech(time, label: label) { [environment = view?.runtime.environment] in environment?.localized($0) }
+    }
     private(set) var label = ""
     private(set) var isEnabled = true
     private var state = LoomTimePickerState()
@@ -376,15 +365,13 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
         return true
     }
 
-    var accessibilityTimeValue: String { time.digits.joined(separator: ":") }
-
-    var spokenLabel: String? { label.isEmpty ? names.time : label }
-    var spokenValue: String { accessibilityTimeValue }
+    var spokenLabel: String? { speech.label }
+    var spokenValue: String { speech.value }
     var spokenFields: [AnyObject] { fieldAccessibilityElements }
     var spokenGroup: AnyObject { accessibilityGroup }
 
-    func spokenLabel(at index: Int) -> String? { names.units.indices.contains(index) ? names.units[index] : nil }
-    func spokenValue(at index: Int) -> String? { index < time.fields.count ? "\(time.fields[index])" : nil }
+    func spokenLabel(at index: Int) -> String? { speech.field(index)?.label }
+    func spokenValue(at index: Int) -> String? { speech.field(index)?.value }
     func isFocused(at index: Int) -> Bool { isFocused && focusedField == index }
 
     func screenFrame(at index: Int) -> CGRect {

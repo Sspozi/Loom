@@ -1,10 +1,10 @@
 import Foundation
 
 public struct LoomMenuKeyPress {
-    let key: String?
+    public let key: String?
     let characters: String
     let command: Bool
-    let isRepeat: Bool
+    public let isRepeat: Bool
     let returnKey: LoomMenuNavigation.ReturnKey?
     let shortcut: String?
 

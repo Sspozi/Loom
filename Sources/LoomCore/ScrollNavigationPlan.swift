@@ -1,6 +1,7 @@
 import Foundation
 
 public struct LoomScrollNavigationPlan: Equatable, Sendable {
+    public static let settle: Double = 9.23
     public static let settleTolerance: CGFloat = 0.5
     public static let trailPadding: Double = 0.05
 
@@ -13,6 +14,11 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
     public let trailFrom: CGFloat
     public let trailUntil: Double
     public let isBottomTarget: Bool
+
+    public static func spring(duration: Double) -> LoomCurve {
+        let w = settle / max(0.05, duration)
+        return LoomCurve(kind: .spring(mass: 1, stiffness: w * w, damping: 2 * w), duration: duration, delay: 0)
+    }
 
     public static func maxOffset(contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
         max(0, contentHeight - viewportHeight)

@@ -488,6 +488,7 @@ public protocol LoomEnvironment: AnyObject {
     func formatted(_ key: String, _ args: [Value]) -> String?
     func host(_ index: Int32, _ args: [Value]) -> Value
     func imageSize(_ name: String) -> CGSize?
+    func drawsSymbol(_ name: String) -> Bool?
 }
 
 public enum LoomEnvironmentDefaults {
@@ -508,6 +509,7 @@ extension LoomEnvironment {
     public func formatted(_ key: String, _ args: [Value]) -> String? { nil }
     public func host(_ index: Int32, _ args: [Value]) -> Value { .null }
     public func imageSize(_ name: String) -> CGSize? { nil }
+    public func drawsSymbol(_ name: String) -> Bool? { nil }
 }
 
 public final class DefaultEnvironment: LoomEnvironment {

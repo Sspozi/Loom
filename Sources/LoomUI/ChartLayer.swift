@@ -913,6 +913,7 @@ final class ChartSkeletonLayer: CALayer {
             anim.toValue = ChartSkeletonShimmerSpec.toLocations
             anim.duration = ChartSkeletonShimmerSpec.duration
             anim.repeatCount = .infinity
+            anim.isRemovedOnCompletion = false
             shimmer.add(anim, forKey: ChartSkeletonShimmerSpec.animationKey)
         }
     }

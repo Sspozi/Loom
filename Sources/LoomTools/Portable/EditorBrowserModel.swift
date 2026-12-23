@@ -26,6 +26,14 @@ struct EditorBrowserModel<Item: EditorBrowserEntry> {
 
     var showsEmptySearch: Bool { shown.isEmpty && !items.isEmpty }
 
+    func isCollapsed(_ section: String) -> Bool { filterQuery.isEmpty && collapsedSections.contains(section) }
+
+    mutating func clickHeader(_ section: String) -> Bool {
+        guard filterQuery.isEmpty else { return false }
+        toggle(section)
+        return true
+    }
+
     mutating func toggle(_ section: String) {
         if !collapsedSections.insert(section).inserted { collapsedSections.remove(section) }
         rebuildRows()
@@ -36,14 +44,13 @@ struct EditorBrowserModel<Item: EditorBrowserEntry> {
         var sectionCounts: [String: Int] = [:]
         for i in shown { sectionCounts[items[i].section, default: 0] += 1 }
         var section: String?
-        let filtering = !filterQuery.isEmpty
         for i in shown {
             let sec = items[i].section
             if !sec.isEmpty && sec != section {
                 rows.append(.header(sec, sectionCounts[sec] ?? 0))
             }
             section = sec
-            if filtering || !collapsedSections.contains(sec) {
+            if !isCollapsed(sec) {
                 rows.append(.item(i))
             }
         }

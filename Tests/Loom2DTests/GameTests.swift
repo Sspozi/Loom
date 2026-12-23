@@ -31,6 +31,17 @@ final class GameTests: XCTestCase {
         XCTAssertEqual(v.runtime.value(of: "lives"), .int(3))
     }
 
+    func testDemoResetReturnsTheMotorSlidersToTheMotors() throws {
+        for (id, button, state, start) in [("native2d-controls", "n2d.reset", "motor", 90.0), ("p2d-joints", "joints.reset", "lift", 60.0)] {
+            let v = try view(try XCTUnwrap(LoomGallery.page(id)).source, size: CGSize(width: 700, height: 700))
+            v.runtime.set(state, .double(-100))
+            v.updateNow()
+            let reset = try XCTUnwrap(v.elements(where: { $0.style.id == button }, limit: 1).first)
+            v.activate(reset)
+            XCTAssertEqual(v.runtime.value(of: state)?.asDouble, start, id)
+        }
+    }
+
     func run(_ p: LoomPhysicsPlugin, seconds: Double, fps: Double = 60) {
         for _ in 0..<Int(seconds * fps) { p.tick(1 / fps) }
     }

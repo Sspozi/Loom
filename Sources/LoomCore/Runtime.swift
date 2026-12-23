@@ -7316,7 +7316,9 @@ public final class LoomRuntime {
         let lists = only.map { scope in
             scope.isLazy ? [scope] : lazyForEaches.filter { sequence(first: $0, next: { $0.parent }).contains { $0 === scope } }
         }
-        for fe in lists ?? lazyForEaches {
+        let candidates = lists ?? lazyForEaches
+        let unshown = candidates.filter(\.isInactiveAlternative)
+        for fe in unshown.isEmpty ? candidates : candidates.filter({ !$0.isInactiveAlternative }) + unshown {
             guard let rows = fe.lazyRows else { continue }
             let node = nodes[Int(fe.node)]
             let items = forEachItems(fe, node: node)
@@ -8063,6 +8065,7 @@ final class HostEnvironment: LoomEnvironment, LoomSeedObserver {
     var imageSizes: ((String) -> CGSize?)?
 
     func imageSize(_ name: String) -> CGSize? { imageSizes?(name) ?? inner?.imageSize(name) }
+    func drawsSymbol(_ name: String) -> Bool? { inner?.drawsSymbol(name) }
 
     func host(_ index: Int32, _ args: [Value]) -> Value {
         guard index >= 0, Int(index) < pure.count, let body = pure[Int(index)] else { return .null }

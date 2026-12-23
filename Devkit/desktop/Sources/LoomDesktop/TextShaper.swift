@@ -68,6 +68,7 @@ final class HostTextShaper: LoomTextShaper {
     func index(_ cut: Cut) -> Int {
         if let index = indices[cut] { return index }
         let face = cut.face
+        if let tags = LoomFontFeatures.tags(of: face.features) { loom_text_features(UInt32(face.features), tags) }
         let made = loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut))
         #if canImport(AppKit)
         let font = LoomFont.systemFont(ofSize: CGFloat(face.size))
@@ -133,7 +134,7 @@ final class HostTextShaper: LoomTextShaper {
 
     static func plain(_ text: String) -> String { text.utf8.contains(0) ? text.replacingOccurrences(of: "\0", with: " ") : text }
 
-    private static func flags(_ cut: Cut) -> UInt32 { (cut.italic ? 1 : 0) | (cut.face.tabular ? 8 : 0) }
+    private static func flags(_ cut: Cut) -> UInt32 { (cut.italic ? 1 : 0) | cut.face.flags }
 
     private func paragraph(_ key: Paragraph) -> [LoomGlyphCluster] {
         guard !key.text.isEmpty else { return [] }

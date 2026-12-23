@@ -109,6 +109,11 @@ public enum LoomRuntimeLimits {
             remaining -= text.utf8.count
         case let .spans(spans):
             remaining -= spans.string.utf8.count
+            guard !spans.isPlain else { break }
+            for run in spans.rich.runs {
+                remaining -= 32 + run.attributeBytes
+                guard remaining >= 0 else { return false }
+            }
         case let .list(items):
             guard items.count <= VM.collectionLimit else { return false }
             for item in items where !charge(item, &remaining, depth - 1) { return false }

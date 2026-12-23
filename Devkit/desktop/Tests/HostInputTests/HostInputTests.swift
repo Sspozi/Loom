@@ -30,6 +30,16 @@ final class HostInputTests: XCTestCase {
         }
     }
 
+    func testLanguagesOfTheHostReplaceThoseOfTheBase() {
+        var languages: (all: [String], selected: String?)?
+        let input = HostInput(base: Base(), idle: { 0 }, languages: { languages })
+        XCTAssertEqual(input.keyboardLanguages, ["en", "ru"])
+        XCTAssertEqual(input.keyboardLanguage, "ru")
+        languages = (["de", "uk"], nil)
+        XCTAssertEqual(input.keyboardLanguages, ["de", "uk"])
+        XCTAssertNil(input.keyboardLanguage)
+    }
+
     func testBothIdleTimesAreReadEachTime() {
         var idle: TimeInterval = 5
         let input = HostInput(base: Base()) { idle }

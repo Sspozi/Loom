@@ -13,13 +13,7 @@ final class PieChartSectionPlanTests: XCTestCase {
         XCTAssertEqual(PieChartSectionPlan.particleSize(pixelWidth: 40, pixelHeight: 20, imageScale: 0.5), CGSize(width: 40, height: 20))
     }
 
-    func testTooltipTotalAndTextMetrics() {
-        let tooltip = PieChartSectionPlan.tooltipMetrics(labelSize: CGSize(width: 41, height: 15))
-        XCTAssertEqual(tooltip.size, CGSize(width: 57, height: 25))
-        XCTAssertEqual(tooltip.textPosition, CGPoint(x: 8, y: 5))
-        XCTAssertEqual(tooltip.materialSize, CGSize(width: 77, height: 35))
-        XCTAssertEqual(tooltip.materialOrigin, CGPoint(x: -10, y: -5))
-
+    func testTotalMetrics() {
         XCTAssertEqual(PieChartSectionPlan.totalLimit(for: CGSize(width: 100, height: 200)), 40, accuracy: 1e-6)
         XCTAssertEqual(
             PieChartSectionPlan.totalFrame(containerSize: CGSize(width: 100, height: 100), counterSize: CGSize(width: 31, height: 19)),

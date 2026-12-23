@@ -43,7 +43,7 @@ VStack(spacing: 12, alignment: .leading) {
             }
             HStack(spacing: 6) {
                 Button("Shake") { p2d.shake(900) }.id("n2d.shake")
-                Button("Reset") { grav = 1400.0; wind = 0.0; p2d.gravity(0, 1400); p2d.reset() }.id("n2d.reset")
+                Button("Reset") { grav = 1400.0; wind = 0.0; motor = 90.0; p2d.gravity(0, 1400); p2d.reset() }.id("n2d.reset")
             }
             Text("\(hits) hard hits").font(.caption).color(.secondary).monospaced("digits")
         }

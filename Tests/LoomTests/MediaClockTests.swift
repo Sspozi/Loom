@@ -21,6 +21,35 @@ final class MediaClockTests: XCTestCase {
         }
     }
 
+    func testAnInactiveWindowHoldsTheFrameAndItsEvents() throws {
+        var clock = LoomMediaClock()
+        let looped = try source(":loop"), once = try source(":once:at=2")
+        XCTAssertEqual(clock.show(looped, gif, at: 10).frame, 0)
+        XCTAssertEqual(clock.show(looped, gif, at: 10.2).frame, 1)
+        let held = clock.show(looped, gif, at: 10.25, inActiveWindow: false)
+        XCTAssertEqual(held.frame, 1)
+        XCTAssertFalse(held.moves)
+        XCTAssertEqual(clock.show(looped, gif, at: 60, inActiveWindow: false).frame, 1)
+        XCTAssertEqual(clock.show(looped, gif, at: 90).frame, 1)
+        XCTAssertEqual(clock.show(looped, gif, at: 90.1).frame, 2)
+        clock = LoomMediaClock()
+        XCTAssertEqual(clock.show(once, gif, at: 0, inActiveWindow: false).frame, 0)
+        XCTAssertEqual(names(clock.show(once, gif, at: 9, inActiveWindow: false).events), [])
+        _ = clock.show(once, gif, at: 20)
+        XCTAssertEqual(names(clock.show(once, gif, at: 20.4).events), ["frame2"])
+        XCTAssertEqual(names(clock.show(once, gif, at: 21).events), ["end3"])
+    }
+
+    func testAPauseInAnInactiveWindowGoesOnAfterIt() throws {
+        var clock = LoomMediaClock()
+        _ = clock.show(try source(":loop"), gif, at: 0)
+        XCTAssertEqual(clock.show(try source(":loop:paused"), gif, at: 0.4).frame, 2)
+        XCTAssertEqual(clock.show(try source(":loop:paused"), gif, at: 5, inActiveWindow: false).frame, 2)
+        XCTAssertFalse(clock.show(try source(":loop:paused"), gif, at: 6).moves)
+        _ = clock.show(try source(":loop"), gif, at: 7)
+        XCTAssertEqual(clock.show(try source(":loop"), gif, at: 7.3).frame, 3)
+    }
+
     func testFramesKeepTheirOwnLength() {
         XCTAssertEqual([-1, 0, 0.09, 0.1, 0.29, 0.3, 0.6, 5].map(gif.frame), [0, 0, 0, 1, 1, 2, 3, 3])
         for frame in 0..<4 { XCTAssertEqual(gif.frame(at: gif.time(showing: frame)), frame) }

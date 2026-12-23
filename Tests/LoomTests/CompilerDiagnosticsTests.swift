@@ -835,4 +835,14 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertTrue(error?.message.contains("list of shapes") == true, "\(String(describing: error))")
         XCTAssertNil(compileError("Scene3D { NavGrid(size: [10, 10], blocked: [[1, 2, 0.5]]) }"))
     }
+
+    func testNavGridRefusesASingleValueInPlaceOfAList() {
+        for (argument, message) in [("size: 10", "NavGrid(size:)"), ("size: [10, 10], origin: 3", "NavGrid(origin:)"),
+                                    ("size: [10, 10], blocked: 5", "NavGrid(blocked:)"), ("size: [10, 10], open: [\"x\": 1, \"z\": 2, \"r\": 1]", "NavGrid(open:)")] {
+            let error = compileError("Scene3D { NavGrid(\(argument)) }")
+            XCTAssertTrue(error?.message.contains(message) == true, "\(argument): \(String(describing: error))")
+        }
+        XCTAssertNil(compileError("Scene3D { NavGrid(size: [10, 10], origin: nil, blocked: nil) }"))
+        XCTAssertNil(compileError("state walls = [[1, 2, 0.5]]\nScene3D { NavGrid(size: [10, 10], blocked: walls) }"))
+    }
 }

@@ -738,6 +738,22 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testARepeatedImportNameIsReportedWhereItIsWritten() {
+        XCTAssertThrowsError(try LoomCompiler.compile("""
+        import kit from "./a.loom"
+        import kit
+
+        Text("entry")
+        """, modules: { path, _ in
+            LoomModuleSource(id: path, text: "let size = 1")
+        })) { error in
+            let failure = error as? CompileError
+            XCTAssertEqual(failure?.message, "duplicate import name kit")
+            XCTAssertEqual(failure?.line, 2)
+            XCTAssertEqual(failure?.column, 8)
+        }
+    }
+
     func testSumPreservesIntegerOverflowAndMixedValues() throws {
         let document = try compile("""
         state total = 0

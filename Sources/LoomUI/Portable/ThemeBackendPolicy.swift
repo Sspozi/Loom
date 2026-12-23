@@ -5,10 +5,6 @@ enum LoomThemeBackendPolicy {
         ["systemBlue": blue, "systemTeal": teal, "systemOrange": orange, "systemYellow": yellow]
     }
 
-    static func appearance<Name>(dark: Bool, lightName: Name, darkName: Name) -> Name {
-        dark ? darkName : lightName
-    }
-
     static func brightness(_ value: CGFloat, amount: CGFloat) -> CGFloat {
         value * amount
     }

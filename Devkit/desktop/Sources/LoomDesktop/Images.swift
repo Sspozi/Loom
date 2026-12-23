@@ -47,6 +47,7 @@ final class Images {
     private var paths: [String: LoomVector?] = [:]
     private let iconSet: LoomIconCatalog?
     private let grays = GrayImages()
+    let samples = SampledImages()
     let bitmapScale = 2.0
     var probe: (UInt32) -> (state: UInt32, size: CGSize) = { (loom_image_state($0), CGSize(width: Double(loom_image_width($0)), height: Double(loom_image_height($0)))) }
 
@@ -78,6 +79,11 @@ final class Images {
         if made == nil { Log.missing("image", name) }
         arts[name] = .some(made)
         return made
+    }
+
+    func holds(_ name: String) -> Bool {
+        if let known = arts[name] { return known != nil }
+        return lookup(name) != nil || packed(name) != nil || icon(name) != nil
     }
 
     private func packed(_ name: String) -> LoomVector? {

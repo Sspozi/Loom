@@ -218,8 +218,20 @@ extension P2World {
     }
 
     public func jointReactionForce(_ joint: Int32) -> V2 {
-        guard joint >= 0, Int(joint) < joints.count, joints[joint].alive, joints[joint].h > 0 else { return .zero }
-        return joints[joint].linearImpulse / joints[joint].h
+        guard isJointAlive(joint), joints[joint].h > 0 else { return .zero }
+        let j = joints[joint]
+        let a = sims[j.bodyA], b = sims[j.bodyB]
+        switch j.type {
+        case .distance:
+            let axis = normalize(b.transform.apply(j.localB) - a.transform.apply(j.localA))
+            return (j.linearImpulse.x + j.springImpulse + j.lowerImpulse - j.upperImpulse) / j.h * axis
+        case .prismatic, .wheel:
+            let axis = rotate(a.q, j.localAxisA)
+            let axial = j.springImpulse + (j.type == .prismatic ? j.motorImpulse : 0) + j.lowerImpulse - j.upperImpulse
+            return (axial * axis + j.linearImpulse.x * leftPerp(axis)) / j.h
+        case .revolute, .weld, .mouse, .motor:
+            return j.linearImpulse / j.h
+        }
     }
 
     func prepareJoints(dt: Float, h: Float, soft: P2Softness) {

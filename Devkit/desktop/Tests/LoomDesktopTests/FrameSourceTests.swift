@@ -134,6 +134,30 @@ final class FrameSourceTests: XCTestCase {
         XCTAssertEqual(play(screen, [5, 5.1]), [200, 300])
     }
 
+    func testSlowSubscribersDoNotCostEachOtherFrames() throws {
+        let screen = try open("Text(\"\")")
+        var uptime = 0.0, first: [Double] = [], second: [Double] = []
+        screen.clock.uptime = { uptime }
+        let stopFirst = screen.loomFrames(maxFps: 60) {
+            first.append($0)
+            uptime += 0.003
+        }
+        let stopSecond = screen.loomFrames(maxFps: 60) {
+            second.append($0)
+            uptime += 0.003
+        }
+        for frame in 1...60 {
+            uptime = Double(frame) / 60
+            screen.frame(size, scale: 1, time: uptime)
+        }
+        XCTAssertEqual(first.count, 60)
+        XCTAssertEqual(second.count, 60)
+        XCTAssertEqual(second.max() ?? 0, 1.0 / 60, accuracy: 1e-9)
+        stopFirst()
+        stopSecond()
+        XCTAssertNil(screen.clock.next)
+    }
+
     func testARunningFrameSourceDoesNotKeepAClosedScreen() throws {
         func playAndClose() throws -> () -> Screen? {
             let screen = try open("import time\nstate ms = 0 from time.frame()\nText(\"\\(ms)\")")

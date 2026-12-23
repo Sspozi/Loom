@@ -83,13 +83,22 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     public func after(_ offset: Int) -> Int { self.offset(character: characters(before: offset) + 1) }
 
+    public func pasted(_ text: String) -> String { multiline ? text : LoomSingleLine.joined(text) ?? text }
+
+    private static func isWord(_ characters: [Character], _ at: Int) -> Bool {
+        let c = characters[at]
+        if c.isLetter || c.isNumber || c == "_" { return true }
+        guard "'\u{2019}.,;".contains(c), at > 0, at + 1 < characters.count else { return false }
+        let before = characters[at - 1], after = characters[at + 1]
+        return before.isNumber && after.isNumber || c != "," && c != ";" && before.isLetter && after.isLetter
+    }
+
     public func word(from offset: Int, forward: Bool) -> Int {
         let characters = Array(text)
         var at = forward ? self.characters(before: offset) : text[..<index(offset)].count
         func skip(_ letters: Bool) {
             while forward ? at < characters.count : at > 0 {
-                let c = characters[forward ? at : at - 1]
-                guard (c.isLetter || c.isNumber) == letters else { return }
+                guard Self.isWord(characters, forward ? at : at - 1) == letters else { return }
                 at += forward ? 1 : -1
             }
         }
@@ -102,7 +111,7 @@ public struct LoomTextEdit: Equatable, Sendable {
         let characters = Array(text), empty = snapped(offset)..<snapped(offset)
         func kind(_ at: Int) -> Int {
             let c = characters[at]
-            return c.isNewline ? 0 : c.isLetter || c.isNumber ? 1 : c.isWhitespace ? 2 : 3
+            return c.isNewline ? 0 : Self.isWord(characters, at) ? 1 : c.isWhitespace ? 2 : 3
         }
         var start = self.characters(before: offset)
         if start == characters.count || kind(start) == 0 { start -= 1 }

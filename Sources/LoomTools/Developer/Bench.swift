@@ -80,16 +80,22 @@ extension LoomDeveloperTools {
         if let snapshots {
             try FileManager.default.createDirectory(at: snapshots, withIntermediateDirectories: true)
             for entry in ready {
-                for dark in [false, true] {
-                    let file = snapshots.appendingPathComponent("\(entry.id)-\(dark ? "night" : "day").png")
-                    _ = try autoreleasepool { try shotSummary(entry.document, scenario: entry.scenario, name: "default", dark: dark, to: file) }
-                }
+                try benchSnapshots(entry.document, scenario: entry.scenario, id: entry.id, into: snapshots)
             }
         }
         return report
         #else
         throw LoomToolError("bench needs a Release build with LOOM_BENCH=1")
         #endif
+    }
+
+    func benchSnapshots(_ document: Document, scenario: LoomScenario, id: String, into folder: URL) throws {
+        var scenario = scenario
+        for dark in [false, true] {
+            scenario.theme = dark ? "dark" : "light"
+            let file = folder.appendingPathComponent("\(id)-\(dark ? "night" : "day").png")
+            _ = try autoreleasepool { try shotSummary(document, scenario: scenario, name: "default", dark: dark, to: file) }
+        }
     }
 
     #if DEBUG || LOOM_BENCH

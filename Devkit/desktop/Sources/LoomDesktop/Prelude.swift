@@ -112,6 +112,7 @@ struct Prelude {
             registry.implementAction("ui.pass") { _, call in (call.origin as? Screen)?.passEvent() }
         }
         Screen.implementMenu(in: registry)
+        Screen.implementConfirm(in: registry)
         if registry.function("ui.focus", kind: .action) != nil {
             registry.implementAction("ui.focus") { arguments, call in
                 guard let id = arguments.first?.asString else { return }
@@ -128,6 +129,7 @@ struct Prelude {
 final class Environment: LoomEnvironment {
     var strings: [String: String] = [:]
     var sizes: (String) -> CGSize? = { _ in nil }
+    var symbols: (String) -> Bool = { _ in false }
 
     init(_ file: URL?) throws {
         guard let file else { return }
@@ -205,4 +207,6 @@ final class Environment: LoomEnvironment {
     }
 
     func imageSize(_ name: String) -> CGSize? { sizes(name) }
+
+    func drawsSymbol(_ name: String) -> Bool? { symbols(name) }
 }

@@ -231,10 +231,4 @@ final class GlassSegmentsStateTests: XCTestCase {
         XCTAssertNil(state.selectedIndex)
         XCTAssertEqual(state.layout.labelSizes.count, 3)
     }
-
-    func testRepeatedIconNamesAreReusedOnce() {
-        let (kept, unused) = LoomSegmentIcons.reuse(["a", "b", "a", "c"], for: ["a", "a", "a", "d"])
-        XCTAssertEqual(kept, [0, 2, nil, nil])
-        XCTAssertEqual(unused, [1, 3])
-    }
 }

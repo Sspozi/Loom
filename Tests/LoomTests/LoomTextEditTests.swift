@@ -366,4 +366,31 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertTrue(whole.replace(with: "xy"))
         XCTAssertEqual(whole.text, "12xy")
     }
+
+    func testWordsKeepTheirUnderscoresApostrophesAndPoints() {
+        let edit = LoomTextEdit("user_name don't 3.14 well-known a.b")
+        XCTAssertEqual([0, 4, 13, 17, 23, 25, 27, 33].map(edit.word(at:)), [0..<9, 0..<9, 10..<15, 16..<20, 21..<25, 25..<26, 26..<31, 32..<35])
+        func stops(from start: Int, forward: Bool) -> [Int] {
+            var found: [Int] = [], at = start
+            while true {
+                let next = edit.word(from: at, forward: forward)
+                if next == at { return found }
+                found.append(next)
+                at = next
+            }
+        }
+        XCTAssertEqual(stops(from: 0, forward: true), [9, 15, 20, 25, 31, 35])
+        XCTAssertEqual(stops(from: 35, forward: false), [32, 26, 21, 16, 10, 0])
+    }
+
+    func testAMarkThatDoesNotJoinAWordEndsIt() {
+        XCTAssertEqual(LoomTextEdit("don\u{2019}t").word(at: 1), 0..<5)
+        XCTAssertEqual(LoomTextEdit("1,234").word(at: 0), 0..<5)
+        XCTAssertEqual(LoomTextEdit("1;2").word(at: 0), 0..<3)
+        XCTAssertEqual(LoomTextEdit("a,b").word(at: 0), 0..<1)
+        XCTAssertEqual(LoomTextEdit("a.1").word(at: 0), 0..<1)
+        XCTAssertEqual(LoomTextEdit("end. Next").word(at: 0), 0..<3)
+        XCTAssertEqual(LoomTextEdit("'quoted'").word(at: 3), 1..<7)
+        XCTAssertEqual(LoomTextEdit("x..y").word(at: 0), 0..<1)
+    }
 }

@@ -31,7 +31,7 @@ VStack(spacing: 12, alignment: .leading) {
         Slider(value: $lift, min: -120, max: 120).frame(width: 160).onChange { p2d.motor("lift", newValue) }.id("joints.lift")
         Button("◀ Rover") { p2d.motor("rover", -540) }.id("joints.roverBack")
         Button("Rover ▶") { p2d.motor("rover", 540) }.id("joints.roverFwd")
-        Button("Reset") { p2d.reset() }.id("joints.reset")
+        Button("Reset") { lift = 60.0; p2d.reset() }.id("joints.reset")
     }
     Physics(gravity: [0, 1200]) {
         Rect().fill("#55607a").frame(width: 600, height: 16).offset(x: 0, y: 404).body(.static, friction: 0.9)
@@ -283,7 +283,7 @@ on key(code, down) {
     if down && (code == "up" || code == "w") { lift = 1.2; g3d.motor("lift", lift) }
     if down && (code == "down" || code == "s") { lift = -1.2; g3d.motor("lift", lift) }
     if down && code == "space" { kicks += 1; g3d.push("link5", 4, 0, -3) }
-    if down && code == "r" { g3d.reset() }
+    if down && code == "r" { speed = 60.0; lift = 0.8; g3d.reset() }
 }
 
 on tap3d(id, x, y, z) { if id != "" { g3d.push(id, 0, 5, 0) } }
@@ -299,7 +299,7 @@ VStack(spacing: 12, alignment: .leading) {
         Button("Lift ↑") { g3d.motor("lift", 1.2) }.id("j3d.up")
         Button("Lift ↓") { g3d.motor("lift", -1.2) }.id("j3d.down")
         Button("Kick chain") { g3d.push("link5", 4, 0, -3) }.id("j3d.kick")
-        Button("Reset") { g3d.reset() }.id("j3d.reset")
+        Button("Reset") { speed = 60.0; lift = 0.8; g3d.reset() }.id("j3d.reset")
     }
     Scene3D(camera: .perspective(fov: 45, position: [0, 6, 11], target: [0, 1.5, 0]), background: "#e9eef6") {
         Light(.ambient, intensity: 0.5)

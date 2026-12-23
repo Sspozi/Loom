@@ -93,7 +93,7 @@ public struct LoomFixtureExpression {
     }
 
     public func constant() throws -> Value {
-        try evaluate { name, _ in
+        try Self.evaluate(expression, functions: [], constant: true) { name, _ in
             throw CompileError(message: "expected a constant, got \(name)", line: 0, column: 0)
         }
     }
@@ -112,9 +112,9 @@ public struct LoomFixtureExpression {
         VM.eval(Expr(code: instructions), slots: [], locals: [], env: nil)
     }
 
-    private static func evaluate(_ expression: ExprAST, functions: Set<String>, resolve: (String, [Value]) throws -> Value) throws -> Value {
+    private static func evaluate(_ expression: ExprAST, functions: Set<String>, constant: Bool = false, resolve: (String, [Value]) throws -> Value) throws -> Value {
         func evaluate(_ expression: ExprAST) throws -> Value {
-            try Self.evaluate(expression, functions: functions, resolve: resolve)
+            try Self.evaluate(expression, functions: functions, constant: constant, resolve: resolve)
         }
         switch expression {
         case let .literal(value): return value
@@ -147,8 +147,15 @@ public struct LoomFixtureExpression {
             return compute([.push(left), .push(try evaluate(rhs)), .binary(op)])
         case let .ternary(condition, yes, no):
             return try evaluate(condition).isTruthy ? evaluate(yes) : evaluate(no)
-        case let .ident(name, _), let .binding(name, _):
-            return try resolve("state", [.string(name)])
+        case let .ident(name, l), let .binding(name, l):
+            if constant {
+                throw CompileError(message: "expected a constant, got \(name)", line: l.line, column: l.column)
+            }
+            do {
+                return try resolve("state", [.string(name)])
+            } catch let error as CompileError where error.line == 0 {
+                throw CompileError(message: error.message, line: l.line, column: l.column)
+            }
         case let .call(name, args, l):
             var readsField = false
             if args.count == 2, case .literal(.string) = args[1] { readsField = true }
@@ -157,6 +164,9 @@ public struct LoomFixtureExpression {
             }
             let values = try args.map(evaluate)
             if !functions.contains(name), let builtin = Builtin.named(name), values.count <= 255, builtin != .random, builtin != .imageSize {
+                if let message = Codegen.builtinArityProblem(builtin, name: name, count: values.count) {
+                    throw CompileError(message: message, line: l.line, column: l.column)
+                }
                 return compute(values.map(Instr.push) + [.call(builtin, UInt8(values.count))])
             }
             do {

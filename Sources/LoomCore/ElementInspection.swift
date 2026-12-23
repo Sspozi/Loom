@@ -1,8 +1,8 @@
 import Foundation
-import LoomCore
+import LoomGeometry
 
 @MainActor
-protocol ElementInspectionHost: AnyObject {
+public protocol ElementInspectionHost: AnyObject {
     var runtime: LoomRuntime { get }
     var bounds: CGRect { get }
     var activeElement: Element? { get }
@@ -14,7 +14,7 @@ protocol ElementInspectionHost: AnyObject {
     func inspectionText(_ style: Style, fitting width: CGFloat?) -> (font: String, fullWidth: CGFloat?, lines: Int)
 }
 
-func inspectionValues(_ rows: [[String: Any]]) -> [Value] {
+public func inspectionValues(_ rows: [[String: Any]]) -> [Value] {
     rows.compactMap { row in
         var fields = row
         if let frame = row["frame"] as? [Int] {
@@ -26,7 +26,7 @@ func inspectionValues(_ rows: [[String: Any]]) -> [Value] {
 }
 
 extension ElementInspectionHost {
-    func inspect(_ e: Element, frame: CGRect, path: String, question: String?, item: inout [String: Any]) {
+    public func inspect(_ e: Element, frame: CGRect, path: String, question: String?, item: inout [String: Any]) {
         let s = e.style.snapshot
         let q = question?.lowercased() ?? ""
         let color = q.contains("color") || q.contains("colour")

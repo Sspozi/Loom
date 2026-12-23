@@ -238,6 +238,56 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try late.paint(13).wake)
     }
 
+    func testSpeedSetsTheClockOfAView() throws {
+        let fast = try box(#".keyframes(x: [0, 100], duration: 2, curve: "linear").speed(2)"#)
+        fast.draw(10)
+        XCTAssertEqual(try fast.paint(10.5).look.turn.x, 50, accuracy: 0.001)
+        XCTAssertNil(try fast.paint(11.1).wake)
+        let started = try box(#".keyframes(x: [0, 100], duration: 2, since: 10, curve: "linear").speed(0.5)"#)
+        XCTAssertEqual(try started.paint(11).look.turn.x, 25, accuracy: 0.001)
+    }
+
+    func testAViewWithoutSpeedStandsStillAndGoesOn() throws {
+        let stage = try box(#".keyframes(x: [0, 100], duration: 2, curve: "linear").speed(on ? 0 : 1)"#)
+        stage.draw(10)
+        XCTAssertNotNil(try stage.paint(10.5).wake)
+        for time in [10.5, 14] {
+            let still = try stage.paint(time, ["on": .bool(true)])
+            XCTAssertNil(still.wake)
+            XCTAssertEqual(still.look.turn.x, 25, accuracy: 0.001)
+            XCTAssertNotNil(stage.painter.animated(try XCTUnwrap(stage.find("box"))))
+        }
+        XCTAssertNotNil(try stage.paint(14, ["on": .bool(false)]).wake)
+        XCTAssertEqual(try stage.paint(14.5).look.turn.x, 50, accuracy: 0.001)
+    }
+
+    func testAContainerSetsTheClockOfItsViews() throws {
+        let stage = try Stage("state on = false\n" + #"ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).keyframes(x: [0, 100], duration: 2, curve: "linear").speed(2).id("box") }.speed(on ? 0 : 0.5).fillWidth().fillHeight()"#)
+        stage.draw(10)
+        XCTAssertEqual(try stage.paint(10.5).look.turn.x, 25, accuracy: 0.001)
+        let still = try stage.paint(10.5, ["on": .bool(true)])
+        XCTAssertNil(still.wake)
+        XCTAssertEqual(try stage.paint(12).look.turn.x, 25, accuracy: 0.001)
+    }
+
+    func testTimeOffsetMovesTheClockOfAViewThatStandsStill() throws {
+        let stage = try box(#".keyframes(x: [0, 100], duration: 2, curve: "linear").speed(0).timeOffset(moment)"#, state: "state moment = 0.0")
+        XCTAssertEqual(try stage.paint(10).look.turn.x, 0)
+        XCTAssertEqual(try stage.paint(11, ["moment": .double(1.5)]).look.turn.x, 75, accuracy: 0.001)
+        XCTAssertEqual(try stage.paint(12, ["moment": .double(0.5)]).look.turn.x, 25, accuracy: 0.001)
+    }
+
+    func testBeginTimeHoldsTheAnimationsOfAView() throws {
+        let stage = try box(#".keyframes(x: [0, 100], duration: 2, curve: "linear").beginTime(3)"#)
+        XCTAssertNotNil(try stage.paint(10).wake)
+        XCTAssertEqual(try stage.paint(12.9).look.turn.x, 0)
+        XCTAssertEqual(try stage.paint(14).look.turn.x, 50, accuracy: 0.001)
+        let fading = try box(#".opacity(on ? 0 : 1).animation(duration: 1, curve: "linear").speed(0)"#)
+        fading.draw(0)
+        fading.draw(1, ["on": .bool(true)])
+        XCTAssertEqual(try fading.paint(5).look.opacity, 1)
+    }
+
     func testAStoppedTimelineSettlesBackToTheModel() throws {
         let stage = try box(#".offset(x: 10).opacity(0.5).keyframes(x: on ? [] : [0, 100], scale: on ? [] : [1, 3], opacity: on ? [] : [1, 0], duration: 2, repeat: true, curve: "linear", settle: 0.4)"#)
         stage.draw(0)

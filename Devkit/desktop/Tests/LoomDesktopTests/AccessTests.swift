@@ -495,6 +495,47 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().map(\.label), ["SOUND", "Sound, Edit", "Photos", "Photos, Edit", "Finish", "Done"])
     }
 
+    func testATappableImageStaysReachableInAContainerWithALabel() throws {
+        let screen = try open("""
+        VStack {
+            HStack { VStack { Image("trash").frame(width: 20, height: 20).onTap { emit("delete") } } }.accessibilityLabel("Toolbar")
+            HStack { Image("trash").frame(width: 20, height: 20) }.accessibilityLabel("Logo")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.role), [.button, .group])
+        XCTAssertEqual(nodes.last?.label, "Logo")
+        XCTAssertTrue(nodes[0].allowed.contains(.press))
+    }
+
+    func testAnAdjustableViewOfAnyKindIsASlider() throws {
+        let screen = try open("""
+        VStack {
+            Progress(0.5).accessibilityLabel("Level").accessibilityAdjustable(increment: { emit("up") }, decrement: { emit("down") })
+            Progress(0.5).accessibilityLabel("Loading")
+        }
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.role), [.slider, .progress])
+    }
+
+    func testAdjustableTextIsASliderAndAViewWithOnlyALabelIsRead() throws {
+        let screen = try open("""
+        VStack {
+            Text("Speed").accessibility("Speed", value: "50%").accessibilityAdjustable(increment: { emit("up") }, decrement: { emit("down") })
+            Rect().frame(width: 40, height: 8).accessibilityLabel("Progress").accessibilityValue("Step 2 of 4")
+            VStack { Text("Anna") }.accessibilityLabel("Contact")
+            VStack { TimePicker(time: ["hours": 9, "minutes": 30]) }.accessibilityLabel("Alarm")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.prefix(3).map(\.role), [.slider, .group, .text])
+        XCTAssertEqual(nodes.prefix(3).map(\.label), ["Speed", "Progress", "Anna"])
+        XCTAssertEqual(nodes.prefix(2).map(\.value), ["50%", "Step 2 of 4"])
+        XCTAssertTrue(nodes[0].allowed.contains(.adjust))
+        XCTAssertGreaterThan(nodes.count, 3)
+        XCTAssertFalse(nodes.contains { $0.label == "Alarm" || $0.label == "Contact" })
+    }
+
     func testSensitiveTextStaysOutOfTheRowAroundIt() throws {
         let screen = try open("""
         VStack {

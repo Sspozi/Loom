@@ -35,6 +35,7 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
 
     func click(at point: CGPoint) -> Bool {
         guard let (e, local) = hit(point, where: isClickable) else { return false }
+        if runtime.hasBusy, e.isInBusySubtree { return false }
         if e.kind == .toggle {
             let flipped = Value.bool(e.style.value == 0)
             if e.style.binding != nil {

@@ -5,6 +5,7 @@ public struct LoomSpokenContent {
         case checkBox, radioButton, toggle
 
         public init?(role name: String) {
+            guard !name.isEmpty else { return nil }
             switch name {
             case "checkBox", "checkbox": self = .checkBox
             case "radioButton", "radio": self = .radioButton

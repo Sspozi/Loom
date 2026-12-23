@@ -50,6 +50,10 @@ final class FieldTests: XCTestCase {
             screen.frame(size, scale: 1, time: 0)
             screen.paste("one\r\ntwo\n\nthree\n")
             XCTAssertEqual(screen.painter.field?.edit.text, expected)
+            let field = try XCTUnwrap(screen.painter.field)
+            field.edit.select(0..<field.edit.text.utf16.count)
+            screen.edit(4, session: field.session, range: nil, text: "one\r\ntwo\n\nthree\n", selected: nil)
+            XCTAssertEqual(field.edit.text, expected)
         }
     }
 

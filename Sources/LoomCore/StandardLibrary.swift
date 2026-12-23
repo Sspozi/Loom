@@ -309,7 +309,7 @@ extension VM {
             return LoomDiscPlacement.call(first)
         case .symbolAvailable:
             guard let name = first.asString else { return .bool(false) }
-            return .bool(LoomSymbolAvailability.isAvailable(name))
+            return .bool(LoomSymbolAvailability.isAvailable(name, host: env))
         case .imageSize:
             guard let name = first.asString, !name.isEmpty else { return .null }
             return imageSizeValue(env?.imageSize(name))

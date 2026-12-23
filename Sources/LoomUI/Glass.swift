@@ -187,8 +187,6 @@ final class LoomRootLayer: CALayer {
     }
 }
 
-final class LoomGlassHostLayer: CALayer {}
-
 extension CALayer: GlassMountLayer {
     func clearGlassClipping() {
         mask = nil

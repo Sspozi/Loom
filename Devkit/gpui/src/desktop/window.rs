@@ -244,11 +244,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     let generation = GENERATION.get() + 1;
     GENERATION.set(generation);
     if delay <= 0.02 {
-        window.on_next_frame(move |window, cx| {
-            if GENERATION.get() == generation && surface::request_redraw() {
-                advance(window, cx);
-            }
-        });
+        if surface::request_redraw() {
+            request_frame(window);
+        }
         return;
     }
     window
@@ -596,6 +594,8 @@ pub fn loom_host_run(
             super::workspace::watch(cx);
             #[cfg(target_os = "linux")]
             super::monitors::watch(cx);
+            #[cfg(target_os = "linux")]
+            super::keyboard::watch(cx);
             super::idle::watch(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
@@ -1047,6 +1047,93 @@ mod tests {
         drop(cx);
         forget();
         surface::recycle();
+    }
+
+    thread_local! {
+        static PREPARED: Cell<u32> = const { Cell::new(0) };
+        static FRAME_REDRAWS: Cell<bool> = const { Cell::new(false) };
+        static MOUSE_REDRAWS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    extern "C" fn animated_frame(_: f32, _: f32, _: f32, _: f64) {
+        PREPARED.set(PREPARED.get() + 1);
+        stage::loom_quad(PREPARED.get() as f32, 0., 10., 10., 0., 0., 0., 0., 0xff00_00ff, 0., 0);
+        if FRAME_REDRAWS.get() {
+            loom_host_redraw();
+        }
+        loom_host_wake(0.008);
+    }
+
+    extern "C" fn animated_mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
+        if MOUSE_REDRAWS.get() {
+            loom_host_redraw();
+        }
+    }
+
+    struct Animated {
+        frame_redraws: bool,
+        mouse_redraws: Option<bool>,
+        is_described: bool,
+    }
+
+    fn prepared_and_shown(animated: Animated) -> Vec<(u32, u32)> {
+        let _guard = media::tests::exclusive();
+        forget();
+        surface::recycle();
+        PREPARED.set(0);
+        FRAME_REDRAWS.set(animated.frame_redraws);
+        MOUSE_REDRAWS.set(animated.mouse_redraws == Some(true));
+        TEST_TIME.set(Some(10.));
+        install_hooks(animated_frame, animated_mouse, scroll, key);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        if animated.is_described {
+            visual.simulate_accessibility_activation();
+        }
+        visual.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        let counts = (1..=6)
+            .map(|frame| {
+                let before = (PREPARED.get(), surface::snapshot().frames);
+                if animated.mouse_redraws.is_some() {
+                    let position = gpui::point(px(20. + frame as f32), px(40.));
+                    let event = MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() };
+                    visual.update(|window, cx| window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx));
+                }
+                TEST_TIME.set(Some(10. + f64::from(frame) / 120.));
+                visual.platform_window().simulate_frame_request(Default::default());
+                visual.run_until_parked();
+                (PREPARED.get() - before.0, surface::snapshot().frames - before.1)
+            })
+            .collect();
+        TEST_TIME.set(None);
+        drop(visual);
+        drop(cx);
+        forget();
+        surface::recycle();
+        counts
+    }
+
+    #[test]
+    fn a_redraw_and_a_short_wake_prepare_one_frame() {
+        let counts = prepared_and_shown(Animated { frame_redraws: true, mouse_redraws: None, is_described: false });
+        assert_eq!(counts, [(1, 1); 6]);
+    }
+
+    #[test]
+    fn a_pointer_redraw_between_animation_frames_prepares_no_second_frame() {
+        let counts = prepared_and_shown(Animated { frame_redraws: false, mouse_redraws: Some(true), is_described: false });
+        assert_eq!(counts, [(1, 1); 6]);
+    }
+
+    #[test]
+    fn pointer_input_keeps_the_next_animation_frame_for_a_screen_reader() {
+        let counts = prepared_and_shown(Animated { frame_redraws: false, mouse_redraws: Some(false), is_described: true });
+        assert_eq!(counts, [(1, 1); 6]);
     }
 
     #[test]

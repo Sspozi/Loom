@@ -36,7 +36,6 @@ final class BehindWindowBackdropTests: XCTestCase {
     func testTheDefaultBlendingStaysWithinTheWindow() throws {
         let m = try material("ZStack { Rect().backdrop(material: \"menu\").frame(width: 300, height: 60).id(\"m\") }")
         XCTAssertEqual(m.key?.behindWindow, false)
-        XCTAssertEqual(m.key?.blendingMode, .withinWindow)
     }
 
     func testBehindWindowBlendingClonesAWindowServerAwareBackdrop() throws {
@@ -44,7 +43,6 @@ final class BehindWindowBackdropTests: XCTestCase {
         let m = try material("ZStack { Rect().backdrop(material: \"menu\", blending: \"behindWindow\").frame(width: 300, height: 60).id(\"m\") }")
         let key = try XCTUnwrap(m.key)
         XCTAssertTrue(key.behindWindow)
-        XCTAssertEqual(key.blendingMode, .behindWindow)
         XCTAssertNotEqual(key, LoomMaterialKey(material: key.material, dark: key.dark, reduced: key.reduced))
         let backdrops = backdropLayers(m.backdrop)
         XCTAssertFalse(backdrops.isEmpty)

@@ -1645,6 +1645,40 @@ fn idle_nested_mask_spares_are_evicted_after_outer_group_caches() {
 }
 
 #[test]
+fn unchanged_frames_retire_only_targets_from_older_paints() -> Result<()> {
+    let frame = |rows: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 1200., 420.], WHITE);
+        for i in 0..rows {
+            let y = i as f32 * 210.;
+            list.push(9, &[F(0.5)]);
+            list.quad([0., y, 1200., 200.], RED);
+            list.quad([rows as f32, y, 24., 24.], BLUE);
+            list.push(10, &[]);
+        }
+        list.finish()
+    };
+    let mut s = surface(1200, 420);
+    let bytes = crate::budget::scratch_page_bytes(crate::budget::SHORT_PAGE_HEIGHT);
+    let both = frame(2);
+    let before = s.read(&both)?;
+    assert_eq!(s.cache.target_bytes().1, 2 * bytes);
+    for rows in [1, 0] {
+        let next = frame(rows);
+        let pixels = s.read(&next)?;
+        assert!(pixels == surface(1200, 420).read(&next)?);
+        let rasters = s.cache.rasters;
+        assert!(s.read(&next)? == pixels);
+        assert_eq!(s.cache.target_bytes().1, (rows as usize + 1) * bytes);
+        assert!(s.read(&next)? == pixels);
+        assert_eq!(s.cache.target_bytes().1, rows as usize * bytes);
+        assert_eq!(s.cache.rasters, rasters);
+    }
+    assert!(s.read(&both)? == before);
+    Ok(())
+}
+
+#[test]
 fn unchanged_frame_skips_redraw_until_resize_or_change() {
     let mut list = List::new();
     list.quad([10., 10., 40., 40.], BLUE);

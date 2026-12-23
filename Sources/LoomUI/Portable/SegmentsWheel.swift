@@ -12,19 +12,12 @@ struct LoomSegmentsWheel<Event: LoomInputEvent> {
         case passes(earlier: [Event])
     }
 
-    private enum Axis {
-        case horizontal
-        case vertical
-    }
-
     private struct Latch {
         weak var target: LoomSegmentsWheelTarget?
-        var axis: Axis?
-        var travel = CGPoint.zero
+        var wheel = LoomWheelAxis()
         var buffered: [Event] = []
     }
 
-    private static var decision: CGFloat { 4 }
     private var latch: Latch?
 
     var isLatched: Bool { latch?.target != nil }
@@ -37,7 +30,7 @@ struct LoomSegmentsWheel<Event: LoomInputEvent> {
             return scrolled == true ? .consumed : .passes(earlier: [])
         }
         if phase.contains(.began) || phase.contains(.mayBegin) {
-            let continues = phase.contains(.began) && latch?.axis == nil && isLatched
+            let continues = phase.contains(.began) && latch?.wheel.axis == nil && isLatched
             if !continues { latch = target().flatMap { $0.maximumScrollOffset > 0 ? Latch(target: $0) : nil } }
         }
         guard var current = latch, let layer = current.target else {
@@ -50,26 +43,12 @@ struct LoomSegmentsWheel<Event: LoomInputEvent> {
     }
 
     private func advance(_ latch: inout Latch, on target: LoomSegmentsWheelTarget, with event: Event, ended: Bool) -> Route {
-        switch latch.axis {
-        case .horizontal?:
-            _ = target.scrollWheel(deltaX: event.scrollingDeltaX, deltaY: 0, shift: false)
-            return .consumed
-        case .vertical?:
-            return .passes(earlier: [])
-        case nil:
-            latch.buffered.append(event)
-            latch.travel.x += abs(event.scrollingDeltaX)
-            latch.travel.y += abs(event.scrollingDeltaY)
-            guard max(latch.travel.x, latch.travel.y) >= Self.decision || ended else { return .consumed }
-            let buffered = latch.buffered
-            latch.buffered = []
-            if latch.travel.x > latch.travel.y {
-                latch.axis = .horizontal
-                _ = target.scrollWheel(deltaX: buffered.reduce(0) { $0 + $1.scrollingDeltaX }, deltaY: 0, shift: false)
-                return .consumed
-            }
-            latch.axis = .vertical
-            return .passes(earlier: Array(buffered.dropLast()))
-        }
+        if latch.wheel.axis == nil { latch.buffered.append(event) }
+        guard let move = latch.wheel.move(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, ended: ended) else { return .consumed }
+        let earlier = latch.buffered.dropLast()
+        latch.buffered = []
+        guard move.axis == .horizontal else { return .passes(earlier: Array(earlier)) }
+        _ = target.scrollWheel(deltaX: move.distance, deltaY: 0, shift: false)
+        return .consumed
     }
 }
