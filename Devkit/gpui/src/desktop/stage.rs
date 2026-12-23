@@ -111,6 +111,7 @@ struct Stage {
     oversized_cap: usize,
     low_frames: u8,
     clips: Vec<Bounds<Pixels>>,
+    rounds: Vec<soft::Round>,
     stops: Vec<Stop>,
     angle: f32,
     steps: Vec<Step>,
@@ -183,6 +184,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
             s.frame = s.spares.swap_remove(best);
         }
         s.clips.clear();
+        s.rounds.clear();
         s.clips.push(viewport);
         s.stops.clear();
         s.angle = 0.;
@@ -284,6 +286,14 @@ impl Stage {
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
         let Some(clip) = self.visible_clip(bounds) else { return };
         self.frame.items.push(Item { clip, shape });
+    }
+
+    fn push_cut(&mut self, shape: Shape, style: Option<PathStyleKey>) {
+        let count = self.frame.items.len();
+        self.push(None, shape);
+        if self.frame.items.len() > count {
+            soft::cut(self, style);
+        }
     }
 
     fn recycle(&mut self, mut frame: Frame) {
@@ -666,6 +676,18 @@ pub fn loom_clip_pop() {
 }
 
 #[ffi_export]
+pub fn loom_round_push(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32) {
+    stage(|s| s.rounds.push(soft::round(x, y, w, h, [a, b, c, d])));
+}
+
+#[ffi_export]
+pub fn loom_round_pop() {
+    stage(|s| {
+        s.rounds.pop();
+    });
+}
+
+#[ffi_export]
 pub fn loom_gradient(angle: f32) {
     stage(|s| {
         s.angle = finite(angle);
@@ -723,7 +745,7 @@ pub fn loom_shadow(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f3
         spread_radius: px(finite(spread)),
         inset,
     };
-    stage(|s| s.push(None, Shape::Shadow(rect(x, y, w, h), corners(a, b, c, d), shadow)));
+    stage(|s| s.push_cut(Shape::Shadow(rect(x, y, w, h), corners(a, b, c, d), shadow), None));
 }
 
 #[ffi_export]
@@ -873,7 +895,7 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
         if let Some(path) = path {
             let fill = s.fill(color);
             s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
-            s.push(None, Shape::Path(path, fill));
+            s.push_cut(Shape::Path(path, fill), Some(style));
         } else {
             s.clear_stops(s.stops.len());
         }
@@ -901,7 +923,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         if let Some(path) = path {
             let fill = s.fill(color);
             s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
-            s.push(None, Shape::Path(path, fill));
+            s.push_cut(Shape::Path(path, fill), Some(style));
         } else {
             s.clear_stops(s.stops.len());
         }
@@ -911,7 +933,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
 #[ffi_export]
 pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, opacity: f32, tinted: bool, color: u32) {
     let ink = tinted.then(|| rgba(color).into());
-    stage(|s| s.push(None, Shape::Text(id, line, finite(x), finite(baseline), finite(scale), finite(opacity), ink)));
+    stage(|s| s.push_cut(Shape::Text(id, line, finite(x), finite(baseline), finite(scale), finite(opacity), ink), None));
 }
 
 #[ffi_export]

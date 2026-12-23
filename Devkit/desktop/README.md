@@ -39,6 +39,10 @@ A view with `rotation`, a negative `scale` or a skew is drawn upright into a bit
 
 A view with an `opacity` below 1 fades as one picture when its parts overlap: children, the text over a background, a border or a shadow do not show through each other. It uses the bitmap of a turned view, and only the opacity changes while the view fades. A view that contains an emoji, an inner shadow, glass, a backdrop or a `.blend(...)`, and any view on a renderer without effects, fades part by part.
 
+## Rounded clips
+
+A rounded `clip()` cuts everything in the view. Boxes and pictures get the corners themselves. A path, a line of text, a shadow or a radial gradient that reaches into a corner is drawn into a bitmap and cut by up to four rounded clips. The bitmap is kept while the view scrolls. A line with an emoji, a shader fill, and any of these on a renderer without effects are cut by the rectangle.
+
 ## Blur
 
 `.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains an emoji, an inner shadow, glass or a `.blend(...)` is drawn sharp, and a changed radius is not animated.

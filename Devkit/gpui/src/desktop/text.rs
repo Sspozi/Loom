@@ -708,27 +708,20 @@ impl Block {
         Some(marks)
     }
 
+    pub fn area(&self, line: usize, x: f32, baseline: f32, scale: f32) -> Option<Bounds<Pixels>> {
+        let line = self.lines.get(line).filter(|line| line.segments.iter().any(|s| s.layout.is_some()))?;
+        let (left, right) = (x + line.reach_left * scale, x + line.reach_right * scale);
+        let (top, bottom) = (baseline + line.reach_top.min(-self.ascent * 1.5) * scale, baseline + line.reach_bottom.max(self.descent * 1.5) * scale);
+        let corner = |pick: fn(f32, f32) -> f32| point(px(pick(left, right)), px(pick(top, bottom)));
+        Some(Bounds::from_corners(corner(f32::min), corner(f32::max)))
+    }
+
     pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
         if !(opacity > 0.) {
             return;
         }
-        let Some(line) = self.lines.get(line) else { return };
-        if !line.segments.iter().any(|s| s.layout.is_some()) {
-            return;
-        }
-        let (left_a, left_b) = (x + line.reach_left * scale, x + line.reach_right * scale);
-        let (left, right) = (left_a.min(left_b), left_a.max(left_b));
-        let (top_a, top_b) = (
-            baseline + line.reach_top.min(-self.ascent * 1.5) * scale,
-            baseline + line.reach_bottom.max(self.descent * 1.5) * scale,
-        );
-        let (top, bottom) = (top_a.min(top_b), top_a.max(top_b));
-        let mask = window.content_mask().bounds;
-        if right <= f32::from(mask.left())
-            || left >= f32::from(mask.right())
-            || bottom <= f32::from(mask.top())
-            || top >= f32::from(mask.bottom())
-        {
+        let (Some(area), Some(line)) = (self.area(line, x, baseline, scale), self.lines.get(line)) else { return };
+        if !area.intersects(&window.content_mask().bounds) {
             return;
         }
         window.paint_layer(|window| {

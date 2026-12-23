@@ -197,7 +197,7 @@ struct Canvas {
         }
         #endif
         if let g, let radial = g.radial {
-            rings(rect, radii, g, radial)
+            if !gathered(rect, { $0.rings(rect, radii, g, radial) }) { rings(rect, radii, g, radial) }
             if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk, dash: dash) }
             return
         }
@@ -476,7 +476,11 @@ struct Canvas {
             let round = pixels(area)
             var inner = self
             inner.clips = rounding(rect, radii)
-            return masked(round) { body(inner) }
+            return masked(round) {
+                if let clip = inner.clips.last { send(clip, loom_round_push) }
+                body(inner)
+                loom_round_pop()
+            }
         }
         loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
         body(self)

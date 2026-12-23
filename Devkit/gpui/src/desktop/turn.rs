@@ -68,7 +68,7 @@ impl Turned {
 mod tests {
     use super::super::{
         blend::capture::{near, quad, shot},
-        stage::{loom_clip_pop, loom_clip_push, loom_quad, soft::{loom_turn_begin, loom_turn_clip, loom_turn_end}},
+        stage::{loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_round_pop, loom_round_push, soft::{loom_turn_begin, loom_turn_clip, loom_turn_end}},
     };
 
     fn corner(turn: fn() -> bool) {
@@ -155,6 +155,28 @@ mod tests {
         assert!(most <= 48, "{most}");
         let changed = plain.pixels().zip(faded.pixels()).filter(|(a, b)| a.0.into_iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 2)).count();
         assert!(changed < 200, "{changed}");
+    }
+
+    #[test]
+    fn a_path_under_a_round_clip_looks_like_a_round_box() {
+        let boxed = shot("boxed", 60., || {
+            quad(0., 0., 60., 0xffffffff);
+            loom_quad(10., 10., 40., 40., 20., 12., 6., 0., 0xff0000ff, 0., 0);
+        });
+        let cut = shot("cut", 60., || {
+            quad(0., 0., 60., 0xffffffff);
+            loom_round_push(10., 10., 40., 40., 20., 12., 6., 0.);
+            loom_path_begin();
+            loom_path_move(10., 10.);
+            for (x, y) in [(50., 10.), (50., 50.), (10., 50.)] {
+                loom_path_line(x, y);
+            }
+            loom_path_close();
+            loom_path_fill(0xff0000ff, false);
+            loom_round_pop();
+        });
+        let most = boxed.pixels().zip(cut.pixels()).flat_map(|(a, b)| a.0.into_iter().zip(b.0)).map(|(a, b)| a.abs_diff(b)).max().unwrap();
+        assert!(most <= 8, "{most}");
     }
 
     #[test]

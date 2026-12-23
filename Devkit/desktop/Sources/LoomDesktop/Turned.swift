@@ -26,11 +26,22 @@ extension Canvas {
         return placed(turn, body(canvas, shown.area(visible.rect)))
     }
 
+    func gathered(_ rect: CGRect, _ body: (Canvas) -> Void) -> Bool {
+        let area = pixels(t.area(rect))
+        guard clips.contains(where: { $0.reaches(area) }), loom_turn_begin() else { return false }
+        var canvas = self
+        (canvas.alpha, canvas.fade, canvas.clips) = (1, fade * alpha, [])
+        body(canvas)
+        return placed(Affine(), true)
+    }
+
+    func send(_ clip: RoundedClip, _ take: (Float, Float, Float, Float, Float, Float, Float, Float) -> Void) {
+        let area = points(clip.rect), radii = clip.radii.map { $0 / scale }
+        take(Float(area.left), Float(area.top), Float(area.width), Float(area.height), Float(radii.tl), Float(radii.tr), Float(radii.br), Float(radii.bl))
+    }
+
     private func placed(_ turn: Affine, _ holds: Bool) -> Bool {
-        for clip in clips {
-            let area = points(clip.rect), radii = clip.radii.map { $0 / scale }
-            loom_turn_clip(Float(area.left), Float(area.top), Float(area.width), Float(area.height), Float(radii.tl), Float(radii.tr), Float(radii.br), Float(radii.bl))
-        }
+        for clip in clips { send(clip, loom_turn_clip) }
         return loom_turn_end(Float(turn.a), Float(turn.b), Float(turn.c), Float(turn.d), Float(turn.tx), Float(turn.ty), holds ? Float(alpha) : 0)
     }
 }
