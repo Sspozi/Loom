@@ -188,12 +188,12 @@ final class PointerTransformTests: XCTestCase {
 
     @MainActor func testASpecificationWithoutControlsIsUsedAsWritten() throws {
         let value: Value = ["reference": "tile", "pitch": 6, "yaw": 6]
-        let split = LoomPointerControls.split(value)
+        let split = LoomPointerTransformControls.split(value)
         XCTAssertEqual(split.specification, value)
-        XCTAssertEqual(split.controls, LoomPointerControls())
-        let controlled = LoomPointerControls.split(["reference": "tile", "roll": 9, "suspended": true, "frozen": false])
+        XCTAssertEqual(split.controls, LoomPointerTransformControls())
+        let controlled = LoomPointerTransformControls.split(["reference": "tile", "roll": 9, "suspended": true, "frozen": false])
         XCTAssertEqual(controlled.specification, ["reference": "tile"])
-        XCTAssertEqual(controlled.controls, LoomPointerControls(roll: .pi, suspended: true, frozen: false))
+        XCTAssertEqual(controlled.controls, LoomPointerTransformControls(roll: .pi, suspended: true, frozen: false))
     }
 
     private func project(_ point: CGPoint, _ m: CATransform3D) -> CGPoint {
@@ -364,6 +364,122 @@ final class PointerTransformTests: XCTestCase {
         view.runtime.set("table", .bool(false))
         view.updateNow()
         XCTAssertNil(shine.backgroundColor)
+    }
+
+    @MainActor func testRemovingAPointerPaletteRestoresThemedShapeForeground() throws {
+        let source = """
+        state active = true
+        state colored = true
+        Rect().frame(width: 80, height: 40).foreground("baseInk")
+            .pointerTransform(active ? ["colors": colored ? ["pointerInk"] : []] : ["reference": "missing"])
+            .id("shape")
+        """
+        let document = try Document(data: LoomCompiler.compile(source).encoded())
+        let pointerInk = LoomTheme.rgb(0xc01020)
+        let baseA = LoomTheme.rgb(0x102030)
+        let baseB = LoomTheme.rgb(0x305070)
+        var themeA = LoomTheme.light
+        themeA.colors["baseInk"] = baseA
+        themeA.colors["pointerInk"] = pointerInk
+        var themeB = themeA
+        themeB.colors["baseInk"] = baseB
+        themeB.colors["pointerInk"] = nil
+        let view = LoomView(document: document, theme: themeA, frame: NSRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.updateNow()
+
+        let element = try XCTUnwrap(view.element(id: "shape"))
+        let layer = try XCTUnwrap(element.renderObject as? LoomLayer)
+        XCTAssertNil(element.style.background)
+        XCTAssertEqual(element.style.foreground, .token("baseInk"))
+        XCTAssertEqual(layer.backgroundColor, pointerInk)
+
+        let binding = try XCTUnwrap(layer.surface?.pointer)
+        let previousRecolors = view.themeStats.recolored
+        view.theme = themeB
+        XCTAssertEqual(view.themeStats.recolored, previousRecolors + 1)
+        XCTAssertTrue(layer.surface?.pointer === binding)
+        XCTAssertEqual(layer.backgroundColor, baseB)
+
+        view.theme = themeA
+        XCTAssertEqual(layer.backgroundColor, pointerInk)
+        view.runtime.set("colored", .bool(false))
+        view.updateNow()
+        XCTAssertNotNil(layer.surface?.pointer)
+        XCTAssertEqual(layer.backgroundColor, baseA)
+
+        view.runtime.set("colored", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(layer.backgroundColor, pointerInk)
+        view.runtime.set("active", .bool(false))
+        view.updateNow()
+        XCTAssertNil(layer.surface?.pointer)
+        XCTAssertEqual(layer.backgroundColor, baseA)
+    }
+
+    @MainActor func testRemovingAPointerPalettePreservesThemedDefaultsAndShaderBackground() throws {
+        let source = """
+        state name = ""
+        VStack {
+            Divider().pointerTransform(colors: ["pointerInk"]).id("separator")
+            Divider().foreground("separatorInk").pointerTransform(colors: ["pointerInk"]).id("styled-separator")
+            TextField("Name", text: $name).pointerTransform(colors: ["pointerInk"]).id("field")
+            Rect().frame(width: 80, height: 20).pointerTransform(colors: ["pointerInk"]).id("shaded")
+            Rect().frame(width: 80, height: 20).pointerTransform(colors: ["pointerInk"]).id("inherited")
+        }.frame(width: 120, height: 120)
+        """
+        let document = try Document(data: LoomCompiler.compile(source).encoded())
+        let paletteInk = LoomTheme.rgb(0xc01020)
+        let separator = LoomTheme.rgb(0x102030)
+        let styledSeparator = LoomTheme.rgb(0x204060)
+        let field = LoomTheme.rgb(0x305070)
+        let shaded = LoomTheme.rgb(0x2050a0)
+        var themeA = LoomTheme.light
+        themeA.colors["pointerInk"] = paletteInk
+        themeA.colors["separatorInk"] = styledSeparator
+        var themeB = themeA
+        themeB.colors["pointerInk"] = nil
+        themeB.colors["separator"] = separator
+        themeB.colors["surface"] = field
+        let view = LoomView(document: document, theme: themeA, frame: NSRect(x: 0, y: 0, width: 120, height: 120), trust: .app)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.updateNow()
+
+        func layer(_ id: String) throws -> LoomLayer {
+            try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
+        }
+        let dividerLayer = try layer("separator")
+        let styledDividerLayer = try layer("styled-separator")
+        let fieldLayer = try layer("field")
+        let shadedLayer = try layer("shaded")
+        let inheritedLayer = try layer("inherited")
+        for layer in [dividerLayer, styledDividerLayer, fieldLayer, shadedLayer, inheritedLayer] {
+            XCTAssertTrue(layer.surface?.pointer?.hasColors == true)
+        }
+        let shader = shadedLayer.beginShading()
+        shader.background = shaded
+        defer { shadedLayer.endShading() }
+        let inheritedShader = inheritedLayer.beginShading()
+        XCTAssertEqual(inheritedShader.background, paletteInk)
+        defer { inheritedLayer.endShading() }
+
+        let previousRecolors = view.themeStats.recolored
+        view.theme = themeB
+        XCTAssertEqual(view.themeStats.recolored, previousRecolors + 1)
+        for layer in [dividerLayer, styledDividerLayer, fieldLayer, shadedLayer, inheritedLayer] {
+            XCTAssertTrue(layer.surface?.pointer?.hasColors == false)
+        }
+        XCTAssertEqual(dividerLayer.backgroundColor, separator)
+        XCTAssertEqual(styledDividerLayer.backgroundColor, styledSeparator)
+        XCTAssertEqual(fieldLayer.backgroundColor, field)
+        XCTAssertEqual(shader.background, shaded)
+        XCTAssertNil(inheritedShader.background)
     }
 
     @MainActor func testShaderFpsCapsArgumentWritesAndWritesTheSettledPose() throws {

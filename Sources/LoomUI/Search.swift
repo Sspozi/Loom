@@ -233,12 +233,12 @@ public final class LoomSearchField: LoomSearchEditor {
         clear.contents = isBare ? nil : style.clearImage
         clear.contentsScale = scale
         styleInput(ink: style.textColor, title: style.placeholder)
-        spinnerKey = nil
+        spinnerRun.stop()
         updateLoading()
         layoutParts(animated: false)
     }
 
-    private var spinnerKey: SpinnerLayer.SpinnerKey?
+    private var spinnerRun = LoomSpinnerRun()
 
     var spinnerFrame: CGRect { layout.spinnerFrame }
 
@@ -253,16 +253,15 @@ public final class LoomSearchField: LoomSearchEditor {
         guard loading else {
             spinner.removeAnimation(forKey: "spin")
             spinner.contents = nil
-            spinnerKey = nil
+            spinnerRun.stop()
             return
         }
         let color = style.textColor.inSRGB
-        let key = SpinnerLayer.SpinnerKey(color: ImageLayer.colorKey(color), width: LoomSearchFieldLayout.spinnerSize.width, height: LoomSearchFieldLayout.spinnerSize.height, scale: scale)
-        if key == spinnerKey, spinner.animation(forKey: "spin") != nil { return }
-        spinnerKey = key
+        let key = LoomSpinnerKey(color: ImageLayer.colorKey(color), width: LoomSearchFieldLayout.spinnerSize.width, height: LoomSearchFieldLayout.spinnerSize.height, scale: scale)
+        guard spinnerRun.restarts(key, isRunning: spinner.animation(forKey: "spin") != nil) else { return }
         spinner.contentsScale = scale
         guard let frames = SpinnerLayer.frames(key, color: color) else { return }
-        spin(frames, step: SpinnerLayer.step)
+        spinner.spin(frames)
     }
 
     private func report() {
@@ -285,8 +284,7 @@ public final class LoomSearchField: LoomSearchEditor {
     }
 
     private func imageSize(_ image: CGImage) -> CGSize {
-        let scale = max(1, style.imageScale)
-        return CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        LoomSearchFieldGeometry.imageSize(width: image.width, height: image.height, scale: style.imageScale)
     }
 
     private var model: LoomSearchFieldModel {

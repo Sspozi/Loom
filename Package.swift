@@ -102,7 +102,7 @@ let package = Package(
         .testTarget(name: "LoomTests", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomTools", "LoomModelPayload", "LoomAudio", "LoomAudioPayload", "LoomPortableSIMD", "LoomSIMD"]),
         .testTarget(name: "LoomNavigationTests", dependencies: ["LoomNavigation", "LoomGeometry"]),
         .testTarget(name: "LoomToolsPortableTests", dependencies: ["LoomTools", "LoomCore", "LoomCompiler"]),
-        .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomUI", "LoomCore", "LoomCompiler"]),
+        .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "LoomFuzz"]),
     ]
 )
@@ -124,7 +124,7 @@ if portableOnly {
     let portableTargets = platformTargets.union(["LoomDeformables", "LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomGameTests", "LoomWireBytes", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomTiledImport", "LoomCore", "LoomCompiler", "LoomBenchScenes", "loom-plans", "LoomPlans", "LoomLayoutPlans"])
 package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" || $0.name == "LoomNavigationTests" || $0.name == "Loom3DPortableTests" }
     package.targets.first { $0.name == "LoomGameTests" }?.dependencies = ["LoomGame", "LoomSIMD", "LoomTiledImport"]
-    package.targets.append(.target(name: "LoomUI", dependencies: ["LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomLayoutPlans"], path: "Sources/LoomUI/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
+    package.targets.append(.target(name: "LoomUI", dependencies: ["LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomLayoutPlans", "LoomNavigation"], path: "Sources/LoomUI/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
     package.targets.append(.target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler", "LoomUI"], path: "Sources/LoomTools/Portable"))
     package.targets.append(.target(name: "LoomAudio", dependencies: ["LoomSIMD", "LoomCore", "LoomUI", "LoomAudioPayload"], path: "Sources/LoomAudio/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
     package.targets.append(.testTarget(name: "LoomAudioMixerTests", dependencies: ["LoomAudio", "LoomAudioPayload", "LoomCore", "LoomCompiler"]))
@@ -132,7 +132,7 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.products = package.products.filter { portableTargets.contains($0.name) || $0.name == "LoomAudio" }
     package.targets.append(.target(name: "Loom3D", dependencies: ["LoomWireBytes", "LoomSIMD", "LoomGeometry", "LoomCore", "LoomModelPayload", "Loom3DPhysics", "LoomDeformables", "LoomGame"], path: "Sources/Loom3D/Portable"))
     package.targets.append(.target(name: "LoomNavigation", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry", "LoomLayoutPlans"], path: "Sources/LoomNavigation/Portable",
-                                   sources: ["HorizontalScrollConsumer.swift", "SwipeTracker.swift", "NavigationLayout.swift", "PageTransition.swift", "StageMotion.swift", "ModalFrames.swift", "ModalMorphFrames.swift", "ModalMorphRun.swift", "ScreenStack.swift", "GlassLensFilterConfiguration.swift"]))
+                                   sources: ["HorizontalScrollConsumer.swift", "SwipeTracker.swift", "NavigationLayout.swift", "PageTransition.swift", "StageMotion.swift", "ModalFrames.swift", "ModalMorphFrames.swift", "ModalMorphRun.swift", "ScreenStack.swift", "ScreenNavigation.swift", "GlassLensFilterConfiguration.swift"]))
     package.products.append(.library(name: "LoomNavigation", targets: ["LoomNavigation"]))
     #if os(Linux) || os(Windows)
     package.targets.append(.target(name: "Loom2D", dependencies: ["LoomSIMD", "LoomWorkers", "LoomDeformables", "LoomGame", "LoomCore"], path: "Sources/Loom2D/Portable"))

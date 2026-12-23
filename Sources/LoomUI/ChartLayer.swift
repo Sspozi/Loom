@@ -43,8 +43,7 @@ final class ChartLayer: LoomLayer {
     private var leftTicks: [ChartYTick] = []
     private var rightTicks: [ChartYTick] = []
     private var hasRenderedOnce = false
-    private var lastFrameTime: CFTimeInterval = 0
-    private var stopFrames: (() -> Void)?
+    private let clock = ChartMotionClock()
 
     private let headerLayer = HeaderLayer()
     private var titleLayer: CALayer?
@@ -95,11 +94,7 @@ final class ChartLayer: LoomLayer {
         addSublayer(headerLayer)
     }
 
-    deinit {
-        stopFrames?()
-    }
-
-    var isAnimating: Bool { stopFrames != nil }
+    var isAnimating: Bool { clock.isRunning }
 
     var isEffectivelyZoomed: Bool { LoomChartLayerPlan.isEffectivelyZoomed(optionsZoomed: options.zoomed, hasPieZoom: pieZoom != nil) }
 
@@ -385,20 +380,11 @@ final class ChartLayer: LoomLayer {
     }
 
     private func startTicking() {
-        guard stopFrames == nil else { return }
-        guard let frameDriver else {
-            snapAnimations()
-            return
-        }
-        lastFrameTime = CACurrentMediaTime()
-        stopFrames = frameDriver.loomFrames(maxFps: 0) { [weak self] _ in
-            self?.stepAnimation(now: CACurrentMediaTime())
-        }
+        if !clock.start(on: frameDriver, now: CACurrentMediaTime, step: { [weak self] in self?.stepAnimation(now: $0) }) { snapAnimations() }
     }
 
     private func stopTicking() {
-        stopFrames?()
-        stopFrames = nil
+        clock.halt()
     }
 
     private func snapAnimations() {
@@ -407,9 +393,7 @@ final class ChartLayer: LoomLayer {
     }
 
     func stepAnimation(now: CFTimeInterval) {
-        let elapsed = now - lastFrameTime
-        lastFrameTime = now
-        let shouldStop = ChartMotionTickPolicy.step(&motion, elapsed: elapsed, toward: targetRange, pie: pieHover)
+        let shouldStop = ChartMotionTickPolicy.step(&motion, elapsed: clock.elapsed(at: now), toward: targetRange, pie: pieHover)
         if shouldStop { stopTicking() }
         renderNow()
     }
@@ -584,27 +568,15 @@ final class ChartLayer: LoomLayer {
 
     private func updateXAxis(plotRect pr: CGRect, range: ClosedRange<Double>, format: ChartXFormat, scale: CGFloat) {
         ensurePool(&xTickLayers, count: axes.ticks.count, parent: axesLayer)
-        var usedCount = 0
-        for index in axes.ticks {
-            let value = data.x[index]
-            let image = axes.label(at: index) ?? ChartTextCache.label(ChartMath.formatXLabel(value, format: format), size: 11, weight: .regular,
-                                                                      color: palette.secondary, scale: scale, space: rasterSpace)
-            guard let image else { continue }
-            axes.keep(image, at: index)
-            let layer = xTickLayers[usedCount]
+        let usedCount = axes.placeLabels(data: data, plotXMin: plotXMin, plotRect: pr, range: range, size: { $0.size }, make: { value in
+            ChartTextCache.label(ChartMath.formatXLabel(value, format: format), size: 11, weight: .regular, color: palette.secondary, scale: scale, space: rasterSpace)
+        }, place: { slot, image, frame in
+            let layer = xTickLayers[slot]
             layer.isHidden = false
             layer.contents = image.image
             layer.contentsScale = scale
-            layer.frame = ChartAxisLayout.xTickLabelFrame(
-                value: value,
-                plotXMin: plotXMin,
-                xMax: data.xMax,
-                visibleRange: range,
-                plotRect: pr,
-                labelSize: image.size
-            )
-            usedCount += 1
-        }
+            layer.frame = frame
+        })
         for i in usedCount..<xTickLayers.count { xTickLayers[i].isHidden = true }
     }
 

@@ -7,7 +7,7 @@ public enum LoomCaches {
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
     public static var imageBytes: Int {
         ImageLayer.cache.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
-            + RadialRaster.cache.bytes + BarLayer.knobs.bytes + LoomStoryRingImage.cache.bytes
+            + RadialRaster.cache.bytes + BarLayer.knobs.bytes + LoomStoryRingImage.cache.bytes + ChartTextCache.labels.bytes
     }
     public static var vectorBytes: Int { LoomVectorRender.cache.bytes + LoomIconRaster.shared.statistics.bytes }
 
@@ -24,6 +24,7 @@ public enum LoomCaches {
         RadialRaster.cache.removeAll()
         BarLayer.knobs.removeAll()
         LoomStoryRingImage.cache.removeAll()
+        ChartTextCache.clear()
         SpinnerLayer.purgeFrames()
         LoomWallpaperGradient.purgeImages()
         FireTimerPainter.masks.removeAll()
@@ -32,17 +33,13 @@ public enum LoomCaches {
         LoomUserPrelude.purgeRetained()
     }
 
-    private static var reliefGeneration = 0
+    private static let relief = LoomAllocatorRelief(
+        schedule: { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) },
+        release: { DispatchQueue.global(qos: .utility).async { _ = malloc_zone_pressure_relief(nil, 0) } }
+    )
 
     public static func relieveAllocatorSoon(after delay: Double = 2) {
-        reliefGeneration += 1
-        let generation = reliefGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            guard generation == reliefGeneration else { return }
-            DispatchQueue.global(qos: .utility).async {
-                _ = malloc_zone_pressure_relief(nil, 0)
-            }
-        }
+        relief.request(after: delay)
     }
 
     static func watchMemoryPressure() {

@@ -1,25 +1,33 @@
-import AppKit
+import Foundation
 import LoomCore
 
 private final class LoomSlotMask: CAGradientLayer {}
 
 public enum LoomSlotSurface {
-    public static func apply(_ element: Element, to view: NSView) {
-        guard let layer = view.layer else { return }
-        let style = element.style
-        let corners = LoomCornerRadii(style.corners, fallback: style.cornerRadius)
-        let radius = corners.map { max($0.topLeading, $0.topTrailing, $0.bottomLeading, $0.bottomTrailing) } ?? style.cornerRadius
-        let selected = corners?.maskedCorners ?? LoomCornerRadii.all
+    public static func apply(_ element: Element, to view: LoomHost) {
+        guard let layer = view.hostLayer else { return }
+        let plan = LoomSlotSurfacePlan(element.style)
+        let selected = maskedCorners(for: plan.corners)
         if layer.maskedCorners != selected { layer.maskedCorners = selected }
-        if layer.cornerRadius != radius { layer.cornerRadius = radius }
-        if layer.masksToBounds != (radius > 0) { layer.masksToBounds = radius > 0 }
-        layer.loomContinuousCorners = corners?.continuous ?? false
-        guard let content = view.subviews.first?.layer else { return }
-        guard let fade = LoomSlotFade(style.mask) else {
+        if layer.cornerRadius != plan.cornerRadius { layer.cornerRadius = plan.cornerRadius }
+        if layer.masksToBounds != plan.masksToBounds { layer.masksToBounds = plan.masksToBounds }
+        layer.loomContinuousCorners = plan.continuousCorners
+        guard let content = view.childHosts.first?.hostLayer else { return }
+        guard let fade = plan.fade else {
             if content.mask is LoomSlotMask { content.mask = nil }
             return
         }
         LoomLayerTransaction.still { apply(fade, to: content) }
+    }
+
+    private static func maskedCorners(for corners: LoomCornerGeometry?) -> CACornerMask {
+        guard let corners else { return LoomCornerRadii.all }
+        var mask: CACornerMask = []
+        if corners.topLeading > 0 { mask.insert(.layerMinXMinYCorner) }
+        if corners.topTrailing > 0 { mask.insert(.layerMaxXMinYCorner) }
+        if corners.bottomLeading > 0 { mask.insert(.layerMinXMaxYCorner) }
+        if corners.bottomTrailing > 0 { mask.insert(.layerMaxXMaxYCorner) }
+        return mask
     }
 
     private static func apply(_ fade: LoomSlotFade, to content: CALayer) {

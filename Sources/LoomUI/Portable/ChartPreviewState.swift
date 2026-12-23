@@ -1,25 +1,6 @@
 import Foundation
 import LoomCore
 
-enum ChartFontWeightCode: Int {
-    case regular = 0
-    case medium = 1
-    case semibold = 2
-    case bold = 3
-}
-
-struct ChartTextWidthKey: Hashable {
-    let text: String
-    let sizeTenths: Int
-    let weightRaw: Int
-
-    init(text: String, size: CGFloat, weightRaw: Int) {
-        self.text = text
-        self.sizeTenths = Int((size * 10).rounded())
-        self.weightRaw = weightRaw
-    }
-}
-
 struct ChartPreviewState {
     private(set) var data: ChartData = .empty
     private(set) var chartType: ChartType = .line

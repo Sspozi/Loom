@@ -18,6 +18,14 @@ enum ModalMotionTrack: Equatable {
         case .height: return .height
         }
     }
+
+    var layerTrack: ModalLayerTrack {
+        switch self {
+        case let .position(from, to): return ModalLayerTrack(keyPath: key.rawValue, from: .point(from), to: .point(to))
+        case let .bounds(from, to): return ModalLayerTrack(keyPath: key.rawValue, from: .rect(from), to: .rect(to))
+        case let .height(from, to): return ModalLayerTrack(keyPath: key.rawValue, from: .number(from), to: .number(to))
+        }
+    }
 }
 
 protocol ModalMotionLayer {

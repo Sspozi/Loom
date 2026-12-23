@@ -81,6 +81,7 @@ struct EditorEntryRow {
     }
 
     let badge: String
+    let tint: EditorTint
     let title: Title
     let summary: String
     let access: LoomAccess?
@@ -94,6 +95,7 @@ struct EditorEntryRow {
 
     init(_ entry: LoomDocEntry) {
         badge = entry.kind.badgeText
+        tint = EditorTint(entry.kind)
         title = .name(entry.name)
         summary = entry.summary
         access = entry.access
@@ -102,6 +104,7 @@ struct EditorEntryRow {
 
     init(_ item: LoomCompletionItem, partial: String) {
         badge = item.kind.badgeText
+        tint = EditorTint(item.kind)
         let name = item.label
         let matched = name.lowercased().hasPrefix(partial.lowercased()) ? partial.count : 0
         title = .completion(matched: String(name.prefix(matched)), remaining: String(name.dropFirst(matched)), suffix: Self.suffix(for: item))

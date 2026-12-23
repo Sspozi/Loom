@@ -42,6 +42,10 @@ mod notify_icon;
 mod player;
 #[cfg(target_os = "linux")]
 mod portal;
+#[cfg(target_os = "windows")]
+mod processes;
+#[cfg(target_os = "windows")]
+mod protection;
 mod scroll;
 mod shader;
 mod shield;

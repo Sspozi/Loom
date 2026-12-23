@@ -117,3 +117,84 @@ extension LoomDocumentModalView.HostedControl: LoomHostedGlass {
         view.frame = CGRect(origin: .zero, size: size)
     }
 }
+
+final class HostedGlassSlotTests: XCTestCase {
+    private final class Surface: LoomLayerSlot, LoomHostedGlass {
+        var providesHost = false
+        func update(_ spec: LoomGlassSpec, size: CGSize, transition: LoomGlassTransition?) {}
+    }
+
+    @MainActor func testMissingOrIncompatibleRootDoesNotAttachGlass() {
+        let surface = Surface(), owner = LoomLayer()
+        let renderer = Renderer(theme: .light, root: CALayer())
+        let slot = LoomHostedGlassSlot(surface, poolKey: "test")
+        XCTAssertNil(slot.mount(in: renderer, owner: owner))
+        let container = LoomLayerSlot()
+        renderer.hostView = container.view
+        XCTAssertNil(slot.mount(in: renderer, owner: owner))
+        XCTAssertTrue(container.view.subviews.isEmpty)
+        XCTAssertNil(surface.view.superview)
+        XCTAssertNil(slot.layer)
+    }
+
+    @MainActor func testProvidedHostRestoresLayerOrderAndClearsClippingOnUnmount() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), rendersInitially: false)
+        let root = try XCTUnwrap(view.layer as? LoomRootLayer)
+        let surface = Surface()
+        surface.providesHost = true
+        let slot = LoomHostedGlassSlot(surface, poolKey: "test")
+        let first = LoomLayer(), second = LoomLayer()
+        let layer = try XCTUnwrap(slot.mount(in: view.renderer, owner: first))
+        XCTAssertTrue(layer === surface.view.layer)
+        XCTAssertTrue(surface.view.superview === view)
+        XCTAssertTrue(root.isPinned(layer))
+        let frame = surface.view.frame
+        slot.resizeWrapper(CGSize(width: 120, height: 48))
+        XCTAssertEqual(surface.view.frame, frame)
+        first.insertSublayer(CALayer(), at: 0)
+        XCTAssertTrue(slot.mount(in: view.renderer, owner: first) === layer)
+        XCTAssertTrue(first.sublayers?.first === layer)
+        XCTAssertTrue(slot.mount(in: view.renderer, owner: second) === layer)
+        XCTAssertTrue(second.sublayers?.first === layer)
+        XCTAssertEqual(view.subviews.filter { $0 === surface.view }.count, 1)
+        layer.mask = CALayer()
+        layer.cornerRadius = 9
+        layer.masksToBounds = true
+        slot.unmount(from: root)
+        slot.unmount(from: root)
+        XCTAssertFalse(root.isPinned(layer))
+        XCTAssertNil(slot.layer)
+        XCTAssertNil(surface.view.superview)
+        XCTAssertNil(layer.superlayer)
+        XCTAssertNil(layer.mask)
+        XCTAssertEqual(layer.cornerRadius, 0)
+        XCTAssertFalse(layer.masksToBounds)
+    }
+
+    @MainActor func testWrapperIsReusedAndDoesNotInterceptHitsOrExposeAccessibilityChildren() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), rendersInitially: false)
+        let root = try XCTUnwrap(view.layer as? LoomRootLayer)
+        let surface = Surface(), owner = LoomLayer()
+        let slot = LoomHostedGlassSlot(surface, poolKey: "test")
+        let layer = try XCTUnwrap(slot.mount(in: view.renderer, owner: owner))
+        let wrapper = try XCTUnwrap(surface.view.superview)
+        XCTAssertTrue(wrapper.superview === view)
+        XCTAssertTrue(wrapper.layer === layer)
+        let size = CGSize(width: 120, height: 48)
+        slot.resizeWrapper(size)
+        XCTAssertEqual(wrapper.frame, CGRect(origin: .zero, size: size))
+        XCTAssertNil(wrapper.hitTest(CGPoint(x: 10, y: 10)))
+        XCTAssertFalse(wrapper.isAccessibilityElement())
+        XCTAssertNil(wrapper.accessibilityChildren())
+        let mask = CALayer()
+        surface.view.layer?.mask = mask
+        slot.unmount(from: root)
+        XCTAssertFalse(root.isPinned(layer))
+        XCTAssertNil(wrapper.superview)
+        XCTAssertTrue(surface.view.layer?.mask === mask)
+        let remounted = try XCTUnwrap(slot.mount(in: view.renderer, owner: owner))
+        XCTAssertTrue(surface.view.superview === wrapper)
+        XCTAssertTrue(root.isPinned(remounted))
+        slot.unmount(from: root)
+    }
+}

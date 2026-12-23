@@ -25,6 +25,35 @@ enum LoomLayerSnapshotPlan {
         CGRect(x: frame.minX - rect.minX, y: rect.maxY - frame.maxY, width: frame.width, height: frame.height)
     }
 
+    static func orderedSiblings<Layer: AnyObject>(
+        _ layers: [Layer], parent: (Layer) -> Layer?, children: (Layer) -> [Layer], depth: (Layer) -> CGFloat
+    ) -> [Layer] {
+        let included = Set(layers.map(ObjectIdentifier.init))
+        var visited = Set<ObjectIdentifier>()
+        var last: ObjectIdentifier?
+        var result: [Layer] = []
+        for layer in layers {
+            guard let owner = parent(layer) else { continue }
+            let id = ObjectIdentifier(owner)
+            guard id != last else { continue }
+            last = id
+            guard visited.insert(id).inserted else { continue }
+            let siblings = children(owner).filter { included.contains(ObjectIdentifier($0)) }
+            let group = ordered(siblings, depth: depth)
+            if result.isEmpty { result = group } else { result.append(contentsOf: group) }
+        }
+        return result
+    }
+
+    static func ordered<Layer>(_ layers: [Layer], depth: (Layer) -> CGFloat) -> [Layer] {
+        guard layers.count > 1 else { return layers }
+        let positions = layers.map { Double(depth($0)) }
+        for index in 1..<positions.count where !(positions[index - 1] <= positions[index]) {
+            return orderedIndices(zPositions: positions).map { layers[$0] }
+        }
+        return layers
+    }
+
     static func orderedIndices(zPositions: [Double]) -> [Int] {
         guard zPositions.contains(where: { $0 != 0 }) else { return Array(zPositions.indices) }
         return zPositions.indices.sorted { zPositions[$0] < zPositions[$1] }

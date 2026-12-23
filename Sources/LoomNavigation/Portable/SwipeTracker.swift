@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 public struct LoomSwipeTracker: Equatable {
     public enum Direction: Equatable {
@@ -8,6 +9,13 @@ public struct LoomSwipeTracker: Equatable {
 
     public enum Phase: Equatable {
         case began, changed, committed, cancelled
+    }
+
+    struct Scroll {
+        let phase: LoomEventPhase
+        let deltaX: CGFloat
+        let deltaY: CGFloat
+        let time: TimeInterval
     }
 
     public static let commitFraction: CGFloat = 0.25
@@ -42,6 +50,25 @@ public struct LoomSwipeTracker: Equatable {
     public init(fingerDelta: CGFloat, at time: TimeInterval) {
         direction = fingerDelta > 0 ? .back : .forward
         lastTime = time
+    }
+
+    init?(_ scroll: Scroll, inverted: Bool, rightToLeft: Bool) {
+        guard scroll.phase == .began, Self.begins(scrollingDeltaX: scroll.deltaX, scrollingDeltaY: scroll.deltaY) else { return nil }
+        self.init(fingerDelta: Self.fingerDelta(scrollingDeltaX: scroll.deltaX, inverted: inverted, rightToLeft: rightToLeft), at: scroll.time)
+    }
+
+    func advanced(by scroll: Scroll?, inverted: Bool, rightToLeft: Bool, width: CGFloat, flings: Bool) -> Self? {
+        guard let scroll else { return aborted }
+        switch scroll.phase {
+        case .ended, .cancelled:
+            return ending(width: width, at: scroll.time, cancelled: scroll.phase == .cancelled, flings: flings)
+        case .changed:
+            var result = self
+            result.track(fingerDelta: Self.fingerDelta(scrollingDeltaX: scroll.deltaX, inverted: inverted, rightToLeft: rightToLeft), at: scroll.time)
+            return result
+        default:
+            return nil
+        }
     }
 
     public mutating func track(fingerDelta: CGFloat, at time: TimeInterval) {

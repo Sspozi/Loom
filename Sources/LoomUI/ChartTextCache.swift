@@ -73,19 +73,10 @@ private extension LoomTheme {
 }
 
 enum ChartTextCache {
-    struct Key: Hashable {
-        let text: String
-        let sizeTenths: Int
-        let weightRaw: Int
-        let color: CGColor
-        let scaleTenths: Int
-        let currencyIcon: String
-        let space: CGColorSpace
-        let maxWidth: CGFloat
+    static let labels = ChartTextMemo<ChartLabelKey<CGColor, CGColorSpace>, (image: CGImage, size: CGSize)>(byteLimit: 8 << 20, countLimit: 1024) {
+        $0.image.rasterByteCount
     }
-
-    private static var images: [Key: (image: CGImage, size: CGSize)] = [:]
-    private static var widths: [ChartTextWidthKey: CGFloat] = [:]
+    private static let widths = ChartTextMemo<ChartTextWidthKey, CGFloat>(countLimit: 1024)
 
     static func font(size: CGFloat, weight: LoomFontWeight, rounded: Bool = false) -> LoomFont {
         let base = LoomFont.systemFont(ofSize: size, weight: weight)
@@ -95,24 +86,21 @@ enum ChartTextCache {
         return base
     }
 
-    private static func weightCode(_ weight: LoomFontWeight) -> Int {
+    private static func textKey(_ text: String, size: CGFloat, weight: LoomFontWeight) -> ChartTextWidthKey {
+        let code: ChartFontWeightCode
         switch weight {
-        case .medium: return ChartFontWeightCode.medium.rawValue
-        case .semibold: return ChartFontWeightCode.semibold.rawValue
-        case .bold: return ChartFontWeightCode.bold.rawValue
-        default: return ChartFontWeightCode.regular.rawValue
+        case .medium: code = .medium
+        case .semibold: code = .semibold
+        case .bold: code = .bold
+        default: code = .regular
         }
+        return ChartTextWidthKey(text: text, size: size, weightRaw: code.rawValue)
     }
 
     static func measureWidth(_ text: String, size: CGFloat, weight: LoomFontWeight) -> CGFloat {
-        let wk = ChartTextWidthKey(text: text, size: size, weightRaw: weightCode(weight))
-        if let hit = widths[wk] { return hit }
-        let f = font(size: size, weight: weight)
-        let line = LoomCoreTextBackend.line(text, font: f)
-        let w = ceil(LoomTypesetter.lineWidth(line))
-        if LoomChartTextCachePlan.shouldEvict(count: widths.count) { widths.removeAll(keepingCapacity: true) }
-        widths[wk] = w
-        return w
+        widths.value(for: textKey(text, size: size, weight: weight)) {
+            ceil(LoomCoreTextBackend.line(text, font: font(size: size, weight: weight)).metrics.inkWidth)
+        } ?? 0
     }
 
     static func label(
@@ -123,49 +111,32 @@ enum ChartTextCache {
         scale: CGFloat,
         space: CGColorSpace,
         currencyIcon: String = "",
-        rounded: Bool = false,
         maxWidth: CGFloat = .infinity
     ) -> (image: CGImage, size: CGSize)? {
         guard LoomChartTextCacheRuntimePlan.shouldRenderLabel(text) else { return nil }
-        let s = LoomChartTextCachePlan.clampedScale(scale)
-        let key = Key(
-            text: text,
-            sizeTenths: LoomChartTextCachePlan.sizeTenths(size: size, rounded: rounded),
-            weightRaw: weightCode(weight),
-            color: color,
-            scaleTenths: LoomChartTextCachePlan.scaleTenths(scale: s),
-            currencyIcon: currencyIcon,
-            space: space,
-            maxWidth: maxWidth
-        )
-        if let hit = images[key] { return hit }
+        let key = ChartLabelKey(text: textKey(text, size: size, weight: weight), color: color, scale: scale, currencyIcon: currencyIcon, space: space, maxWidth: maxWidth)
+        return labels.value(for: key) {
+            let face = font(size: size, weight: weight)
+            var line = LoomCoreTextBackend.line(text, font: face, ink: color)
+            if line.metrics.inkWidth + 2 > maxWidth {
+                let token = LoomCoreTextBackend.line("\u{2026}", font: face, ink: color)
+                line = LoomCoreTextBackend.truncated(line, width: max(0, maxWidth - 2), 0, token: token) ?? token
+            }
+            guard let raster = ChartLabelRaster(text: line.metrics, hasIcon: !currencyIcon.isEmpty, scale: key.scale),
+                  let bitmap = LoomBitmap(width: raster.width, height: raster.height, space: space) else { return nil }
+            let ctx = bitmap.context
+            ctx.translateBy(x: 0, y: CGFloat(raster.height))
+            ctx.scaleBy(x: key.scale, y: -key.scale)
+            ctx.setShouldAntialias(true)
+            ctx.setShouldSmoothFonts(true)
 
-        let f = font(size: size, weight: weight, rounded: rounded)
-        var line = LoomCoreTextBackend.line(text, font: f, ink: color)
-        if LoomTypesetter.lineWidth(line) + 2 > maxWidth {
-            let token = LoomCoreTextBackend.line("\u{2026}", font: f, ink: color)
-            line = LoomCoreTextBackend.truncated(line, width: max(0, maxWidth - 2), 0, token: token) ?? token
+            if !currencyIcon.isEmpty {
+                drawCurrencyIcon(currencyIcon, in: ctx, origin: raster.iconOrigin, color: color)
+            }
+            line.draw(in: ctx, at: raster.baseline)
+            guard let image = bitmap.makeImage() else { return nil }
+            return (image, raster.size)
         }
-        let metrics = line.metrics
-        let layout = ChartAxisLabelLayout(textSize: CGSize(width: metrics.width, height: metrics.ascent + metrics.descent), hasIcon: !currencyIcon.isEmpty)
-        guard let (pw, ph) = LoomChartTextCachePlan.pixelDimensions(layoutSize: layout.size, scale: s),
-              let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
-        let ctx = bitmap.context
-        ctx.translateBy(x: 0, y: CGFloat(ph))
-        ctx.scaleBy(x: s, y: -s)
-        ctx.setShouldAntialias(true)
-        ctx.setShouldSmoothFonts(true)
-
-        if !currencyIcon.isEmpty {
-            drawCurrencyIcon(currencyIcon, in: ctx, origin: layout.iconOrigin, color: color)
-        }
-        line.draw(in: ctx, at: CGPoint(x: layout.textX, y: LoomChartTextCachePlan.baselineY(ascent: metrics.ascent)))
-
-        guard let img = bitmap.makeImage() else { return nil }
-        let out = (img, layout.size)
-        if LoomChartTextCachePlan.shouldEvict(count: images.count) { images.removeAll(keepingCapacity: true) }
-        images[key] = out
-        return out
     }
 
     static func draw(_ text: String, font: LoomFont, color: CGColor, in ctx: CGContext, at baseline: CGPoint) {
@@ -200,7 +171,7 @@ enum ChartTextCache {
     }
 
     static func clear() {
-        images.removeAll()
+        labels.removeAll()
         widths.removeAll()
     }
 }

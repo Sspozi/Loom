@@ -1370,6 +1370,81 @@ extension LoomShapedLine {
     }
 }
 
+#if (DEBUG || LOOM_BENCH) && os(macOS)
+struct GPUIRasterFont {
+    struct Identity: Hashable {
+        fileprivate let font: NSFont
+    }
+
+    fileprivate let native: CTFont
+
+    var identity: Identity { Identity(font: native as NSFont) }
+    var size: CGFloat { CTFontGetSize(native) }
+    var hasColorGlyphs: Bool { CTFontGetSymbolicTraits(native).contains(.traitColorGlyphs) }
+
+    func bounds(of glyph: CGGlyph) -> CGRect {
+        var glyph = glyph
+        var box = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(native, .horizontal, &glyph, &box, 1)
+        return box
+    }
+
+    func draw(_ glyph: CGGlyph, in context: CGContext) {
+        var glyph = glyph
+        var origin = CGPoint.zero
+        CTFontDrawGlyphs(native, &glyph, &origin, 1, context)
+    }
+
+    func draw(_ glyphs: [CGGlyph], positions: [CGPoint], in context: CGContext) {
+        CTFontDrawGlyphs(native, glyphs, positions, glyphs.count, context)
+    }
+}
+
+struct GPUIGlyphRun {
+    private static let fontKey = kCTFontAttributeName as NSString
+    private static let delegateKey = kCTRunDelegateAttributeName as NSString
+    private static let contextKey = kCTForegroundColorFromContextAttributeName as NSString
+    private static let plainAttributes = [NSAttributedString.Key.underlineStyle, .strokeWidth, .backgroundColor, .baselineOffset, .superscript].map { $0.rawValue as NSString }
+
+    private let native: CTRun
+    let count: Int
+    let attributes: NSDictionary
+
+    private init?(_ run: CTRun) {
+        let count = CTRunGetGlyphCount(run)
+        guard count > 0 else { return nil }
+        native = run
+        self.count = count
+        attributes = CTRunGetAttributes(run) as NSDictionary
+    }
+
+    static func runs(in line: CTLine) -> some Sequence<GPUIGlyphRun> {
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        return runs.lazy.compactMap { GPUIGlyphRun($0) }
+    }
+
+    var hasDelegate: Bool { attributes[Self.delegateKey] != nil }
+
+    var hasUnsupportedAttributes: Bool {
+        Self.plainAttributes.contains { attributes[$0] != nil }
+    }
+
+    var font: GPUIRasterFont? {
+        guard let value = attributes[Self.fontKey], CFGetTypeID(value as CFTypeRef) == CTFontGetTypeID() else { return nil }
+        return GPUIRasterFont(native: value as! CTFont)
+    }
+
+    var hasIdentityMatrix: Bool { CTRunGetTextMatrix(native).isIdentity }
+    var usesContextColor: Bool { (attributes[Self.contextKey] as? Bool) == true }
+
+    func copy(glyphs: inout [CGGlyph], positions: inout [CGPoint]) {
+        let range = CFRange(location: 0, length: count)
+        CTRunGetGlyphs(native, range, &glyphs)
+        CTRunGetPositions(native, range, &positions)
+    }
+}
+#endif
+
 extension TextBox {
     func forEachFindGlyph(revealed: Bool, color: CGColor, budget: inout Int, _ visit: (LoomFindGlyph) -> Void) {
         func spend(_ count: Int) -> Bool {

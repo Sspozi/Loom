@@ -5,6 +5,18 @@ struct LibraryBrowserState {
     enum Row: Equatable {
         case header(title: String, count: Int, imported: Bool, libraryName: String?)
         case entry(LoomDocEntry, libraryName: String?, imported: Bool)
+
+        var isHeader: Bool {
+            if case .header = self { return true }
+            return false
+        }
+
+        var height: CGFloat { isHeader ? 24 : 36 }
+
+        var badge: DocDetail.Badge? {
+            guard case .header(_, _, true, _?) = self else { return nil }
+            return DocDetail.Badge(text: "imported", tint: .green)
+        }
     }
 
     struct Reload {
@@ -28,6 +40,25 @@ struct LibraryBrowserState {
         ("Views", .views),
         ("Mods", .modifiers),
     ]
+
+    var filterTab: Int? { Self.filterTabs.firstIndex { $0.1 == filter } }
+
+    mutating func selectFilter(tab: Int) -> Bool {
+        guard Self.filterTabs.indices.contains(tab) else { return false }
+        filter = Self.filterTabs[tab].1
+        return true
+    }
+
+    mutating func clearSearch() -> Bool {
+        guard !query.isEmpty || filter != .all else { return false }
+        query = ""
+        filter = .all
+        return true
+    }
+
+    static func insertTitle(missingImport library: String?) -> String {
+        library.map { "Insert + import \($0)" } ?? "Insert"
+    }
 
     mutating func reload(searchChanged: Bool, sourcePending: Bool, previousEntry: LoomDocEntry?) -> Reload {
         let canReuseRows = searchChanged && !sourcePending && data.moduleResolver == nil

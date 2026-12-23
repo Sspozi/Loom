@@ -2440,8 +2440,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             if !adoptedNativeIds.isEmpty { adoptedNativeIds.remove(id) }
             if let pressedBy {
-                pressedBy.views.add(control.view)
-                followPress(control.view, pressedBy, spring: nil)
+                pressedBy.views.insert(control.view)
+                followPress(control.view.layer, fallback: control.view.superview?.layer, pressedBy, spring: nil)
             }
             let keyframeMask = control.followsAncestorMotion && e.kind == .media ? LoomKeyframeGeometry.detachMask(from: control.view.layer) : nil
             if e.kind == .media {

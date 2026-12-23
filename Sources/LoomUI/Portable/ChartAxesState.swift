@@ -86,6 +86,20 @@ struct ChartAxesState<Space: Equatable, Label> {
         return .draw(vertical: movesGrid ? nextVertical : nil, labelFormat: movesLabels ? format : nil)
     }
 
+    mutating func placeLabels(data: ChartData, plotXMin: Double, plotRect: CGRect, range: ClosedRange<Double>, size: (Label) -> CGSize,
+                              make: (Double) -> Label?, place: (Int, Label, CGRect) -> Void) -> Int {
+        var slot = 0
+        for tick in ticks {
+            let value = data.x[tick]
+            guard let label = label(at: tick) ?? make(value) else { continue }
+            keep(label, at: tick)
+            place(slot, label, ChartAxisLayout.xTickLabelFrame(value: value, plotXMin: plotXMin, xMax: data.xMax, visibleRange: range,
+                                                               plotRect: plotRect, labelSize: size(label)))
+            slot += 1
+        }
+        return slot
+    }
+
     func label(at tick: Int) -> Label? { labels[tick] }
 
     mutating func keep(_ label: Label, at tick: Int) {

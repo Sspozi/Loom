@@ -24,9 +24,7 @@ extension LoomLayerCopy {
 
 struct LoomCapturedProperties {
     private let kind: LoomCaptureNodeKind
-    private var values: [(String, Any)] = []
-    private var contents: Any?
-    private var filters: [Any]?
+    private let snapshot: LoomCapturePropertySnapshot<Any>
     #if (DEBUG || LOOM_BENCH) && os(macOS)
     private var blend: Any?
     #endif
@@ -45,24 +43,30 @@ struct LoomCapturedProperties {
             includeCornerCurve = false
         }
         kind = classified
-        let keys = LoomCaptureKeyPolicy.keys(for: kind, includeCornerCurve: includeCornerCurve)
-        for key in keys { if let value = shown.value(forKey: key) { values.append((key, value)) } }
-        contents = LoomCaptureNodePolicy.resolveContents(
-            shown.contents,
-            canReuse: {
-                let type = CFGetTypeID($0 as AnyObject)
-                return type == CGImage.typeID || type == IOSurfaceGetTypeID()
+        snapshot = LoomCapturePropertySnapshot(
+            kind: classified,
+            includeCornerCurve: includeCornerCurve,
+            readValue: { shown.value(forKey: $0) },
+            captureContents: {
+                LoomCaptureNodePolicy.resolveContents(
+                    shown.contents,
+                    canReuse: {
+                        let type = CFGetTypeID($0 as AnyObject)
+                        return type == CGImage.typeID || type == IOSurfaceGetTypeID()
+                    },
+                    draw: { Self.drawn(layer) },
+                    fallback: {
+                        #if (DEBUG || LOOM_BENCH) && os(macOS)
+                        return (layer as? TextLayer)?.gpuiText?.picture ?? (layer as? LoomGPUIOverlay)?.drawing?.picture
+                        #else
+                        return nil
+                        #endif
+                    }
+                )
             },
-            draw: { Self.drawn(layer) },
-            fallback: {
-                #if (DEBUG || LOOM_BENCH) && os(macOS)
-                return (layer as? TextLayer)?.gpuiText?.picture ?? (layer as? LoomGPUIOverlay)?.drawing?.picture
-                #else
-                return nil
-                #endif
-            }
+            readFilters: { layer.filters },
+            copyFilter: { ($0 as? NSObject)?.copy() }
         )
-        filters = layer.filters.map { $0.map { ($0 as? NSObject)?.copy() ?? $0 } }
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         if LoomHeadless.enabled { blend = layer.compositingFilter }
         #endif
@@ -83,9 +87,11 @@ struct LoomCapturedProperties {
         case .shape: layer = LoomCapturedShape()
         case .gradient: layer = LoomCapturedGradient()
         }
-        for (key, value) in values { layer.setValue(value, forKey: key) }
-        layer.contents = contents
-        layer.filters = filters
+        snapshot.apply(
+            writeValue: { layer.setValue($1, forKey: $0) },
+            writeContents: { layer.contents = $0 },
+            writeFilters: { layer.filters = $0 }
+        )
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         if let blend { layer.compositingFilter = blend }
         #endif
