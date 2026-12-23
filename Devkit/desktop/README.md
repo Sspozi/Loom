@@ -73,7 +73,7 @@ This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude
 
 ## Blending
 
-`.blend(...)` mixes the fill of a view, a color or a linear gradient with up to 16 stops, with what is drawn below it. The colors are those of Core Animation, and of Core Image for the names without `BlendMode`. Children, text, images, and radial and conic gradients of the view are drawn as usual. A turned view, and any view on a renderer without effects, isn't mixed. `destinationOut` and `sourceOut` cut a hole in LoomUI. Here the view is not drawn.
+`.blend(...)` mixes a view with what is drawn below it. A box with a color or a linear gradient of up to 16 stops is mixed directly. A view with text, a picture, a path or children is drawn into a bitmap first. The colors are those of Core Animation, and of Core Image for the names without `BlendMode`. Radial and conic gradients of a box are drawn as usual. So is the content, but not the fill, of a view with an emoji, an inner shadow, glass, a backdrop or another blend inside. A turned view, and any view on a renderer without effects, isn't mixed. `destinationOut` and `sourceOut` cut a hole in LoomUI. Here the view is not drawn.
 
 ## Build
 

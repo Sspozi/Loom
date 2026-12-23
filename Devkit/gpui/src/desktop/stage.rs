@@ -649,8 +649,12 @@ pub fn backdrop(backdrop: Backdrop) {
     stage(|s| s.push(Some(backdrop.bounds), Shape::Backdrop(Box::new(backdrop))));
 }
 
+fn add_pattern(s: &mut Stage, pattern: Pattern) {
+    s.push(Some(pattern.bounds), Shape::Pattern(Box::new(pattern)));
+}
+
 pub fn pattern(pattern: Pattern) {
-    stage(|s| s.push(Some(pattern.bounds), Shape::Pattern(Box::new(pattern))));
+    stage(|s| add_pattern(s, pattern));
 }
 
 pub fn glass(glass: Glass) {

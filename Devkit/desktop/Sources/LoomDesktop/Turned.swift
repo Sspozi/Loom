@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import LoomCore
 
 extension Canvas {
     var place: Affine { frame.map { t.then($0) } ?? t }
@@ -24,6 +25,15 @@ extension Canvas {
         guard loom_turn_begin() else { return false }
         (canvas.t, canvas.frame) = (.scale(size, size), frame.map { turn.then($0) } ?? turn)
         return placed(turn, body(canvas, shown.area(visible.rect)))
+    }
+
+    func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
+        guard t.isStraight, frame == nil, loom_turn_begin() else { return false }
+        var canvas = self
+        (canvas.alpha, canvas.fade, canvas.clips, canvas.mixing) = (1, fade * alpha, [], e)
+        let holds = body(canvas)
+        for clip in clips { send(clip, loom_turn_clip) }
+        return loom_mix_end(blend.mode, blend.linear, holds ? Float(alpha) : 0)
     }
 
     func gathered(_ rect: CGRect, _ body: (Canvas) -> Void) -> Bool {

@@ -33,8 +33,19 @@ final class BlendTests: XCTestCase {
         XCTAssertEqual(try shot(over("#0000ff", half + ".blend(\"normal\")")), try shot(over("#0000ff", half)))
     }
 
-    func testOnlyTheFillOfAViewIsMixed() throws {
-        let child = "Rect().fill(\"#00ff00\").frame(width: 10, height: 10)"
+    func testAViewIsMixedWithItsContent() throws {
+        let views = ["Text(\"Mix\").font(20).color(\"#ff0000\")", "Path(\"M0 0 L30 0 L15 20 Z\").fill(\"#ff0000\").frame(width: 30, height: 20)",
+                     "ZStack { Circle().fill(\"#ff0000\").frame(width: 20, height: 20) }.frame(width: 30, height: 20)"]
+        for view in views {
+            let mixed = try shot(over("#0000ff", view + ".blend(\"plusL\")"))
+            XCTAssertNotEqual(mixed, try shot(over("#0000ff", view)), view)
+            XCTAssertEqual(mixed, try shot(over("#0000ff", view.replacingOccurrences(of: "#ff0000", with: "#ff00ff") + ".blend(\"plusL\")")), view)
+            XCTAssertNotEqual(mixed, try shot(over("#0000ff", view + ".opacity(0.5).blend(\"plusL\")")), view)
+        }
+    }
+
+    func testAContentThatCannotBeCapturedIsDrawnAsUsual() throws {
+        let child = "Rect().fill(\"#00ff00\").frame(width: 10, height: 10).blend(\"sourceOver\") Circle().fill(\"#00ff00\").frame(width: 4, height: 4).blend(\"multiply\")"
         let mixed = "ZStack { \(child) }.frame(width: 30, height: 20).background(\"#ff0000\").blend(\"plusL\")"
         let plain = "ZStack { \(child) }.frame(width: 30, height: 20).background(\"#ff00ff\")"
         XCTAssertEqual(try shot(over("#0000ff", mixed)), try shot(over("#0000ff", plain)))

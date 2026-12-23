@@ -2,6 +2,7 @@ use super::{Fill, PathStyleKey, Shape, Step, Stop, corners, loom_glass_supported
 use crate::desktop::{
     blur::{self, blur},
     text::{self, Mark},
+    blend::{Blend, Pattern as Mixed},
     turn::{MAX_CLIPS, Turned},
 };
 use gpui::{BgraImage, Bounds, Corners, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, SUBPIXEL_VARIANTS_X, point, px, rgba};
@@ -1006,6 +1007,15 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
     })
 }
 
+fn end_layer(s: &mut super::Stage) -> Option<(usize, Vec<Round>)> {
+    if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
+        return None;
+    }
+    let Capture { start, outer } = s.layers.open.pop()?;
+    (s.clips, s.rounds) = outer?;
+    Some((start, std::mem::take(&mut s.layers.clips)))
+}
+
 #[ffi_export]
 pub fn loom_turn_begin() -> bool {
     if !loom_glass_supported() {
@@ -1024,15 +1034,46 @@ pub fn loom_turn_clip(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
 #[ffi_export]
 pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: f32) -> bool {
     stage(|s| {
-        if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
-            return false;
-        }
-        let Some(Capture { start, outer: Some((clips, rounds)) }) = s.layers.open.pop() else { return false };
-        (s.clips, s.rounds) = (clips, rounds);
+        let Some((start, clips)) = end_layer(s) else { return false };
         let t = Transform::from_row(a, b, c, d, tx, ty);
-        let clips = std::mem::take(&mut s.layers.clips);
         let valid = t.is_finite() && opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS;
         let done = valid && (start >= s.frame.items.len() || turn_layer(s, start, t, clips, opacity));
+        s.frame.items.truncate(if done { s.frame.items.len() } else { start });
+        s.layers.drawn.retain(|drawn| drawn.item < start);
+        done
+    })
+}
+
+fn mix_layer(s: &mut super::Stage, start: usize, clips: Vec<Round>, blend: Blend, opacity: f32) -> bool {
+    let identity = Transform::identity();
+    if !clips.is_empty() {
+        let Some(group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+        let within = std::mem::replace(&mut s.clips, vec![boundless()]);
+        let done = picture(s, start, group, identity, clips, 1.);
+        s.clips = within;
+        if !done {
+            return false;
+        }
+        s.layers.drawn.retain(|drawn| drawn.item < start);
+    }
+    let Some(group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
+    if !picture(s, start, group, identity, Vec::new(), 1.) {
+        return false;
+    }
+    if let Some(super::Item { shape: Shape::Turned(turned), .. }) = s.frame.items.get(start) {
+        let (bounds, picture) = (turned.bounds(), Rc::clone(&turned.picture));
+        s.frame.items.truncate(start);
+        super::add_pattern(s, Mixed { blend, bounds, radii: Corners::default(), tile: bounds, columns: 1, opacity, picture });
+    }
+    true
+}
+
+#[ffi_export]
+pub fn loom_mix_end(mode: u32, linear: bool, opacity: f32) -> bool {
+    stage(|s| {
+        let Some((start, clips)) = end_layer(s) else { return false };
+        let blend = Blend::new(mode, linear).filter(|_| opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS);
+        let done = blend.is_some_and(|blend| start >= s.frame.items.len() || mix_layer(s, start, clips, blend, opacity));
         s.frame.items.truncate(if done { s.frame.items.len() } else { start });
         s.layers.drawn.retain(|drawn| drawn.item < start);
         done

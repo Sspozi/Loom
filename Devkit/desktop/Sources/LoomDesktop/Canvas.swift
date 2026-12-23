@@ -76,6 +76,7 @@ struct Canvas {
     var blend: Blend?
     var frame: Affine?
     var fade = 1.0
+    var mixing: Element?
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self

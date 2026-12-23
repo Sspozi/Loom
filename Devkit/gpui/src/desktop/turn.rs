@@ -68,7 +68,7 @@ impl Turned {
 mod tests {
     use super::super::{
         blend::capture::{near, quad, shot},
-        stage::{loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_round_pop, loom_round_push, soft::{loom_turn_begin, loom_turn_clip, loom_turn_end}},
+        stage::{loom_blend, loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_round_pop, loom_round_push, soft::{loom_mix_end, loom_turn_begin, loom_turn_clip, loom_turn_end}},
     };
 
     fn corner(turn: fn() -> bool) {
@@ -177,6 +177,42 @@ mod tests {
         });
         let most = boxed.pixels().zip(cut.pixels()).flat_map(|(a, b)| a.0.into_iter().zip(b.0)).map(|(a, b)| a.abs_diff(b)).max().unwrap();
         assert!(most <= 8, "{most}");
+    }
+
+    #[test]
+    fn a_captured_view_is_mixed_like_a_box_and_keeps_the_round_clip() {
+        fn base() {
+            quad(0., 0., 60., 0xffcc00ff);
+        }
+        let boxed = shot("mixed-box", 60., || {
+            base();
+            loom_blend(1, false);
+            quad(10., 10., 40., 0x00a0ff80);
+        });
+        near(&boxed, 30., 30., 0x7f_a600, 3).unwrap();
+        let whole = shot("mixed-view", 60., || {
+            base();
+            assert!(loom_turn_begin());
+            quad(10., 10., 40., 0xff0000ff);
+            quad(10., 10., 40., 0x00a0ffff);
+            loom_turn_clip(10., 10., 40., 40., 20., 0., 0., 0.);
+            assert!(loom_mix_end(1, false, 128. / 255.));
+        });
+        for (x, y) in [(30., 30.), (48., 12.), (12., 48.), (5., 5.)] {
+            let [r, g, b, _] = boxed.get_pixel((x * 2.) as u32, (y * 2.) as u32).0;
+            near(&whole, x, y, u32::from_be_bytes([0, r, g, b]), 2).unwrap();
+        }
+        near(&whole, 11., 11., 0xffcc00, 1).unwrap();
+        let refused = shot("mixed-refused", 60., || {
+            base();
+            for (mode, opacity) in [(0, 1.), (1, 0.), (1, f32::NAN)] {
+                assert!(loom_turn_begin());
+                quad(10., 10., 40., 0x00a0ffff);
+                assert!(!loom_mix_end(mode, false, opacity));
+            }
+            assert!(!loom_mix_end(1, false, 1.));
+        });
+        near(&refused, 30., 30., 0xffcc00, 1).unwrap();
     }
 
     #[test]
