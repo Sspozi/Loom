@@ -176,6 +176,10 @@ impl Cache {
         Some(image)
     }
 
+    pub(super) fn holds(&self, data: &Arc<RenderImage>) -> bool {
+        self.current.values().any(|image| Arc::ptr_eq(image, data))
+    }
+
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
         for (_, image) in self.previous.drain() {
             retire(image);

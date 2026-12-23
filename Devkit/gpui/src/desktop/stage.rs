@@ -1,11 +1,12 @@
 mod conic;
-mod soft;
+pub(super) mod soft;
 
 use super::{
     backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern},
     glass::{Glass, loom_glass_supported},
     media, shader, text,
+    turn::Turned,
 };
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
@@ -59,6 +60,7 @@ enum Shape {
     Blend(Blend, Bounds<Pixels>, Corners<Pixels>, Fill),
     Pattern(Box<Pattern>),
     Backdrop(Box<Backdrop>),
+    Turned(Rc<Turned>),
 }
 
 #[derive(Clone)]
@@ -591,6 +593,7 @@ impl Shape {
             Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
+            Shape::Turned(turned) => turned.paint(window),
             Shape::Blend(blend, bounds, radii, fill) => {
                 let bounds = keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);

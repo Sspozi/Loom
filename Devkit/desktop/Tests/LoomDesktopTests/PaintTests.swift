@@ -13,7 +13,7 @@ final class PaintTests: XCTestCase {
     private func painted(_ screen: Screen, at time: Double = 0) -> [String] {
         var log: [String] = []
         screen.draw { name, canvas, rect in
-            let corner = canvas.t.apply(rect.origin), width = Double(rect.width) * canvas.t.magnitude
+            let corner = canvas.place.apply(rect.origin), width = Double(rect.width) * canvas.place.magnitude
             log.append("\(name) at \(Int(corner.x.rounded())) \(Int(corner.y.rounded())) width \(Int(width.rounded())) alpha \(canvas.alpha)")
             return true
         }

@@ -148,7 +148,7 @@ extension Painter {
             collect(e, Affine.translation(-Double(e.scrollOffset.x), -Double(e.scrollOffset.y)).then(t), factor)
             animations.carried = carried
         }
-        walk(container, c.t, c.pressFactor)
+        walk(container, c.place, c.pressFactor)
         guard !members.isEmpty else { return }
         let drawn = Array(members.prefix(MetalGlassUniforms.maxElements))
         if glass.glass(drawn, id: ObjectIdentifier(container), spacing: Double(container.style.glassGroup), opacity: c.alpha) {
@@ -168,7 +168,7 @@ extension Painter {
 
     func drawGlassSegments(_ e: Element, _ c: Canvas) -> Bool {
         let id = ObjectIdentifier(e)
-        guard let size = glassSegments(e), Self.isShift(c.t), c.alpha > 0.999 else {
+        guard let size = glassSegments(e), Self.isShift(c.place), c.alpha > 0.999 else {
             segmented[id] = nil
             return false
         }
@@ -214,7 +214,7 @@ extension Painter {
 
     func drawLens(_ lens: LensGlass, _ e: Element, _ c: Canvas, around center: CGPoint) -> Bool {
         let (progress, size) = lens.shown(at: GlassClock.now())
-        guard Self.isShift(c.t), c.alpha > 0.999, lens.lifted || progress > 0.001, size.width >= 2, size.height >= 2 else { return false }
+        guard Self.isShift(c.place), c.alpha > 0.999, lens.lifted || progress > 0.001, size.width >= 2, size.height >= 2 else { return false }
         let rect = c.t.bounds(CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height))
         return glass.lens(e, rect: rect, progress: progress, dark: false)
     }

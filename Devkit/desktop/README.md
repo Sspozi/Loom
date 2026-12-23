@@ -30,7 +30,10 @@ Not drawn: `contentLensing` (the children are drawn as they are), and the rounde
 
 `gradient(type: "shimmer", …)` sweeps on the same clock in every view, with all the options of LoomUI.
 
-The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips. A turned or skewed view is drawn without them.
+The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips.
+## Turned views
+
+A view with `rotation`, a negative `scale` or a skew is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths is turned without a bitmap. In a view with an emoji, an inner shadow or more than 4096 parts, each child is turned on its own. What cannot be turned, and any view on a renderer without effects, is drawn as before: shapes turn, text and pictures only move.
 
 ## Blur
 
@@ -40,7 +43,7 @@ The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a vi
 
 `.bendsBottom()` curves the last 21 points of a vertical `ScrollView` away from the viewer and fades the rows at the bottom. Scrolling, layout and hit testing stay the same.
 
-Horizontal scroll views, pagers, small views, views inside a blurred one and views that are rotated, mirrored or skewed keep a flat edge. The edge also stays flat while a blurred row crosses it or if its contents cannot be drawn into a bitmap. Use `.bendsBottom(false)` to turn the effect off.
+Horizontal scroll views, pagers, small views and views inside a blurred one keep a flat edge. The edge also stays flat while a blurred row crosses it or if its contents cannot be drawn into a bitmap. Use `.bendsBottom(false)` to turn the effect off.
 
 ## Telegram screens
 

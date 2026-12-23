@@ -96,7 +96,7 @@ final class Painter {
         turn &+= 1
         fireTimers.removeAll(keepingCapacity: true)
         let bounds = CGRect(origin: .zero, size: size)
-        window = canvas.t.bounds(bounds)
+        window = canvas.place.bounds(bounds)
         screen = size
         canvas.fill(bounds, background)
         beginGlass()
@@ -204,7 +204,7 @@ final class Painter {
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
         forEachShown(reorder.loop) { row, look in
             if row === reorder.row {
-                liftedCanvas = canvas
+                liftedCanvas = canvas.unturned
             } else {
                 var slid = canvas
                 let shift = reorder.slide(of: row, at: time)
@@ -252,7 +252,7 @@ final class Painter {
             if press.isMoving { again(1.0 / 60) }
         }
         if let matrix = tilt?.matrix { c.t = matrix.then(c.t) }
-        let resting = c.t
+        let resting = c.place
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds), leaf = e.children.isEmpty
@@ -278,6 +278,14 @@ final class Painter {
                 blurDepth -= 1
             }
         }
+        let (seen, scrolled) = (showsGuarded, strips.count)
+        if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
+        (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
+        compose(e, look, shown, c, bounds, radii, resting: resting, visible)
+    }
+
+    private func compose(_ e: Element, _ look: Look, _ shown: Shown?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
+        let area = c.t.area(bounds)
         if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
             if area.touches(visible) { again(1.0 / 60) }
             for strip in strips {
@@ -297,7 +305,7 @@ final class Painter {
         let area = c.t.area(bounds), leaf = e.children.isEmpty
         let paintBorder: (() -> Void)?
         var surface = c
-        surface.blend = look.blend
+        surface.blend = c.frame == nil ? look.blend : nil
         switch look.surface {
         case _ where shown != nil: paintBorder = box(e, surface, bounds, radii, shown, resting: resting, in: visible)
         case .none: paintBorder = nil

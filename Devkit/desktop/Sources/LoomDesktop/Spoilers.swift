@@ -78,7 +78,7 @@ struct Dust {
     private let rate: Double
 
     init(_ rects: [CGRect], on canvas: Canvas, in window: CGRect) {
-        self.rects = rects.filter { canvas.t.bounds($0).intersects(window) }.map { $0.insetBy(dx: 2, dy: 2) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+        self.rects = rects.filter { canvas.place.bounds($0).intersects(window) }.map { $0.insetBy(dx: 2, dy: 2) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
         let area = self.rects.reduce(0) { $0 + Double($1.width * $1.height) }
         rate = min(Self.density, Self.most / max(1, area))
     }

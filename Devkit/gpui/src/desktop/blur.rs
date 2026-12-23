@@ -29,7 +29,11 @@ impl Shape {
 }
 
 pub fn reduce(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool) -> (u32, u32, Vec<u8>) {
-    let shrink = |side: u32| ((u64::from(side) * u64::from(SOURCE_SIDE) / u64::from(size.0.max(size.1).max(SOURCE_SIDE))) as u32).max(1);
+    reduce_to(SOURCE_SIDE, source, size, premultiplied)
+}
+
+pub fn reduce_to(most: u32, source: &[[u8; 4]], size: (u32, u32), premultiplied: bool) -> (u32, u32, Vec<u8>) {
+    let shrink = |side: u32| ((u64::from(side) * u64::from(most) / u64::from(size.0.max(size.1).max(most))) as u32).max(1);
     let (width, height) = (shrink(size.0), shrink(size.1));
     let span = |index: u32, count: u32, side: u32| {
         let at = |i: u32| (u64::from(i) * u64::from(side) / u64::from(count)) as usize;

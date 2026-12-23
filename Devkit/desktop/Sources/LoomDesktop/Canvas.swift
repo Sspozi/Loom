@@ -74,6 +74,7 @@ struct Canvas {
     var scale = 1.0
     var clips: [RoundedClip] = []
     var blend: Blend?
+    var frame: Affine?
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
@@ -102,7 +103,7 @@ struct Canvas {
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
-    private func points(_ r: CGRect) -> Area {
+    func points(_ r: CGRect) -> Area {
         Area(left: Double(r.minX) / scale, top: Double(r.minY) / scale, right: Double(r.maxX) / scale, bottom: Double(r.maxY) / scale)
     }
 
@@ -425,7 +426,7 @@ struct Canvas {
     }
 
     func pattern(_ id: UInt32, _ blend: Blend, _ rect: CGRect, tile: CGRect, columns: Int, _ radii: Radii, opacity: Double) {
-        guard t.isStraight else { return }
+        guard t.isStraight, frame == nil else { return }
         let first = t.area(tile), (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return }
         _ = loom_pattern_paint(id, blend.mode, blend.linear, Float(r.left), Float(r.top), Float(r.width), Float(r.height),
