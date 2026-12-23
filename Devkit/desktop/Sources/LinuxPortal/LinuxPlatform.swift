@@ -23,6 +23,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let sounds: PlatformSounds
     public let secrets: PlatformSecrets
     public let processUsage: PlatformProcessUsage = LinuxProcessUsage()
+    public let memoryPressure: PlatformMemoryPressure
     public var pasteboard: PlatformPasteboard { base.pasteboard }
     public let cursor: PlatformCursor
     public var haptics: PlatformHaptics { base.haptics }
@@ -37,7 +38,7 @@ public final class LinuxPlatform: PlatformServicing {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, control: HostWindowControl = HostWindowControl()) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, control: HostWindowControl = HostWindowControl()) {
         base = Platform.current
         cursor = HostCursor(over: base.cursor)
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace, processShell: HostPrograms(), deliver: HostMainQueue.async) } ?? base.workspace
@@ -49,6 +50,7 @@ public final class LinuxPlatform: PlatformServicing {
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
         input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil })
         mediaControls = media?.makeControls() ?? base.mediaControls
+        memoryPressure = HostMemoryPressure(LinuxMemoryPressure(bus: portal))
         let appearance = portal.map { PortalAppearance(bus: $0) }
         accessibility = appearance.map { LinuxAccessibility(source: PortalAccessibilitySource(appearance: $0), deliver: { $0() }) } ?? base.accessibility
         self.sounds = sounds.map { LinuxFeedback(cursorHost: $0, soundHost: $0) } ?? base.sounds

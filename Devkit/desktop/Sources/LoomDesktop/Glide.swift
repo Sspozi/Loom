@@ -10,6 +10,7 @@ struct GlideOwner {
     private(set) weak var field: Field?
     private(set) weak var screen: Screen?
     var last: CGPoint?
+    var time: Double?
 
     init(_ element: Element, _ kind: Kind) { (self.element, self.kind) = (element, kind) }
 
@@ -43,6 +44,7 @@ struct PageSwipe {
 extension Screen {
     func cancelScroll() {
         endScrollGesture(.cancelled)
+        releaseEdge()
         scrollRouter.reset()
         titleWheel = TitleWheel()
         endGlide()
@@ -72,7 +74,12 @@ extension Screen {
         }
         announce(.wheel(dx: dx, dy: dy, precise: true, momentum: true), at: p)
         let moves = moveGlide(p, dx: dx, dy: dy)
-        if moves { glideOwner?.last = p } else { glideOwner = nil }
+        if moves {
+            glideOwner?.last = p
+            glideOwner?.time = clock.now
+        } else {
+            glideOwner = nil
+        }
         return moves
     }
 
@@ -157,7 +164,10 @@ extension Screen {
         let limit = vertical ? e.maxScrollOffset : e.contentSize.width - e.frame.width
         let step = GlideOwner.step(Double(vertical ? e.scrollOffset.y : e.scrollOffset.x), Double(limit), by: delta)
         scrollLive(ScrollStep(targetID: "", axis: vertical ? .vertical : .horizontal, newOffset: step.offset, consumed: 0), on: e, precise: true)
-        if vertical, !step.moves { endLiveScroll() }
+        if vertical, !step.moves {
+            endLiveScroll()
+            bounceEdge(e, at: p, by: dy, since: owner.time)
+        }
         hoverAfterScroll(p)
         return step.moves
     }

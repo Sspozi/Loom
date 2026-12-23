@@ -371,7 +371,16 @@ impl Shaper<'_> {
     }
 
     fn layout_in_word(&self, text: &str, before: &str, after: &str, styles: &[(usize, Style)]) -> Arc<LineLayout> {
-        let line = SharedString::from(format!("{before}{}{after}", clean_line(text)));
+        let clean = clean_line(text);
+        let line = if before.is_empty() && after.is_empty() {
+            SharedString::from(clean.into_owned())
+        } else {
+            let mut combined = String::with_capacity(before.len() + clean.len() + after.len());
+            combined.push_str(before);
+            combined.push_str(clean.as_ref());
+            combined.push_str(after);
+            SharedString::from(combined)
+        };
         let shape = |splits: &[usize]| {
             let mut runs = runs(styles, splits);
             runs[0].len += before.len();
@@ -468,9 +477,13 @@ impl Shaper<'_> {
         let mut graphemes = GraphemeClusterSegmenter::new().segment_str(self.text).peekable();
         let (mut at, mut units) = (0, 0);
         while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
-            let glyphs = advances[at..].iter().take_while(|(i, _)| *i < to).count();
-            let advance: f32 = advances[at..at + glyphs].iter().map(|(_, x)| x).sum();
-            at += glyphs;
+            let mut glyphs = 0usize;
+            let mut advance = 0.0f32;
+            while at < advances.len() && advances[at].0 < to {
+                advance += advances[at].1;
+                glyphs += 1;
+                at += 1;
+            }
             let piece = &self.text[from..to];
             let length = piece.encode_utf16().count() as u32;
             match clusters.last_mut().filter(|_| glyphs == 0) {

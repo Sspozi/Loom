@@ -87,12 +87,33 @@ final class TextBlock {
             size = CGSize(width: ceil(layout.width), height: layout.height)
             quotes = layout.boxes.map { QuoteBox(frame: $0.frame, quote: key.quotes[$0.quote].quote, title: titles[$0.quote]) }
         }
-        let string = text.string, isHardEnd = string.utf8.last == 0x0A
-        let units = string.utf16
-        func byte(_ offset: Int) -> Int { string.utf8.distance(from: string.startIndex, to: units.index(string.startIndex, offsetBy: offset)) }
+        let string = text.string, utf8 = Array(string.utf8), isHardEnd = utf8.last == 0x0A
+        let utf16Count = string.utf16.count
+        let isASCII = utf8.count == utf16Count
+        var utf16ToUtf8: [Int] = []
+        if !isASCII {
+            utf16ToUtf8.reserveCapacity(utf16Count + 1)
+            var byteIndex = 0
+            while byteIndex < utf8.count {
+                let lead = utf8[byteIndex]
+                utf16ToUtf8.append(byteIndex)
+                if lead < 0x80 {
+                    byteIndex += 1
+                } else if lead < 0xE0 {
+                    byteIndex += 2
+                } else if lead < 0xF0 {
+                    byteIndex += 3
+                } else {
+                    utf16ToUtf8.append(byteIndex)
+                    byteIndex += 4
+                }
+            }
+            utf16ToUtf8.append(utf8.count)
+        }
+        func byte(_ offset: Int) -> Int { isASCII ? offset : utf16ToUtf8[min(offset, utf16ToUtf8.count - 1)] }
         func end(_ line: LoomClusterBreaker.Measurer.Line) -> Int {
             let end = byte(NSMaxRange(line.characterRange))
-            return end > 0 && line.characterRange.length > 0 && string.utf8[string.utf8.index(string.startIndex, offsetBy: end - 1)] == 0x0A ? end - 1 : end
+            return end > 0 && line.characterRange.length > 0 && utf8[end - 1] == 0x0A ? end - 1 : end
         }
         loom_text_begin()
         for span in key.spans {
@@ -370,6 +391,12 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     static func bytes(of text: String, from: Int, to: Int) -> Range<UInt32> {
+        let utf8Count = text.utf8.count
+        if utf8Count == text.utf16.count {
+            let low = max(0, min(from, utf8Count))
+            let high = max(low, min(to, utf8Count))
+            return UInt32(clamping: low)..<UInt32(clamping: high)
+        }
         let scalars = text.unicodeScalars
         var cursor = scalars.startIndex, units = 0
         func byte(_ bound: Int) -> UInt32 {
@@ -534,13 +561,22 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
         let content = content(e)
         guard content.hasLinks else { return [] }
+        var links: [(target: String, range: Range<Int>)] = []
+        for mark in content.marks {
+            guard let target = mark.link else { continue }
+            if let last = links.last, last.range.upperBound == mark.start, last.target.utf8.elementsEqual(target.utf8) {
+                links[links.count - 1].range = last.range.lowerBound..<mark.end
+            } else {
+                links.append((target, mark.start..<mark.end))
+            }
+        }
         let layout = placed(e, content: content)
         let bytes = Array(layout.text.utf8)
-        return layout.headers + content.marks.compactMap { mark in
-            guard let target = mark.link, mark.end <= bytes.count else { return nil }
-            let frame = layout.rects(mark.start..<mark.end).reduce(CGRect.null) { $0.union($1) }
+        return layout.headers + links.compactMap { target, range in
+            guard range.upperBound <= bytes.count else { return nil }
+            let frame = layout.rects(range).reduce(CGRect.null) { $0.union($1) }
             guard !frame.isNull else { return nil }
-            return (String(decoding: bytes[mark.start..<mark.end], as: UTF8.self), target, frame)
+            return (String(decoding: bytes[range], as: UTF8.self), target, frame)
         }
     }
 

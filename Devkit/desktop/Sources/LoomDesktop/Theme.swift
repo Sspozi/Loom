@@ -45,8 +45,21 @@ struct Ink: Hashable {
     private init(_ c: [Double]) { self.init(c[0], c[1], c[2], c[3]) }
     private var components: [Double] { [r, g, b, a] }
 
-    func shaded(_ k: Double) -> Ink { Ink(ColorRef.scaledBrightness(components, k)) }
-    func mixedPremultiplied(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.mixedComponents(components, o.components, t)) }
+    func shaded(_ k: Double) -> Ink {
+        let value = max(r, g, b)
+        guard value > 0 else { return self }
+        let ratio = min(1, value * k) / value
+        return Ink(r * ratio, g * ratio, b * ratio, a)
+    }
+
+    func mixedPremultiplied(_ o: Ink, _ t: Double) -> Ink {
+        let alpha = a + (o.a - a) * t
+        guard alpha > 0 else { return .clear }
+        let nr = (r * a + (o.r * o.a - r * a) * t) / alpha
+        let ng = (g * a + (o.g * o.a - g * a) * t) / alpha
+        let nb = (b * a + (o.b * o.a - b * a) * t) / alpha
+        return Ink(nr, ng, nb, alpha)
+    }
     func blended(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.blendedComponents(components, o.components, t)) }
     func blendedHSB(_ o: Ink, _ t: Double) -> Ink { Ink(ColorRef.blendedHSBComponents(components, o.components, t)) }
 }

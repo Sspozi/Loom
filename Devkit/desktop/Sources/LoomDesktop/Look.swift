@@ -46,6 +46,9 @@ final class Look {
     let clips: Bool
     let guarded: Bool
     let bounded: Bool
+    let hasShadowStyle: Bool
+    let hasMask: Bool
+    let bendsBottom: Bool
     let blend: Blend?
     let oneSided: Bool
     let opacity: Double
@@ -80,6 +83,9 @@ final class Look {
         let backdrop = s.backdrop, clipsChildren = s.clip && !GlassLook.isGlass(backdrop) && !GlassLook.isBaked(backdrop)
         clips = (clipsChildren || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
+        hasShadowStyle = s.shadowStyle != .null
+        hasMask = s.mask != .null
+        bendsBottom = s.bendsBottom
         guarded = s.preventsCapture
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)

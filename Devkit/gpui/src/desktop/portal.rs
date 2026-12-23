@@ -25,6 +25,7 @@ const CHOOSER: &str = "org.freedesktop.portal.FileChooser";
 const OPEN: &str = "org.freedesktop.portal.OpenURI";
 const INHIBIT: &str = "org.freedesktop.portal.Inhibit";
 const CAMERA: &str = "org.freedesktop.portal.Camera";
+const MEMORY: &str = "org.freedesktop.portal.MemoryMonitor";
 const IDLE: u32 = 8;
 const MANAGER: &str = "org.freedesktop.FileManager1";
 const REQUEST: &str = "org.freedesktop.portal.Request";
@@ -176,6 +177,11 @@ fn receive(event: Event, located: Located, message: &Message) {
                     emit(event, 7, 0, 0, "");
                 }
             }
+            (Some(MEMORY), Some("LowMemoryWarning")) if genuine && path == PATH => {
+                if let Ok(level) = message.body().deserialize::<u8>() {
+                    emit(event, 13, 0, level.into(), "");
+                }
+            }
             (Some(BUS), Some("NameOwnerChanged")) if sender == BUS => {
                 let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>() else {
                     return;
@@ -210,6 +216,7 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
             settings::NAMESPACE
         ),
         format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{}'", shortcuts::INTERFACE),
+        format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{MEMORY}',member='LowMemoryWarning'"),
         format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
     ];
     for rule in &rules {

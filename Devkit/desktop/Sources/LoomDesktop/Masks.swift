@@ -121,12 +121,7 @@ extension Painter {
         switch mask {
         case .content: break
         case let .shape(rect, radius): c.fill(rect, Radii(radius), ink)
-        case let .image(id, size, mode):
-            if mode.isEmpty {
-                _ = c.image(id, bounds, picture: Self.placed(size, in: bounds, mode: "fit"), Radii(), time: time, tint: ink)
-            } else {
-                slices(id, size, mode, c, bounds, ink)
-            }
+        case let .image(id, size, mode): stencil(id, size, mode, c, bounds, ink)
         case let .path(vector, node, _, strokes, evenOdd):
             guard !strokes.isEmpty else {
                 loom_path_begin()

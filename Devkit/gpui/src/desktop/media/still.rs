@@ -1,22 +1,15 @@
-use super::{Job, Media, Pixmap, PixmapData, STORE, submit};
+use super::{Job, Media, Pixmap, STORE, submit};
 use safer_ffi::prelude::*;
 
 fn copy_premultiplied(pixels: &Pixmap, out: &mut [u8]) -> bool {
     if out.is_empty() || out.len() != crate::budget::pixmap_bytes(pixels.width, pixels.height) {
         return false;
     }
-    match &pixels.data {
-        PixmapData::Rgba(bytes) => {
-            for (dest, &[r, g, b, a]) in out.as_chunks_mut::<4>().0.iter_mut().zip(bytes.as_chunks::<4>().0) {
-                *dest = [b, g, r, a];
-            }
-        }
-        PixmapData::Bgra(bytes) => out.copy_from_slice(bytes),
-        PixmapData::Shared(image) => {
-            let Some(bytes) = image.as_bytes(0).filter(|bytes| bytes.len() == out.len()) else { return false };
-            out.copy_from_slice(bytes);
-        }
+    let bytes = pixels.bytes();
+    if bytes.len() != out.len() {
+        return false;
     }
+    out.copy_from_slice(bytes);
     true
 }
 
@@ -43,7 +36,7 @@ pub fn loom_image_from(bgra: c_slice::Ref<'_, u8>, width: u32) -> u32 {
         return 0;
     }
     let Ok(height) = u32::try_from(bgra.len() / row) else { return 0 };
-    let pixels = Pixmap { width, height, data: PixmapData::Bgra(bgra.to_vec()) };
+    let Some(pixels) = Pixmap::from_bgra(width, height, bgra.to_vec()) else { return 0 };
     STORE.with_borrow_mut(|s| {
         s.items.push(Media { size: (width, height), pixels: Some(pixels), ..Media::default() });
         s.items.len() as u32

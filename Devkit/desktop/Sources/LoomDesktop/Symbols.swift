@@ -16,7 +16,7 @@ extension Painter {
         switch e.style.contentMode {
         case "":
             return (c, LoomSymbolStyle.drawRect(natural: natural, in: rect.size, shrinkOnly: true).offsetBy(dx: rect.minX, dy: rect.minY), radii)
-        case "center", "original":
+        case "center":
             guard let art = images.size(name), let raster = LoomSymbolStyle.rasterSize(natural: natural, mode: e.style.contentMode, hasSliceOrNine: false, scale: CGFloat(GlassHost.scale)) else { return (c, rect, radii) }
             let k = Double(raster.width / art.width), x = Double(rect.midX), y = Double(rect.midY)
             var scaled = c

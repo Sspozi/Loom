@@ -192,7 +192,7 @@ impl Surface {
             &mut self.cache,
             self.viewport,
             self.scale,
-            &self.list.records(),
+            &self.list,
         )?;
         self.scene.finish();
         self.meter.since(Track::Paint, start);

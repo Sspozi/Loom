@@ -139,17 +139,7 @@ impl Drawing {
             self.close();
         }
         if tint & 0xff > 0 {
-            if self.map.data().len() >= 32768 * 4 {
-                return tinted_bitmap(self.map.width(), self.map.height(), self.map.take(), tint);
-            }
-            let [r, g, b, a] = tint.to_be_bytes().map(u32::from);
-            let inks: [[u8; 4]; 256] = std::array::from_fn(|cover| {
-                let alpha = a * cover as u32;
-                [r, g, b, 255].map(|channel| ((channel * alpha + 32512) / 65025) as u8)
-            });
-            for pixel in self.map.data_mut().as_chunks_mut::<4>().0 {
-                *pixel = inks[usize::from(pixel[3])];
-            }
+            return tinted_bitmap(self.map.width(), self.map.height(), self.map.take(), tint);
         }
         let (width, height) = (self.map.width(), self.map.height());
         soft::bitmap(width, height, self.map.take())

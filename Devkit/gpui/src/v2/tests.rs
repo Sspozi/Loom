@@ -1682,6 +1682,80 @@ fn check_previous_scratch_shelf(nested: bool) {
 }
 
 #[test]
+fn nested_rows_reuse_a_scratch_shelf_older_than_two_pages() {
+    let rows = [
+        (1200, RED, [255, 223, 223, 255]),
+        (2000, GREEN, [223, 255, 223, 255]),
+        (2000, BLUE, [223, 223, 255, 255]),
+        (800, 0xffff00ff, [255, 255, 223, 255]),
+    ];
+    let white = [255; 4];
+    let mut warm = surface(2048, 840);
+    for step in 0..4 {
+        let mut list = List::new();
+        list.quad([0., 0., 2048., 840.], WHITE);
+        for (row, (width, color, _)) in rows.into_iter().enumerate() {
+            let y = row as f32 * 210.;
+            for _ in 0..3 {
+                list.push(9, &[F(0.5)]);
+            }
+            list.quad([0., y, width as f32, 200.], color);
+            list.quad([step as f32 * 8., y, 24., 24.], WHITE);
+            for _ in 0..3 {
+                list.push(10, &[]);
+            }
+        }
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2048, 840).read(&frame).unwrap());
+        for (row, (width, _, faded)) in rows.into_iter().enumerate() {
+            let y = row * 210;
+            let left = if step == 0 { white } else { faded };
+            check(&pixels, 2048, 4, y + 12, left);
+            check(&pixels, 2048, width - 1, y + 100, faded);
+            check(&pixels, 2048, width, y + 100, white);
+            check(&pixels, 2048, width - 1, y + 205, white);
+        }
+        assert_eq!(warm.cache.pooled_pages(256), 6);
+        assert_eq!(
+            warm.cache.target_bytes(),
+            (0, 6 * crate::budget::scratch_page_bytes(256))
+        );
+    }
+}
+
+#[test]
+fn a_widening_row_does_not_take_the_following_tall_groups_target() {
+    let mut warm = surface(2048, 2048);
+    for step in 0..4 {
+        let mut list = List::new();
+        let widths = if step == 0 {
+            [1200., 2000., 2000., 800.]
+        } else {
+            [2000.; 4]
+        };
+        for (row, width) in widths.into_iter().chain([2000.]).enumerate() {
+            let (y, height) = if row < 4 {
+                (row as f32 * 210., 200.)
+            } else {
+                (0., 2044.)
+            };
+            list.push(9, &[F(0.5)]);
+            list.quad([0., y, width, height], RED);
+            list.quad([step as f32 * 8., y, 24., 24.], BLUE);
+            list.push(10, &[]);
+        }
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2048, 2048).read(&frame).unwrap());
+        let short = if step == 0 { 3 } else { 4 };
+        assert_eq!(warm.cache.pooled_pages(256), short);
+        assert_eq!(warm.cache.pooled_pages(2048), 1);
+        assert_eq!(warm.cache.targets, short + 1);
+    }
+}
+
+#[test]
 fn overflowing_short_groups_keep_short_scratch_pages() {
     let frame = |step: u32| {
         let mut list = List::new();

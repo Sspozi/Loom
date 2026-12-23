@@ -470,4 +470,25 @@ final class SwipeTests: XCTestCase {
         for index in 0..<3 { screen.perform(node, .named, value: Double(index), text: "") }
         XCTAssertEqual(events, ["own 0", "swipe read", "swipe archive"])
     }
+
+    func testTheViewsInARowOfferItsSwipeActions() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text("Alice")
+                Rect().frame(width: 40, height: 40).onTap { emit("call") }.accessibility("Call").accessibilityAction(["Pin"]) { emit("own", action) }
+                Rect().frame(width: 40, height: 40).onTap { }.disabled(true).accessibility("Video")
+            }
+            .frame(width: 300, height: 50).reveal(\(Self.options)) { emit("swipe", action) }
+            Text("Footer")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Alice", "Call", "Video", "Footer"])
+        XCTAssertEqual(nodes.map(\.names), [["Read", "Pin", "Archive"], ["Pin", "Read", "Archive"], [], []])
+        screen.perform(nodes[0], .named, value: 1, text: "")
+        screen.perform(nodes[1], .named, value: 0, text: "")
+        screen.perform(nodes[1], .named, value: 2, text: "")
+        XCTAssertEqual(events, ["swipe pin", "own 0", "swipe archive"])
+    }
 }

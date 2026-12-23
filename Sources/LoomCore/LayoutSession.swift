@@ -297,6 +297,7 @@ public final class LoomLayoutSession {
 
     private func restore(_ anchor: RowAnchor, in viewport: CGSize, keepsNewOffset: Bool) -> Bool {
         guard !anchor.rows.isConcealed, let window = RowWindow(anchor.rows, in: viewport), window.scroll === anchor.scroll, anchor.row <= anchor.rows.rowCount else { return false }
+        if !window.horizontal, anchor.scroll.elasticOffsets, anchor.scroll.scrollOffset.y < 0 || anchor.scroll.scrollOffset.y > anchor.scroll.maxScrollOffset + 0.5 { return false }
         let moved = window.position(of: anchor.row) - anchor.position
         let clamped = window.scrollOffset <= anchor.offset && window.scrollOffset >= anchor.scroll.maxScrollOffset - 0.5
         if keepsNewOffset, window.scrollOffset != anchor.offset, !clamped, !anchor.scroll.sticksToBottom { return false }

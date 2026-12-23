@@ -287,7 +287,7 @@ final class HoverTests: XCTestCase {
         let child = try open("""
         ScrollView {
             Rect().frame(width: 200, height: 400).onHover { emit("child", hovering, x, y) }
-        }.fillWidth().fillHeight()
+        }.elastic("none").fillWidth().fillHeight()
         """)
         window.embedded = { _ in child }
         window.frame(size, scale: 1, time: 0)

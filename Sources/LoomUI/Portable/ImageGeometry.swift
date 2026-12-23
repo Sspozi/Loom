@@ -1,24 +1,15 @@
 import Foundation
+import LoomCore
 
 public enum LoomImageTransform {
     public static func slice(_ mode: String) -> NSEdgeInsets? {
-        guard mode.hasPrefix("slice") else { return nil }
-        return insets(mode.dropFirst(5))
+        guard case let .slice(insets) = LoomImagePlacement(mode) else { return nil }
+        return NSEdgeInsets(top: insets.top, left: insets.leading, bottom: insets.bottom, right: insets.trailing)
     }
 
     public static func nine(_ mode: String) -> NSEdgeInsets? {
-        guard mode.hasPrefix("nine") else { return nil }
-        return insets(mode.dropFirst(4))
-    }
-
-    static func insets(_ args: Substring) -> NSEdgeInsets {
-        let v = args.split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Double($0) }.map { CGFloat(max(0, $0)) }
-        switch v.count {
-        case 1: return NSEdgeInsets(top: v[0], left: v[0], bottom: v[0], right: v[0])
-        case 2: return NSEdgeInsets(top: v[0], left: v[1], bottom: v[0], right: v[1])
-        case 4: return NSEdgeInsets(top: v[0], left: v[1], bottom: v[2], right: v[3])
-        default: return NSEdgeInsets()
-        }
+        guard case let .nine(insets) = LoomImagePlacement(mode) else { return nil }
+        return NSEdgeInsets(top: insets.top, left: insets.leading, bottom: insets.bottom, right: insets.trailing)
     }
 
     public static func contentsCenter(_ insets: NSEdgeInsets, imageSize: CGSize) -> CGRect {
@@ -36,41 +27,16 @@ public enum LoomImageTransform {
     }
 
     static func forEachSlice(_ imageSize: CGSize, in bounds: CGRect, insets: NSEdgeInsets, _ draw: (CGRect, CGRect) -> Void) {
-        let iw = imageSize.width, ih = imageSize.height
-        let l = min(insets.left, iw), r = min(insets.right, iw - l), t = min(insets.top, ih), b = min(insets.bottom, ih - t)
-        let sx = [0, l, iw - r, iw], sy = [0, t, ih - b, ih]
-        let dx = [bounds.minX, bounds.minX + l, bounds.maxX - r, bounds.maxX], dyTop = [0, t, bounds.height - b, bounds.height]
-        for row in 0..<3 {
-            for col in 0..<3 {
-                let sw = sx[col + 1] - sx[col], sh = sy[row + 1] - sy[row]
-                let dw = dx[col + 1] - dx[col], dh = dyTop[row + 1] - dyTop[row]
-                guard sw > 0, sh > 0, dw > 0, dh > 0 else { continue }
-                let kx = dw / sw, ky = dh / sh
-                let dest = CGRect(x: dx[col], y: bounds.maxY - dyTop[row + 1], width: dw, height: dh)
-                draw(dest, CGRect(x: dest.minX - sx[col] * kx, y: dest.maxY + sy[row] * ky - ih * ky, width: iw * kx, height: ih * ky))
-            }
-        }
+        func flipped(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX, y: bounds.minY + bounds.maxY - rect.maxY, width: rect.width, height: rect.height) }
+        let insets = Insets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+        for (target, picture) in LoomImagePlacement.nine(insets).parts(of: imageSize, in: bounds) { draw(flipped(target), flipped(picture)) }
     }
 
     public static func drawRect(_ imageSize: CGSize, in bounds: CGRect, mode: String) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
-        switch mode {
-        case "stretch", "resize":
-            return bounds
-        case "center":
-            return CGRect(x: bounds.midX - imageSize.width / 2, y: bounds.midY - imageSize.height / 2, width: imageSize.width, height: imageSize.height)
-        case "fit", "aspect":
-            let k = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
-            let w = imageSize.width * k, h = imageSize.height * k
-            return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
-        default:
-            let k = max(bounds.width / imageSize.width, bounds.height / imageSize.height)
-            let w = imageSize.width * k, h = imageSize.height * k
-            return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
-        }
+        (LoomImagePlacement(mode) ?? .fill).rect(of: imageSize, in: bounds)
     }
 
-    static func clips(_ mode: String) -> Bool { mode == "center" || mode == "fill" || mode == "aspectFill" }
+    static func clips(_ mode: String) -> Bool { LoomImagePlacement(mode)?.clips == true }
 
     static func placement(_ natural: CGSize, in rect: CGRect, mode: String, radius: CGFloat) -> (target: CGRect, source: CGRect)? {
         guard slice(mode) == nil, nine(mode) == nil else { return nil }

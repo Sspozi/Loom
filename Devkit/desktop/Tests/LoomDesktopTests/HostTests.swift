@@ -1153,7 +1153,7 @@ final class HostTests: XCTestCase {
         state showKnob = true
         ScrollView {
             Rect().frame(height: 400).fillWidth()
-        }.fillWidth().fillHeight().scrollerInsets(top: 20, bottom: 10).scrollIndicators(showKnob)
+        }.fillWidth().fillHeight().elastic("none").scrollerInsets(top: 20, bottom: 10).scrollIndicators(showKnob)
         """)
         screen.frame(size, scale: 1, time: 0)
         let scroll = try XCTUnwrap(screen.hit(point, { $0.kind == .scroll })?.element)

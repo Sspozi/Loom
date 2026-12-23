@@ -19,8 +19,15 @@ final class MovingMaskTests: XCTestCase {
         XCTAssertEqual(start.center, -30, accuracy: 1e-6)
         XCTAssertEqual(start.alpha(at: 0), 0.35, accuracy: 1e-6)
         XCTAssertEqual(half.center, 50, accuracy: 1e-6)
-        for (x, alpha) in [(50, 1), (57.5, 0.675), (42.5, 0.675), (65, 0.35), (90, 0.35)] as [(CGFloat, CGFloat)] { XCTAssertEqual(half.alpha(at: x), alpha, accuracy: 1e-6) }
+        for (x, alpha) in [(50, 1), (65, 0.675), (35, 0.675), (80, 0.35), (20, 0.35), (90, 0.35)] as [(CGFloat, CGFloat)] { XCTAssertEqual(half.alpha(at: x), alpha, accuracy: 1e-6) }
         XCTAssertEqual(try XCTUnwrap(LoomMovingMask("shimmer", width: 100, at: 2.4)).center, 50, accuracy: 1e-6)
+    }
+
+    func testAShimmerIsAsWideAsTheGradientOnTheMac() throws {
+        for (time, stops) in [(0, SpoilerDustPlan.shimmerFromLocations), (LoomTextShimmer.duration.nextDown, SpoilerDustPlan.shimmerToLocations)] {
+            let mask = try XCTUnwrap(LoomMovingMask("shimmer", width: 200, at: time))
+            for (edge, stop) in zip([mask.center - mask.reach, mask.center, mask.center + mask.reach], stops) { XCTAssertEqual(Double(edge), 200 * stop, accuracy: 1e-6) }
+        }
     }
 
     func testAPendingDipCrossesFromEdgeToEdge() throws {

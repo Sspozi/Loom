@@ -74,6 +74,38 @@ final class LinuxPlatformTests: XCTestCase {
         XCTAssertEqual(Set(bus.cameraTokens).count, 2)
     }
 
+    func testMemoryWarningsOfThePortalReachTheMainQueueAndWakeTheWindow() {
+        let bus = DesktopPortal(), wake = HostMainQueue.wake
+        defer { HostMainQueue.wake = wake }
+        let woken = expectation(description: "woken")
+        woken.assertForOverFulfill = false
+        HostMainQueue.wake = { woken.fulfill() }
+        let platform = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle())
+        let warned = expectation(description: "warned")
+        warned.assertForOverFulfill = false
+        let observation = platform.memoryPressure.observe(on: .main) { _ in
+            XCTAssertTrue(Thread.isMainThread)
+            warned.fulfill()
+        }
+        bus.warn?(255)
+        wait(for: [woken, warned], timeout: 5)
+        observation.cancel()
+        XCTAssertNil(bus.warn)
+    }
+
+    func testACancelledObserverMissesAWarningThatIsOnItsWay() {
+        let bus = DesktopPortal(), wake = HostMainQueue.wake
+        defer { HostMainQueue.wake = wake }
+        let woken = DispatchSemaphore(value: 0)
+        HostMainQueue.wake = { woken.signal() }
+        let platform = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle())
+        let observation = platform.memoryPressure.observe(on: .main) { _ in XCTFail("cancelled") }
+        bus.warn?(255)
+        XCTAssertEqual(woken.wait(timeout: .now() + 5), .success)
+        observation.cancel()
+        settle()
+    }
+
     func testAppearanceAndReducedMotionFollowThePortal() {
         let bus = DesktopPortal()
         bus.settings = PortalAppearanceSnapshot(colorScheme: 1, accentColor: PortalRGB(red: 0.25, green: 0.5, blue: 1), enableAnimations: false)
@@ -146,7 +178,8 @@ final class LinuxPlatformTests: XCTestCase {
         func observe(_ handler: @escaping (StatusNotifierEvent) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     }
 
-    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus {
+    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus {
+        var warn: ((UInt8) -> Void)?
         var settings: PortalAppearanceSnapshot?
         private var observers: [Int: (PortalAppearanceSignal) -> Void] = [:]
         var reasons: [String] = []
@@ -165,6 +198,10 @@ final class LinuxPlatformTests: XCTestCase {
         func change(to settings: PortalAppearanceSnapshot?) {
             self.settings = settings
             observers.values.forEach { $0(.changed) }
+        }
+        func onLowMemoryWarning(_ handler: @escaping (UInt8) -> Void) -> PlatformObservation {
+            warn = handler
+            return PlatformBlockObservation { [weak self] in self?.warn = nil }
         }
         func lose() { losses.forEach { $0() } }
         func inhibitIdle(token: String, reason: String, reply: @escaping (String?) -> Void) {

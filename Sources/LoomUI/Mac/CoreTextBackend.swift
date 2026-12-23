@@ -813,6 +813,38 @@ struct LoomDrawnLine {
 }
 
 extension LoomCoreTextBackend.Label {
+    public struct Spacer: Hashable {
+        public let width: CGFloat
+        public let ascent: CGFloat
+        public let descent: CGFloat
+
+        public init(width: CGFloat, ascent: CGFloat, descent: CGFloat) {
+            self.width = width
+            self.ascent = ascent
+            self.descent = descent
+        }
+
+        private static let lock = NSLock()
+        private static var known: [Spacer] = []
+        private static var indices: [Spacer: Int] = [:]
+
+        private static func at(_ index: Int) -> Spacer { lock.withLock { known[index - 1] } }
+
+        var delegate: CTRunDelegate? {
+            let index = Self.lock.withLock { () -> Int in
+                if let index = Self.indices[self] { return index }
+                Self.known.append(self)
+                Self.indices[self] = Self.known.count
+                return Self.known.count
+            }
+            var callbacks = CTRunDelegateCallbacks(version: kCTRunDelegateVersion1, dealloc: { _ in },
+                                                   getAscent: { Spacer.at(Int(bitPattern: $0)).ascent },
+                                                   getDescent: { Spacer.at(Int(bitPattern: $0)).descent },
+                                                   getWidth: { Spacer.at(Int(bitPattern: $0)).width })
+            return CTRunDelegateCreate(&callbacks, .init(bitPattern: index))
+        }
+    }
+
     public struct Span {
         public var text: String
         public var font: LoomFont?
@@ -824,7 +856,7 @@ extension LoomCoreTextBackend.Label {
         public var link: String?
         public var linkValue: Any?
         public var attachment: NSTextAttachment?
-        public var metrics: CTRunDelegate?
+        public var spacer: Spacer?
         public var alignment: NSTextAlignment?
         public var underlineStyle: Int?
         public var strikeStyle: Int?
@@ -894,7 +926,7 @@ extension LoomCoreTextBackend.Label {
             fields[.baselineOffset] = span.baseline
             fields[.link] = span.linkValue ?? span.link
             fields[.attachment] = span.attachment
-            fields[.init(kCTRunDelegateAttributeName as String)] = span.metrics
+            fields[.init(kCTRunDelegateAttributeName as String)] = span.spacer?.delegate
             fields[.kern] = span.kern
             if span.underline { fields[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             if span.strikethrough { fields[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }

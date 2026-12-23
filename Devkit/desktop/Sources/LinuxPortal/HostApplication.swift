@@ -69,7 +69,10 @@ final class HostApplication: LinuxWindowWatchHost {
         if changed { application?.occlusionChanged() }
     }
 
-    func activate(force: Bool) { control.activate() }
+    func activate(force: Bool) {
+        if isShown { isHiding = false }
+        control.activate()
+    }
     func hide() {
         isHiding = true
         control.hide()

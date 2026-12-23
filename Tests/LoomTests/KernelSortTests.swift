@@ -57,7 +57,7 @@ final class KernelSortTests: XCTestCase {
                 rejected += 1
                 continue
             }
-            XCTAssertTrue(k.code.contains { $0.op == .sortList }, "expr \(i)")
+            XCTAssertTrue(k.code.contains { $0.op == .sortList || $0.op == .sortSlotFieldV }, "expr \(i)")
             built += 1
             for args in KernelSortTests.arguments {
                 let expected = VM.eval(doc.exprs[i], slots: rt.slots, locals: args, env: nil, program: doc.exprs)

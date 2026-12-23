@@ -1,4 +1,4 @@
-use super::{Media, Pixmap, PixmapData, STORE, swap_red_blue};
+use super::{Media, Pixmap, STORE, swap_red_blue};
 use safer_ffi::{prelude::*, slice};
 
 pub const HANDLE: u64 = u64::MAX;
@@ -31,7 +31,7 @@ pub fn loom_image_push(id: u32, width: u32, height: u32, rgba: Option<slice::Ref
     STORE.with_borrow_mut(|s| {
         let Some(media) = hosted(&mut s.items, id) else { return false };
         media.size = (width, height);
-        media.pixels = Some(Pixmap { width, height, data: PixmapData::Bgra(swap_red_blue(&rgba)) });
+        media.pixels = Pixmap::from_bgra(width, height, swap_red_blue(&rgba));
         media.tick += 1;
         media.reduced = None;
         media.reducing = false;
@@ -63,7 +63,7 @@ mod tests {
     }
 
     fn shown(id: u32) -> Option<Vec<u8>> {
-        STORE.with_borrow_mut(|s| s.items[id as usize - 1].pixels.as_mut()?.neutral()?.as_bytes(0).map(<[u8]>::to_vec))
+        STORE.with_borrow_mut(|s| Some(s.items[id as usize - 1].pixels.as_ref()?.bytes().to_vec()))
     }
 
     #[test]
@@ -80,11 +80,11 @@ mod tests {
             assert!(loom_image_read(id, out.as_mut_slice().into()));
             assert_eq!(out, bgra);
             STORE.with_borrow_mut(|s| {
-                let pixels = s.items[id as usize - 1].pixels.as_mut().unwrap();
-                let mut reference = Pixmap::from_rgba(count, 1, rgba);
+                let pixels = s.items[id as usize - 1].pixels.as_ref().unwrap();
+                let reference = Pixmap::from_rgba(count, 1, rgba).unwrap();
                 for (tint, opacity) in [(0, 139), (0x78a9c8ac, 99), (0, 255), (0, 173)] {
                     let actual = prepare(pixels, tint, opacity).unwrap();
-                    let expected = prepare(&mut reference, tint, opacity).unwrap();
+                    let expected = prepare(&reference, tint, opacity).unwrap();
                     assert_eq!(actual.as_bytes(0), expected.as_bytes(0));
                 }
             });

@@ -45,6 +45,8 @@ final class MovingMaskTests: XCTestCase {
         let strips = MaskStrip.cut(mask, area, scale: 2, x: { $0 - 10.3 }, place: { $0 + 10.3 })
         XCTAssertEqual(strips.first?.area.left, 10.3)
         XCTAssertEqual(strips.last?.area.right, 110.3)
+        XCTAssertEqual(strips.first?.area.right, 30.5)
+        XCTAssertEqual(strips.last?.area.left, 90.5)
         XCTAssertEqual(strips.count, 2 * MaskStrip.steps + 2)
         for (a, b) in zip(strips, strips.dropFirst()) {
             XCTAssertEqual(a.area.right, b.area.left)

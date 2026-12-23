@@ -7,7 +7,7 @@ use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
 };
 
@@ -122,17 +122,20 @@ struct GlyphCoverage {
     coverage: Rc<[u8]>,
 }
 
+type GlyphKey = (RenderGlyphParams, bool);
+
 #[derive(Clone)]
 struct CachedGlyph {
     used: u64,
-    glyph: GlyphCoverage,
+    glyph: Option<GlyphCoverage>,
 }
 
 #[derive(Default)]
 struct LabelScratch {
     system: Weak<WindowTextSystem>,
     family: Option<SharedString>,
-    glyph_cache: HashMap<(RenderGlyphParams, bool), Option<CachedGlyph>>,
+    glyph_cache: HashMap<GlyphKey, CachedGlyph>,
+    glyph_order: VecDeque<(u64, GlyphKey)>,
     glyph_bytes: usize,
     glyph_tick: u64,
     glyphs: Vec<Glyph>,
@@ -147,10 +150,20 @@ impl LabelScratch {
             .is_some_and(|known| Rc::ptr_eq(&known, system));
         if !same {
             self.glyph_cache.clear();
+            self.glyph_order.clear();
             self.glyph_bytes = 0;
             self.glyph_tick = 0;
             self.system = Rc::downgrade(system);
         }
+    }
+
+    fn compact_glyph_order(&mut self) {
+        if self.glyph_order.len() <= MAX_CACHED_GLYPHS * 4 {
+            return;
+        }
+        let cache = &self.glyph_cache;
+        self.glyph_order
+            .retain(|(used, key)| cache.get(key).is_some_and(|entry| entry.used == *used));
     }
 
     fn shared_family(&mut self, family: &str) -> SharedString {
@@ -174,11 +187,11 @@ impl LabelScratch {
         let key = (params, light);
         if let Some(cached) = self.glyph_cache.get_mut(&key) {
             self.glyph_tick += 1;
-            if let Some(entry) = cached {
-                entry.used = self.glyph_tick;
-                return Some(entry.glyph.clone());
-            }
-            return None;
+            cached.used = self.glyph_tick;
+            let result = cached.glyph.clone();
+            self.glyph_order.push_back((self.glyph_tick, key));
+            self.compact_glyph_order();
+            return result;
         }
         let decoded = system
             .glyph_coverage(&key.0, color)
@@ -199,25 +212,33 @@ impl LabelScratch {
                 || self.glyph_bytes + cost > MAX_CACHED_GLYPH_BYTES)
                 && !self.glyph_cache.is_empty()
             {
-                let Some(oldest) = self
-                    .glyph_cache
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.as_ref().map_or(0, |g| g.used))
-                    .map(|(k, _)| k.clone())
-                else {
+                let Some((used, oldest)) = self.glyph_order.pop_front() else {
                     break;
                 };
-                if let Some(Some(removed)) = self.glyph_cache.remove(&oldest) {
-                    self.glyph_bytes -= removed.glyph.coverage.len();
+                if !self
+                    .glyph_cache
+                    .get(&oldest)
+                    .is_some_and(|entry| entry.used == used)
+                {
+                    continue;
+                }
+                if let Some(removed) = self.glyph_cache.remove(&oldest)
+                    && let Some(glyph) = removed.glyph
+                {
+                    self.glyph_bytes -= glyph.coverage.len();
                 }
             }
             self.glyph_tick += 1;
             self.glyph_bytes += cost;
-            let stored = decoded.as_ref().map(|glyph| CachedGlyph {
-                used: self.glyph_tick,
-                glyph: glyph.clone(),
-            });
-            self.glyph_cache.insert(key, stored);
+            self.glyph_order.push_back((self.glyph_tick, key.clone()));
+            self.glyph_cache.insert(
+                key,
+                CachedGlyph {
+                    used: self.glyph_tick,
+                    glyph: decoded.clone(),
+                },
+            );
+            self.compact_glyph_order();
         }
         decoded
     }

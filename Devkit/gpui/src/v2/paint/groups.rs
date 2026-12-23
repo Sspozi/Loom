@@ -61,11 +61,18 @@ fn path_bounds(item: &Record) -> Rect {
     bounds.dilate(Px(margin))
 }
 
-fn measure(items: &[Record], range: Range<usize>, m: Transform) -> Rect {
+fn measure(items: Records<'_>, range: Range<usize>, m: Transform) -> Rect {
     let mut total = Rect::default();
     let mut i = range.start;
     while i < range.end {
-        let item = &items[i];
+        if let Records::List(list) = items
+            && let Some([x, y, w, h]) = list.leaf_rect(i)
+        {
+            total = total.join(&map(rect(x, y, w, h), m));
+            i += 1;
+            continue;
+        }
+        let item = &items.at(i);
         let p = item.p;
         let children = i + 1..item.end;
         let area = match item.op {
@@ -114,10 +121,31 @@ mod tests {
         }
         let mut items = [Record::leaf(70, &shadow), Record::leaf(3, &quad), Record::leaf(71, &[])];
         (items[0].end, items[1].end, items[2].end) = (2, 1, 2);
-        let quarter = measure(&items, 0..3, Transform::from_row(0., 1., -1., 0., 0., 0.));
+        let quarter = measure(Records::Slice(&items), 0..3, Transform::from_row(0., 1., -1., 0., 0., 0.));
         assert!(quarter.bottom().0 >= 116., "{quarter:?}");
-        let half = measure(&items, 0..3, Transform::from_scale(-1., -1.));
+        let half = measure(Records::Slice(&items), 0..3, Transform::from_scale(-1., -1.));
         assert!(half.left().0 <= -116., "{half:?}");
+    }
+
+    #[test]
+    fn measuring_list_rectangles_keeps_shadow_and_transform_bounds() {
+        let mut list = List::default();
+        let mut quad = [0u8; 72];
+        for (index, value) in [2.5f32, 3., 40., 20.].iter().enumerate() {
+            let start = 8 + index * 4;
+            quad[start..start + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        list.push(3, &quad, None, None, None, None).unwrap();
+        quad[52..56].copy_from_slice(&30f32.to_le_bytes());
+        quad[68] = 255;
+        list.push(3, &quad, None, None, None, None).unwrap();
+        list.link(size(DevicePixels(100), DevicePixels(100)), 1.).unwrap();
+
+        let inline = [list.record(0), list.record(1)];
+        for m in [Transform::identity(), Transform::from_row(0., 1., -1., 0., 0., 0.)] {
+            let expected = measure(Records::Slice(&inline), 0..2, m);
+            assert_eq!(measure(Records::List(&list), 0..2, m), expected);
+        }
     }
 
     #[test]
@@ -132,7 +160,7 @@ mod tests {
             ..Record::leaf(3, &p)
         }];
         items[0].end = 0;
-        let (quad, curve) = panel(&items, 0..1).unwrap();
+        let (quad, curve) = panel(Records::Slice(&items), 0..1).unwrap();
         assert_eq!(curve, CornerCurve::Continuous);
         assert_eq!(&quad[..32], &p[..32]);
         assert_eq!(&quad[32..36], &[255, 255, 255, 255]);
@@ -140,7 +168,7 @@ mod tests {
 
         p[32] = 128;
         let translucent = [Record::leaf(3, &p)];
-        assert!(panel(&translucent, 0..1).is_none());
+        assert!(panel(Records::Slice(&translucent), 0..1).is_none());
     }
 }
 
@@ -176,11 +204,11 @@ fn outline<'a>(item: &Record<'a>) -> Option<&'a [u8]> {
     }
 }
 
-fn panel(items: &[Record], range: Range<usize>) -> Option<([u8; 64], CornerCurve)> {
-    let first = &items[range.start];
+fn panel(items: Records<'_>, range: Range<usize>) -> Option<([u8; 64], CornerCurve)> {
+    let first = &items.at(range.start);
     let shape = outline(first)?;
     let base = if first.op == 7 {
-        items[..first.end].get(range.start + 1)?
+        &(range.start + 1 < first.end).then(|| items.at(range.start + 1))?
     } else {
         first
     };
@@ -195,10 +223,11 @@ fn panel(items: &[Record], range: Range<usize>) -> Option<([u8; 64], CornerCurve
     }
     let mut i = range.start;
     while i < range.end {
-        if outline(&items[i])? != shape || items[i].curve != first.curve {
+        let item = items.at(i);
+        if outline(&item)? != shape || item.curve != first.curve {
             return None;
         }
-        i = items[i].end + 1;
+        i = item.end + 1;
     }
     let mut quad = [0u8; 64];
     quad[..32].copy_from_slice(shape);
@@ -253,7 +282,7 @@ impl Painter<'_, '_> {
     }
 
     fn isolate(&mut self, scene: &mut Scene, state: State, i: usize) -> Result<()> {
-        let item = &self.items[i];
+        let item = &self.items.at(i);
         let mut children = i + 1..item.end;
         let mut m = state.matrix;
         let mut projection = Transform::identity();
@@ -286,14 +315,14 @@ impl Painter<'_, '_> {
         if item.op == 11 {
             cache::write_source_key(
                 &mut self.cache.lookup_key,
-                &self.items[children.clone()],
+                self.items.iter(children.clone()),
                 m.sx,
                 source,
             );
         } else {
             cache::write_key(
                 &mut self.cache.lookup_key,
-                &self.items[i..=item.end],
+                self.items.iter(i..item.end + 1),
                 &[
                     m.sx,
                     m.sy,
@@ -370,13 +399,15 @@ impl Painter<'_, '_> {
                 if masked {
                     mask_offset = [(sw + 2 * GUTTER) as f32 / width, 0.];
                 }
-                let texture = self.cache.pages[page].texture.clone();
+                let texture = self.cache.pages[page]
+                    .texture
+                    .clone()
+                    .context("missing scratch texture")?;
                 (texture.clone(), masked.then_some(texture), uv)
         } else {
             let owned_key = (self.immediate == 0).then(|| self.cache.lookup_key.clone());
             let area = source.dilate(Px(g));
-            let reads_below = self.items[i + 1..item.end]
-                .iter()
+            let reads_below = self.items.iter(i + 1..item.end)
                 .any(|child| matches!(child.op, 69 | 72));
             let target = if stable || reads_below || item.op == 11 {
                 padded
@@ -422,7 +453,7 @@ impl Painter<'_, '_> {
         uv: [f32; 4],
         mask_offset: [f32; 2],
     ) -> Result<()> {
-        let item = &self.items[i];
+        let item = &self.items.at(i);
         let (l, t, r, b) = (
             source.left().0,
             source.top().0,
@@ -458,19 +489,19 @@ impl Painter<'_, '_> {
 
     /// The index of the only path in a shadow, and its transform.
     fn only_path(&self, i: usize, mut m: Transform) -> Option<(usize, Transform)> {
-        let (mut index, mut end) = (i + 1, self.items[i].end);
-        while let Some(item) = self.items[..end].get(index)
+        let (mut index, mut end) = (i + 1, self.items.at(i).end);
+        while let Some(item) = (index < end).then(|| self.items.at(index))
             && item.op == 11
             && item.end + 1 == end
         {
             m = m.pre_concat(transform(item.p));
             (index, end) = (index + 1, item.end);
         }
-        (index + 1 == end && self.items[index].path.is_some()).then_some((index, m))
+        (index + 1 == end && self.items.at(index).path.is_some()).then_some((index, m))
     }
 
     fn shadow(&mut self, scene: &mut Scene, state: State, i: usize) -> Result<()> {
-        let item = &self.items[i];
+        let item = &self.items.at(i);
         let [dx, dy, blur] = floats(item.p, 0);
         let color = word(item.p, 12);
         let m = state.matrix;
@@ -488,9 +519,10 @@ impl Painter<'_, '_> {
             .then(|| self.only_path(i, local))
             .flatten();
         let outline = alone.map(|(index, m)| {
-            self.cache.outline(&items[index], m, reach, || slice::Outline {
+            let path = items.at(index);
+            self.cache.outline(&path, m, reach, || slice::Outline {
                 bounds: measure(items, index..index + 1, m),
-                slices: slice::slices(&items[index], m, reach),
+                slices: slice::slices(&path, m, reach),
             })
         });
         let bounds = match &outline {
@@ -535,12 +567,12 @@ impl Painter<'_, '_> {
                 cache::write_slices_key(&mut self.cache.lookup_key, &slices.key, sigma, raster);
             }
             (None, Some(quad)) => {
-                cache::write_shadow_key(&mut self.cache.lookup_key, &quad[..], drawn, sigma, source);
+                cache::write_shadow_key(&mut self.cache.lookup_key, quad.iter().copied(), drawn, sigma, source);
             }
             (None, None) => {
                 cache::write_shadow_key(
                     &mut self.cache.lookup_key,
-                    &self.items[i + 1..item.end],
+                    self.items.iter(i + 1..item.end),
                     drawn,
                     sigma,
                     source,
@@ -565,11 +597,11 @@ impl Painter<'_, '_> {
                         commands = Rc::from(slices.path.as_slice());
                         path = [Record {
                             path: Some(&commands),
-                            ..Record::leaf(6, self.items[index].p)
+                            ..Record::leaf(6, self.items.at(index).p)
                         }];
-                        (&path[..], 0..1, slices.matrix)
+                        (Records::Slice(&path), 0..1, slices.matrix)
                     }
-                    (None, Some(quad)) => (&quad[..], 0..1, local),
+                    (None, Some(quad)) => (Records::Slice(quad), 0..1, local),
                     (None, None) => (self.items, i + 1..item.end, local),
                 };
                 let sharp = Painter {
@@ -621,19 +653,22 @@ impl Painter<'_, '_> {
     pub(super) fn flush(&mut self) -> Result<()> {
         self.cache.pages.sort_by_key(|page| std::cmp::Reverse(page.level));
         for page in &mut self.cache.pages {
-            page.scene.finish();
-            self.renderer.encode_offscreen(&page.scene, &page.texture)?;
+            if page.written {
+                let texture = page.texture.as_ref().context("missing scratch target")?;
+                page.scene.finish();
+                self.renderer.encode_offscreen(&page.scene, texture)?;
+            }
         }
         Ok(())
     }
 
     pub(super) fn group(&mut self, scene: &mut Scene, mut state: State, i: usize) -> Result<()> {
-        let item = &self.items[i];
+        let item = &self.items.at(i);
         let children = i + 1..item.end;
         if children.is_empty() {
             return Ok(());
         }
-        let single = &self.items[i + 1];
+        let single = &self.items.at(i + 1);
         let simple = children.len() == 1
             && match single.op {
                 3 => word(single.p, 60) & 255 == 0,

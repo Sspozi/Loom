@@ -540,4 +540,40 @@ final class PressTests: XCTestCase {
         }
         XCTAssertEqual(events, ["tap", "double 30 40", "tap"])
     }
+
+    func testADoubleClickInAControlIsNotADoubleTapOfTheViewAroundIt() throws {
+        let document = try LoomCompiler.compile("""
+        state name = "Alice"
+        state tab = 0
+        state size = 0
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 40).onTap { emit("tap") }
+            TextField("Name", text: $name).frame(width: 200, height: 40)
+            Segments(titles: ["One", "Two"], binding: $tab).frame(width: 200, height: 40)
+            StepSlider(value: size, steps: ["S", "M", "L"]).padding(h: 14, v: 12).frame(width: 200, height: 70).onChange { size = newValue; emit("size", newValue) }
+        }
+        .onDoubleTap { emit("double", x, y) }
+        """)
+        let size = CGSize(width: 200, height: 190)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(([name] + args.map(\.text)).joined(separator: " "))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        func doubleClick(_ y: CGFloat) -> [String] {
+            events = []
+            let point = CGPoint(x: 100, y: y)
+            for clicks in 1...2 {
+                screen.down(point, button: 0, clicks: clicks, modifiers: 0)
+                screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+            }
+            return events
+        }
+        XCTAssertEqual(doubleClick(20), ["tap", "double 100 20", "tap"])
+        XCTAssertEqual(doubleClick(60), [])
+        XCTAssertEqual(doubleClick(100), [])
+        XCTAssertEqual(doubleClick(167), ["size 1"])
+    }
 }

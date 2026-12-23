@@ -287,10 +287,29 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Records<'a> {
+    List(&'a List),
+    Slice(&'a [Record<'a>]),
+}
+
+impl<'a> Records<'a> {
+    fn at(self, index: usize) -> Record<'a> {
+        match self {
+            Self::List(list) => list.record(index),
+            Self::Slice(items) => items[index],
+        }
+    }
+
+    fn iter(self, range: Range<usize>) -> impl Iterator<Item = Record<'a>> {
+        range.map(move |index| self.at(index))
+    }
+}
+
 struct Painter<'a, 'b> {
     renderer: &'a mut MetalRenderer,
     cache: &'a mut Cache,
-    items: &'a [Record<'b>],
+    items: Records<'b>,
     // Above zero while drawing into a target that renders immediately, whose
     // nested groups must not use scratch pages that render after it.
     immediate: u32,
@@ -306,7 +325,7 @@ impl Painter<'_, '_> {
         }
         let mut i = range.start;
         while i < range.end {
-            let item = &self.items[i];
+            let item = &self.items.at(i);
             match item.op {
                 3 => state.paint_quad(scene, item),
                 4 => {
@@ -389,7 +408,7 @@ pub(super) fn paint(
     cache: &mut Cache,
     viewport: Size<DevicePixels>,
     scale: f32,
-    items: &[Record],
+    list: &List,
 ) -> Result<()> {
     let state = State {
         matrix: Transform::from_scale(scale, scale),
@@ -400,11 +419,11 @@ pub(super) fn paint(
     let mut painter = Painter {
         renderer,
         cache,
-        items,
+        items: Records::List(list),
         immediate: 0,
         level: 0,
     };
-    painter.draw(scene, state, 0..items.len())?;
+    painter.draw(scene, state, 0..list.items.len())?;
     painter.flush()?;
     cache.finish();
     Ok(())

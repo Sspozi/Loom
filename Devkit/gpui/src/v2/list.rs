@@ -370,20 +370,27 @@ impl List {
         Ok(())
     }
 
-    pub fn records(&self) -> Vec<Record<'_>> {
-        self.items
-            .iter()
-            .map(|item| Record {
-                op: item.op,
-                p: &self.bytes[item.at + 8..item.at + item.len - 4 * item.curve.is_some() as usize],
-                curve: item.curve.unwrap_or_default(),
-                end: item.end,
-                split: item.split,
-                image: item.image.as_ref(),
-                path: item.path.as_ref(),
-                text: item.text.as_ref(),
-            })
-            .collect()
+    pub fn leaf_rect(&self, index: usize) -> Option<Area> {
+        let item = &self.items[index];
+        match item.op {
+            6 => None,
+            3 if word(self.payload(index), 60) & 255 != 0 => None,
+            _ => item.local,
+        }
+    }
+
+    pub fn record(&self, index: usize) -> Record<'_> {
+        let item = &self.items[index];
+        Record {
+            op: item.op,
+            p: &self.bytes[item.at + 8..item.at + item.len - 4 * item.curve.is_some() as usize],
+            curve: item.curve.unwrap_or_default(),
+            end: item.end,
+            split: item.split,
+            image: item.image.as_ref(),
+            path: item.path.as_ref(),
+            text: item.text.as_ref(),
+        }
     }
 }
 
@@ -401,6 +408,31 @@ mod tests {
             out.extend_from_slice(&word.to_le_bytes());
         }
         out
+    }
+
+    #[test]
+    fn record_borrows_kept_payload_and_resources_without_the_curve_word() {
+        let mut original = List::default();
+        let commands: Rc<[u8]> = Rc::from([1, 2, 3, 4]);
+        let glyphs: Rc<[Glyph]> = Rc::from([]);
+        let mut words = [0; 17];
+        words[16] = 1;
+        original.push(3, &raw(3, &words), Some(CornerCurve::Continuous), None, None, None).unwrap();
+        original.push(6, &raw(6, &[0; 12]), None, None, Some(commands.clone()), None).unwrap();
+        original.push(21, &raw(21, &[0; 8]), None, None, None, Some(glyphs.clone())).unwrap();
+        let mut kept = List::default();
+        kept.push(9, &raw(9, &[1f32.to_bits()]), None, None, None, None).unwrap();
+        kept.keep(&original, 0, 3).unwrap();
+        kept.push(10, &raw(10, &[]), None, None, None, None).unwrap();
+        kept.link(size(DevicePixels(64), DevicePixels(64)), 1.).unwrap();
+
+        let record = kept.record(1);
+        assert_eq!(kept.record(0).end, 4);
+        assert_eq!(record.op, 3);
+        assert_eq!(record.curve, CornerCurve::Continuous);
+        assert!(std::ptr::eq(record.p, &kept.payload(1)[..64]));
+        assert!(Rc::ptr_eq(kept.record(2).path.unwrap(), &commands));
+        assert!(Rc::ptr_eq(kept.record(3).text.unwrap(), &glyphs));
     }
 
     #[test]

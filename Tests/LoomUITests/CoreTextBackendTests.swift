@@ -31,6 +31,31 @@ final class CoreTextBackendTests: XCTestCase {
         XCTAssertEqual(CTTypesetterSuggestLineBreak(CTFramesetterGetTypesetter(label.framesetter), 0, 200), 4)
     }
 
+    func testSpacersReserveTheirOwnExtent() throws {
+        typealias Label = LoomCoreTextBackend.Label
+        func spaced(_ spacers: [Label.Spacer?]) -> Label {
+            Label(spans: spacers.enumerated().map { index, spacer in
+                var span = Label.Span(" ", font: .systemFont(ofSize: 13))
+                span.spacer = spacer
+                span.identity = index
+                return span
+            }, color: nil)
+        }
+        let first = Label.Spacer(width: 21.5, ascent: 30, descent: 4), second = Label.Spacer(width: 48, ascent: 10, descent: 40)
+        func measure(_ label: Label) -> (width: Double, ascent: CGFloat, descent: CGFloat) {
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            return (CTLineGetTypographicBounds(label.line, &ascent, &descent, nil), ascent, descent)
+        }
+        let label = spaced([first, second, first]), extent = measure(label)
+        XCTAssertEqual(extent.width, 91, accuracy: 0.001)
+        XCTAssertEqual(extent.ascent, 30, accuracy: 0.001)
+        XCTAssertEqual(extent.descent, 40, accuracy: 0.001)
+        XCTAssertEqual(CTLineGetOffsetForStringIndex(label.line, 1, nil), 21.5, accuracy: 0.001)
+        XCTAssertEqual(CTLineGetOffsetForStringIndex(label.line, 2, nil), 69.5, accuracy: 0.001)
+        XCTAssertLessThan(measure(spaced([nil])).ascent, 30)
+        XCTAssertEqual(measure(spaced([.init(width: 0, ascent: 0, descent: 0)])).width, 0, accuracy: 0.001)
+    }
+
     func testStreamedTailKeepsEveryLineOfAFreshLayout() throws {
         func glyphs(_ box: TextBox) -> [[String]] {
             box.lines.map { line in

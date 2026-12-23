@@ -47,16 +47,25 @@ struct HostFileTypes {
     private var insensitive = Index()
 
     init(databases: [String]) {
+        var overriddenTypes = Set<Substring>()
         for (order, database) in databases.enumerated() {
             guard let text = try? String(contentsOfFile: database + "/mime/globs2", encoding: .utf8) else { continue }
+            var overrides = Set<Substring>()
             var previousSensitive: ArraySlice<Substring>?
             for line in text.split(separator: "\n") where !line.hasPrefix("#") {
                 let fields = line.split(separator: ":", omittingEmptySubsequences: false)
                 let caseSensitive = fields.count > 3 && fields[3].split(separator: ",").contains("cs")
                 let unflaggedTwin = fields.count == 3 && fields.prefix(3) == previousSensitive
                 previousSensitive = caseSensitive ? fields.prefix(3) : nil
-                if fields.count >= 3, !unflaggedTwin { add(fields, database: order, caseSensitive: caseSensitive) }
+                guard fields.count >= 3, !unflaggedTwin else { continue }
+                let type = fields[1]
+                if fields[2] == "__NOGLOBS__" {
+                    overrides.insert(type)
+                } else if !overriddenTypes.contains(type) {
+                    add(fields, database: order, caseSensitive: caseSensitive)
+                }
             }
+            overriddenTypes.formUnion(overrides)
         }
     }
 
@@ -67,7 +76,7 @@ struct HostFileTypes {
     }
 
     private mutating func add(_ fields: [Substring], database: Int, caseSensitive: Bool) {
-        guard let weight = Int(fields[0]), !fields[2].isEmpty, fields[2] != "__NOGLOBS__" else { return }
+        guard let weight = Int(fields[0]), !fields[2].isEmpty else { return }
         let glob = String(fields[2])
         let rule = Rule(weight: weight, length: glob.count, type: String(fields[1]), database: database)
         if caseSensitive {

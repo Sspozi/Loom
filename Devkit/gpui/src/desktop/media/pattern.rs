@@ -3,7 +3,7 @@ use super::super::{
     glass::loom_glass_supported,
     stage::{self, corners, rect},
 };
-use super::{Job, Media, Pixmap, PixmapData, STORE, submit};
+use super::{Job, Media, Pixmap, STORE, submit, swap_red_blue};
 use gpui::{EffectContents, EffectFormat, EffectImage, EffectTexture};
 use safer_ffi::prelude::*;
 use std::rc::Rc;
@@ -21,11 +21,7 @@ fn upload(pixels: &Pixmap) -> Option<Rc<EffectImage>> {
     if pixels.width.max(pixels.height) > MAX_SIDE {
         return None;
     }
-    let bytes = match &pixels.data {
-        PixmapData::Rgba(bytes) => bytes.clone(),
-        PixmapData::Bgra(bytes) => super::swap_red_blue(bytes),
-        PixmapData::Shared(image) => super::swap_red_blue(image.as_bytes(0)?),
-    };
+    let bytes = swap_red_blue(pixels.bytes());
     let texture = EffectTexture { size: [pixels.width, pixels.height], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
     Some(Rc::new(EffectImage { texture, contents: EffectContents::Pixels(bytes) }))
 }
@@ -111,32 +107,23 @@ mod tests {
 
     #[test]
     fn a_bgra_picture_uploads_rgba_without_rounding_or_reordering_alpha() {
-        let data = PixmapData::Bgra(vec![13, 30, 60, 137, 0, 0, 0, 0, 81, 72, 10, 255]);
-        let mut pixels = Pixmap { width: 3, height: 1, data };
-        let expected = [60, 30, 13, 137, 0, 0, 0, 0, 10, 72, 81, 255];
-        assert_eq!(bytes(&upload(&pixels).unwrap()), expected);
-        pixels.neutral().unwrap();
-        assert_eq!(bytes(&upload(&pixels).unwrap()), expected);
+        let pixels = Pixmap::from_bgra(3, 1, vec![13, 30, 60, 137, 0, 0, 0, 0, 81, 72, 10, 255]).unwrap();
+        assert_eq!(bytes(&upload(&pixels).unwrap()), [60, 30, 13, 137, 0, 0, 0, 0, 10, 72, 81, 255]);
     }
 
     #[test]
-    fn both_kinds_of_pixels_upload_the_same_texture() {
+    fn a_texture_has_the_channels_of_the_decoded_pixels() {
         let _guard = exclusive();
         let source = vec![100, 50, 0, 128, 0, 0, 0, 0, 10, 20, 30, 255, 0, 0, 0, 255];
-        let mut shared = Pixmap::from_rgba(2, 2, source.clone());
-        shared.neutral().unwrap();
-        let uploaded = upload(&shared).unwrap();
+        let uploaded = upload(&Pixmap::from_rgba(2, 2, source.clone()).unwrap()).unwrap();
         assert_eq!(uploaded.texture.size, [2, 2]);
-        for (found, expected) in bytes(&uploaded).iter().zip(&source) {
-            assert!(found.abs_diff(*expected) <= 1, "{:?}", bytes(&uploaded));
-        }
-        assert_eq!(bytes(&upload(&Pixmap::from_rgba(2, 2, source.clone())).unwrap()), source);
+        assert_eq!(bytes(&uploaded), source);
     }
 
     #[test]
     fn a_texture_is_kept_while_it_is_painted_and_replaced_with_its_frame() {
         let _guard = exclusive();
-        let mut media = Media { pixels: Some(Pixmap::from_rgba(1, 1, vec![0, 0, 0, 255])), ..Media::default() };
+        let mut media = Media { pixels: Pixmap::from_rgba(1, 1, vec![0, 0, 0, 255]), ..Media::default() };
         let first = media.texture().unwrap();
         media.retire_texture();
         assert!(Rc::ptr_eq(&first, &media.texture().unwrap()));

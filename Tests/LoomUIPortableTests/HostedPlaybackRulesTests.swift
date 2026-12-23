@@ -86,13 +86,13 @@ final class HostedPlaybackRulesTests: XCTestCase {
         for x in stride(from: CGFloat(-60), through: 420, by: 30) {
             for y in stride(from: CGFloat(-90), through: 360, by: 30) {
                 let rect = cell(x, y)
-                let inside = rect.intersects(visible)
+                let inside = FlatLevels.overlaps(rect, visible)
                 var range = LoomHostedRange()
                 range.limit(rect, inside: inside, of: visible, origin: start)
                 XCTAssertTrue(range.contains(start) || !inside)
                 for dx in stride(from: CGFloat(-450), through: 450, by: 75) {
                     for dy in stride(from: CGFloat(-350), through: 350, by: 35) where range.contains(CGPoint(x: start.x + dx, y: start.y + dy)) {
-                        XCTAssertEqual(rect.offsetBy(dx: dx, dy: dy).intersects(visible), inside, "\(rect) moved by \(dx), \(dy)")
+                        XCTAssertEqual(FlatLevels.overlaps(rect.offsetBy(dx: dx, dy: dy), visible), inside, "\(rect) moved by \(dx), \(dy)")
                     }
                 }
             }

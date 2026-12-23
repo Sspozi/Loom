@@ -115,6 +115,10 @@ fn with_tight<T>(
     }
     TIGHT.with_borrow_mut(|tight| {
         tight.clear();
+        let bytes = x.len() * 4 * y.len();
+        if bytes > TIGHT_KEPT {
+            tight.reserve_exact(bytes);
+        }
         for row in bgra.chunks_exact(stride).take(y.end).skip(y.start) {
             tight.extend_from_slice(&row[x.start * 4..x.end * 4]);
         }
@@ -338,6 +342,7 @@ impl Resources {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Record<'a> {
     pub op: u32,
     pub p: &'a [u8],
@@ -571,4 +576,22 @@ pub(super) fn read(
         next.push(op, raw, curve, image, path, text)?;
     }
     Ok(runs)
+}
+
+#[test]
+fn large_cropped_upload_skips_padding_and_releases_scratch() {
+    let stride = 2432;
+    let x = 3..600;
+    let y = 2..599;
+    let source: Vec<u8> = (0..stride * 601).map(|n| (n % 251) as u8).collect();
+    let row_bytes = x.len() * 4;
+    assert!(row_bytes * y.len() > TIGHT_KEPT);
+    with_tight(&source, stride, x.clone(), y.clone(), |bytes| {
+        assert_eq!(bytes.len(), row_bytes * y.len());
+        for (row, index) in bytes.chunks_exact(row_bytes).zip(y) {
+            let start = index * stride + x.start * 4;
+            assert_eq!(row, &source[start..start + row_bytes]);
+        }
+    });
+    assert_eq!(TIGHT.with_borrow(Vec::capacity), 0);
 }

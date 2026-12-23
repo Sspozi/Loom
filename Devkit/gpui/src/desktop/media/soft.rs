@@ -2,7 +2,7 @@ use super::super::{
     blur::{self, blur},
     stage::{self, corners, rect},
 };
-use super::{Decoded, Draw, Job, Media, Pixmap, PixmapData, STORE, frame, playback_tick, prepare, submit};
+use super::{Decoded, Draw, Job, Media, Pixmap, STORE, frame, playback_tick, prepare, submit};
 use gpui::RenderImage;
 use safer_ffi::prelude::*;
 use std::sync::Arc;
@@ -22,10 +22,10 @@ struct SoftImage {
 
 impl Media {
     fn awaits_reduced(&mut self, generation: u64, id: u32) -> bool {
-        let Some(pixels) = self.pixels.as_mut().filter(|p| self.reduced.is_none() && p.width.max(p.height) > blur::SOURCE_SIDE) else { return false };
-        if !self.reducing && let Some(image) = pixels.neutral() {
+        let Some(pixels) = self.pixels.as_ref().filter(|p| self.reduced.is_none() && p.width.max(p.height) > blur::SOURCE_SIDE) else { return false };
+        if !self.reducing {
             self.reducing = true;
-            submit(Job::Reduce(generation, id, self.tick, image, (pixels.width, pixels.height)));
+            submit(Job::Reduce(generation, id, self.tick, Arc::clone(&pixels.image), (pixels.width, pixels.height)));
         }
         true
     }
@@ -35,18 +35,8 @@ impl Media {
             Some(index) => index,
             None => {
                 let pixels = self.reduced.as_ref().or(self.pixels.as_ref())?;
-                let (source, swapped) = match &pixels.data {
-                    PixmapData::Rgba(bytes) => (bytes.as_slice(), false),
-                    PixmapData::Bgra(bytes) => (bytes.as_slice(), true),
-                    PixmapData::Shared(image) => (image.as_bytes(0)?, true),
-                };
-                let mut made = blur(source.as_chunks::<4>().0, (pixels.width, pixels.height), true, shape)?;
-                if swapped {
-                    for pixel in made.pixels.as_chunks_mut::<4>().0 {
-                        pixel.swap(0, 2);
-                    }
-                }
-                let pixels = Pixmap::from_rgba(made.width, made.height, made.pixels);
+                let made = blur(pixels.bytes().as_chunks::<4>().0, (pixels.width, pixels.height), true, shape)?;
+                let pixels = Pixmap::from_bgra(made.width, made.height, made.pixels)?;
                 self.soft.push(Soft { shape, tick: self.tick, pixels, images: Vec::new() });
                 self.soft.len() - 1
             }
@@ -56,7 +46,7 @@ impl Media {
             known.used = true;
             return Some(known.image.clone());
         }
-        let image = prepare(&mut soft.pixels, look.0, look.1)?;
+        let image = prepare(&soft.pixels, look.0, look.1)?;
         soft.images.push(SoftImage { look, image: image.clone(), used: true });
         Some(image)
     }
@@ -84,22 +74,14 @@ impl Media {
 
 pub(super) fn decoded(media: u64, seconds: f64, softens: bool) -> Option<Decoded> {
     let pixels = frame(media, seconds)?;
-    let reduced = match &pixels.data {
-        PixmapData::Rgba(bytes) if softens && pixels.width.max(pixels.height) > blur::SOURCE_SIDE => {
-            let (width, height, small) = blur::reduce(bytes.as_chunks::<4>().0, (pixels.width, pixels.height), true);
-            Some(Pixmap::from_rgba(width, height, small))
-        }
-        _ => None,
-    };
+    let size = (pixels.width, pixels.height);
+    let reduced = if softens && size.0.max(size.1) > blur::SOURCE_SIDE { reduced(&pixels.image, size) } else { None };
     Some(Decoded { pixels, reduced })
 }
 
 pub(super) fn reduced(image: &RenderImage, size: (u32, u32)) -> Option<Pixmap> {
-    let (width, height, mut small) = blur::reduce(image.as_bytes(0)?.as_chunks::<4>().0, size, true);
-    for pixel in small.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    Some(Pixmap::from_rgba(width, height, small))
+    let (width, height, small) = blur::reduce(image.as_bytes(0)?.as_chunks::<4>().0, size, true);
+    Pixmap::from_bgra(width, height, small)
 }
 
 #[ffi_export]
@@ -155,12 +137,8 @@ mod tests {
     use super::*;
     use loom_media::{loom_media_close, loom_media_open_path};
 
-    fn soften_one(pixels: Vec<u8>, shared: bool) -> Vec<u8> {
-        let mut pixels = Pixmap::from_rgba(1, 1, pixels);
-        if shared {
-            pixels.neutral().unwrap();
-        }
-        let mut media = Media { pixels: Some(pixels), ..Media::default() };
+    fn soften_one(pixels: Vec<u8>) -> Vec<u8> {
+        let mut media = Media { pixels: Pixmap::from_rgba(1, 1, pixels), ..Media::default() };
         let shape = blur::Shape::new([100., 100.], [0., 0., 100., 100.], 10.).unwrap();
         let image = media.soften(shape, (0, 255)).unwrap();
         let middle = image.as_bytes(0).unwrap().len() / 8 + image.size(0).width.0 as usize / 2;
@@ -169,31 +147,28 @@ mod tests {
 
     #[test]
     fn blurring_bgra_before_paint_matches_rgba() {
-        let softened = |data| {
-            let pixels = Pixmap { width: 2, height: 1, data };
-            let mut media = Media { pixels: Some(pixels), ..Media::default() };
+        let softened = |pixels| {
+            let mut media = Media { pixels, ..Media::default() };
             let shape = blur::Shape::new([64., 32.], [0., 0., 64., 32.], 5.).unwrap();
             media.soften(shape, (0, 255)).unwrap()
         };
-        let actual = softened(PixmapData::Bgra(vec![11, 42, 77, 123, 4, 5, 6, 255]));
-        let expected = softened(PixmapData::Rgba(vec![77, 42, 11, 123, 6, 5, 4, 255]));
+        let actual = softened(Pixmap::from_bgra(2, 1, vec![11, 42, 77, 123, 4, 5, 6, 255]));
+        let expected = softened(Pixmap::from_rgba(2, 1, vec![77, 42, 11, 123, 6, 5, 4, 255]));
         assert_eq!(actual.as_bytes(0), expected.as_bytes(0));
     }
 
     #[test]
-    fn a_blur_keeps_channels_and_alpha_from_both_kinds_of_pixels() {
-        for shared in [false, true] {
-            assert_eq!(soften_one(vec![200, 100, 50, 255], shared), [50, 100, 200, 255]);
-            let faded = soften_one(vec![100, 50, 25, 128], shared);
-            for (found, expected) in faded.iter().zip([25_u8, 50, 100, 128]) {
-                assert!(found.abs_diff(expected) <= 2, "{faded:?}");
-            }
+    fn a_blur_keeps_channels_and_alpha() {
+        assert_eq!(soften_one(vec![200, 100, 50, 255]), [50, 100, 200, 255]);
+        let faded = soften_one(vec![100, 50, 25, 128]);
+        for (found, expected) in faded.iter().zip([25_u8, 50, 100, 128]) {
+            assert!(found.abs_diff(expected) <= 2, "{faded:?}");
         }
     }
 
     #[test]
     fn blurred_copies_are_reused_and_dropped_when_unused() {
-        let mut media = Media { pixels: Some(Pixmap::from_rgba(1, 1, vec![200, 100, 50, 255])), ..Media::default() };
+        let mut media = Media { pixels: Pixmap::from_rgba(1, 1, vec![200, 100, 50, 255]), ..Media::default() };
         let shape = |sigma| blur::Shape::new([100., 100.], [0., 0., 100., 100.], sigma).unwrap();
         let mut retired = Vec::new();
         let (large, small) = (media.soften(shape(10.), (0, 255)).unwrap(), media.soften(shape(5.), (0, 255)).unwrap());
@@ -227,8 +202,8 @@ mod tests {
         let small = decoded(handle, 0., true).unwrap().reduced.unwrap();
         loom_media_close(handle);
         assert_eq!((small.width, small.height), (512, 29));
-        let PixmapData::Rgba(pixels) = &small.data else { panic!("reduced pixels") };
-        assert_eq!((&pixels[..4], &pixels[511 * 4..512 * 4]), (&[200, 100, 50, 255][..], &[0, 0, 80, 255][..]));
+        let pixels = small.bytes();
+        assert_eq!((&pixels[..4], &pixels[511 * 4..512 * 4]), (&[50, 100, 200, 255][..], &[80, 0, 0, 255][..]));
 
         let id = open_path(&path.to_string_lossy());
         let sharp = || loom_image_paint(id, 0., 0., 0., 70., 4., 0., 0., 70., 4., 0., 0., 0., 0., 0, 1.);
@@ -241,8 +216,7 @@ mod tests {
         STORE.with_borrow(|s| {
             let media = &s.items[0];
             assert_eq!((media.soft.len(), media.tick, media.reducing), (1, tick, false));
-            let Some(PixmapData::Rgba(found)) = media.reduced.as_ref().map(|r| &r.data) else { panic!("reduced pixels") };
-            assert_eq!(found, pixels);
+            assert_eq!(media.reduced.as_ref().unwrap().bytes(), pixels);
         });
         reset();
         stage::reset();
@@ -251,7 +225,7 @@ mod tests {
 
     #[test]
     fn retire_soft_preserves_order_and_capacity_without_reallocating() {
-        let mut media = Media { pixels: Some(Pixmap::from_rgba(1, 1, vec![200, 100, 50, 255])), ..Media::default() };
+        let mut media = Media { pixels: Pixmap::from_rgba(1, 1, vec![200, 100, 50, 255]), ..Media::default() };
         let shape = blur::Shape::new([100., 100.], [0., 0., 100., 100.], 10.).unwrap();
         let mut retired = Vec::new();
         let a = media.soften(shape, (0, 100)).unwrap();

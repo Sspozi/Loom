@@ -59,6 +59,29 @@ final class FilesTests: XCTestCase {
         for name in ["file", "file.unknown", "pdf", ""] { XCTAssertNil(types.type(forFileName: name), name) }
     }
 
+    func testFileTypesIgnoreLowerPriorityGlobsOnlyForTheOverriddenType() throws {
+        try write("50:text/x-diff:*.local", to: "user/mime/globs2")
+        try write("""
+        0:text/x-diff:__NOGLOBS__
+        50:text/x-diff:*.diff
+        0:text/x-old:__NOGLOBS__
+        """, to: "site/mime/globs2")
+        try write("""
+        50:text/x-diff:*.patch
+        50:text/x-diff:PATCH:cs
+        50:text/x-diff:patch-*
+        50:text/x-old:*.old
+        40:text/plain:*.old
+        """, to: "system/mime/globs2")
+        let types = HostFileTypes(databases: ["user", "site", "system"].map { root.path + "/" + $0 })
+        XCTAssertEqual(types.type(forFileName: "change.local"), "text/x-diff")
+        XCTAssertEqual(types.type(forFileName: "change.diff"), "text/x-diff")
+        XCTAssertNil(types.type(forFileName: "change.patch"))
+        XCTAssertNil(types.type(forFileName: "PATCH"))
+        XCTAssertNil(types.type(forFileName: "patch-1"))
+        XCTAssertEqual(types.type(forFileName: "notes.old"), "text/plain")
+    }
+
     func testFileTypesRankCaseSensitiveAndInsensitiveMatchesTogether() throws {
         try write("""
         55:text/plain:*.txt

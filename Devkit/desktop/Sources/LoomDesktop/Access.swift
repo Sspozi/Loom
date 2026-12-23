@@ -144,7 +144,7 @@ struct Access {
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
-            node.names = screen.rowMoves(e).map(\.name) + Self.names(e) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
+            node.names = screen.rowMoves(e).map(\.name) + Self.names(e).map(\.name) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
             node.link = e.singleLink(in: text)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             found.append(node)
@@ -159,16 +159,19 @@ struct Access {
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, &found) }
     }
 
-    static func names(_ e: Element) -> [String] {
+    static func names(_ e: Element) -> [(index: Int, name: String)] {
         guard e.style.onAccessibilityAction != nil, !e.style.disabled else { return [] }
         let names = e.style.accessibilityActions
-        return names.isEmpty ? [e.style.accessibilityAction] : names
+        return (names.isEmpty ? [e.style.accessibilityAction] : names).enumerated().compactMap { $1.isEmpty ? nil : ($0, $1) }
     }
 
     static func swipes(_ e: Element) -> [SwipeOption] {
-        let named = names(e)
-        return SwipeOption.all(e).filter { !$0.title.isEmpty && !named.contains($0.title) }
+        guard !e.style.disabled, let row = swipeRow(e) else { return [] }
+        let named = names(e).map(\.name)
+        return SwipeOption.all(row).filter { !$0.title.isEmpty && !named.contains($0.title) }
     }
+
+    static func swipeRow(_ e: Element) -> Element? { sequence(first: e, next: \.parent).first { $0.style.onReveal != nil } }
 
     private func allowed(_ e: Element) -> Allowed {
         let s = e.style
@@ -212,6 +215,7 @@ struct Access {
             } else if node.label.isEmpty {
                 node.label = text(of: e)
             }
+            if role.holdsState, s.accessibilityValue != .null { (node.on, node.value) = (s.accessibilityValue.isTruthy, "") }
         case .toggle:
             node.on = screen.painter.toggleChoice(e) ?? (s.value != 0)
         case .image where !s.checkmark.isEmpty:
@@ -297,10 +301,9 @@ extension Access: LoomAccessibilityReader {
         guard e.kind == .text, !e.style.markdown.isEmpty || !e.style.spans.isNull else { return nil }
         if parsed.element !== e {
             let rich = e.textRuns
-            let links = rich.rich.runs.compactMap { run in run.link.map { (range: NSRange(location: run.location, length: run.length), target: $0) } }
             let headers = rich.rich.runs.filter(\.opensHeader).compactMap { run in run.quote?.link.map { (range: NSRange(location: NSNotFound, length: 0), target: $0) } }
             parsed.element = e
-            parsed.text = (rich.string as NSString, links + headers)
+            parsed.text = (rich.string as NSString, rich.rich.links + headers)
         }
         return parsed.text
     }

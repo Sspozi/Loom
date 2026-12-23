@@ -108,7 +108,7 @@ extension Painter {
         case 0: return .loading
         case 1:
             let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id)))
-            _ = c.image(id, rect, picture: Self.placed(size, in: rect, mode: "fit"), Radii(), time: elapsed, tint: nil)
+            _ = c.image(id, rect, picture: LoomImagePlacement.fit.rect(of: size, in: rect), Radii(), time: elapsed, tint: nil)
             return .drawn(length: loom_image_frame_count(id) > 1 ? loom_image_duration(id) : nil)
         default: return .missing
         }

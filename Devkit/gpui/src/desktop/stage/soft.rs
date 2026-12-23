@@ -307,7 +307,7 @@ impl Group {
         if seen.is_empty() {
             return;
         }
-        self.bounds = if self.parts.is_empty() { seen } else { self.bounds.union(&seen) };
+        self.bounds = if self.bounds.is_empty() { seen } else { self.bounds.union(&seen) };
         self.parts.push((clip, part));
     }
 
@@ -729,24 +729,25 @@ impl Bend<'_> {
             let y0 = sy as usize;
             let y1 = (y0 + 1).min(map.height() as usize - 1);
             let dy = sy - y0 as f32;
+            let top_row = &source[y0 * width..(y0 + 1) * width];
+            let bottom_row = &source[y1 * width..(y1 + 1) * width];
+            let mask = mask.as_ref().map(|m| &m.data()[row * width..(row + 1) * width]);
             for (column, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let x = (column as f32 + 0.5 - width as f32 / 2.) / output_x;
                 let sx = center + x * resolution / scale - 0.5;
                 if sx <= -1. || sx >= width as f32 {
                     continue;
                 }
-                let x0 = sx.floor() as i32;
+                let x0 = if sx < 0. { -1 } else { sx as i32 };
                 let dx = sx - x0 as f32;
-                let sample = |x: i32, y: usize| {
-                    if (0..width as i32).contains(&x) { source[y * width + x as usize] } else { [0; 4] }
-                };
-                let (a, b) = (sample(x0, y0), sample(x0 + 1, y0));
-                let (c, d) = (sample(x0, y1), sample(x0 + 1, y1));
-                let opacity = alpha * mask.as_ref().map_or(1., |m| f32::from(m.data()[row * width + column]) / 255.);
+                let sample = |x: i32, row: &[[u8; 4]]| row.get(x as usize).copied().unwrap_or([0; 4]);
+                let (a, b) = (sample(x0, top_row), sample(x0 + 1, top_row));
+                let (c, d) = (sample(x0, bottom_row), sample(x0 + 1, bottom_row));
+                let opacity = alpha * mask.map_or(1., |m| f32::from(m[column]) / 255.);
                 for channel in 0..4 {
                     let top = mix(f32::from(a[channel]), f32::from(b[channel]), dx);
                     let bottom = mix(f32::from(c[channel]), f32::from(d[channel]), dx);
-                    pixel[channel] = (mix(top, bottom, dy) * opacity).round() as u8;
+                    pixel[channel] = round_channel(mix(top, bottom, dy) * opacity);
                 }
             }
         }
@@ -1294,6 +1295,87 @@ mod tests {
         }
     }
 
+    fn reference_bend(bend: &Bend<'_>, map: &Pixmap, resolution: f32) -> Option<Arc<RenderImage>> {
+        let width = map.width() as usize;
+        let height = (bend.height * resolution).ceil() as usize;
+        let logical_width = f32::from(bend.source.size.width);
+        let output_x = width as f32 / logical_width;
+        let output_y = height as f32 / bend.height;
+        let center = logical_width * resolution / 2.;
+        let source = map.data().as_chunks::<4>().0;
+        let mut pixels = vec![0u8; width.checked_mul(height)?.checked_mul(4)?];
+        let mask = if bend.radii.iter().any(|r| *r > 0.) {
+            let mut path = PathBuilder::new();
+            rounded(&mut path, [0., -bend.above, f32::from(bend.source.size.width), bend.height], bend.radii);
+            let mut mask = Mask::new(width as u32, height as u32)?;
+            mask.fill_path(&path.finish()?, FillRule::Winding, true, Transform::from_scale(output_x, output_y));
+            Some(mask)
+        } else {
+            None
+        };
+        for (row, line) in pixels.chunks_exact_mut(width * 4).enumerate() {
+            let y = ((row as f32 + 0.5) / output_y).min(bend.height);
+            let [from, scale, alpha] = bend.row(y)?;
+            let sy = (from * resolution - 0.5).clamp(0., map.height() as f32 - 1.);
+            let y0 = sy as usize;
+            let y1 = (y0 + 1).min(map.height() as usize - 1);
+            let dy = sy - y0 as f32;
+            for (column, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = (column as f32 + 0.5 - width as f32 / 2.) / output_x;
+                let sx = center + x * resolution / scale - 0.5;
+                if sx <= -1. || sx >= width as f32 {
+                    continue;
+                }
+                let x0 = sx.floor() as i32;
+                let dx = sx - x0 as f32;
+                let sample = |x: i32, y: usize| {
+                    if (0..width as i32).contains(&x) { source[y * width + x as usize] } else { [0; 4] }
+                };
+                let (a, b) = (sample(x0, y0), sample(x0 + 1, y0));
+                let (c, d) = (sample(x0, y1), sample(x0 + 1, y1));
+                let opacity = alpha * mask.as_ref().map_or(1., |m| f32::from(m.data()[row * width + column]) / 255.);
+                for channel in 0..4 {
+                    let top = mix(f32::from(a[channel]), f32::from(b[channel]), dx);
+                    let bottom = mix(f32::from(c[channel]), f32::from(d[channel]), dx);
+                    pixel[channel] = (mix(top, bottom, dy) * opacity).round() as u8;
+                }
+            }
+        }
+        bitmap(width as u32, height as u32, pixels)
+    }
+
+    #[test]
+    fn sampled_bends_match_reference_pixels() {
+        let profiles: [&[[f32; 4]]; 3] = [
+            &[[0., 1., 21., 1.]],
+            &[[0., 1., 7., 0.87], [7., 0.87, 14., 0.65], [14., 0.65, 21., 0.3]],
+            &[[0., 0.5, 10., 1.], [10., 1., 21., 1.5]],
+        ];
+        let fades: [&[f32]; 3] = [&[1., 0.], &[0.3, 1., 0.25], &[0., 0.]];
+        let mut rng = 43u32;
+        for width in [3.25f32, 40., 127.5, 640.] {
+            for resolution in [0.75f32, 1., 1.25, 2.] {
+                let mut map = Pixmap::new((width * resolution).ceil() as u32, (30. * resolution).ceil() as u32).unwrap();
+                for pixel in map.data_mut().as_chunks_mut::<4>().0 {
+                    rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let [r, g, b, a] = rng.to_le_bytes();
+                    *pixel = [r.min(a), g.min(a), b.min(a), a];
+                }
+                for strips in profiles {
+                    for alphas in fades {
+                        for radii in [[0.; 4], [3., 5., 8., 4.]] {
+                            let bend = Bend { source: rect(0., 0., width, 30.), height: 21., fade: 6., above: 40., radii, strips, alphas };
+                            assert!(bend.valid(resolution));
+                            let expected = reference_bend(&bend, &map, resolution).unwrap();
+                            let actual = bend.draw(&map, resolution).unwrap();
+                            assert_eq!(actual.as_bytes(0).unwrap(), expected.as_bytes(0).unwrap());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_fractional_scale_fades_to_the_center_of_the_last_row() {
         let mut bend = band(&[[0., 1., 21., 1.]], &[1., 0.]);
@@ -1744,6 +1826,29 @@ mod tests {
         let shown = images().pop().unwrap().1;
         assert_eq!(shown.size(0).width.0, 1024);
         assert_ne!(at(&shown, 0.25, 0.5), at(&shown, 0.251, 0.5));
+        reset();
+    }
+
+    #[test]
+    fn a_view_whose_first_part_is_a_layer_is_blurred_where_it_stands() {
+        let _guard = exclusive();
+        reset();
+        let supported = loom_glass_supported();
+        crate::desktop::glass::set_window_effects(true);
+        let blurred = |faded: bool| {
+            start();
+            loom_blur_begin();
+            assert!(!faded || loom_fade_begin());
+            square(300., 300.);
+            loom_quad(310., 310., 20., 20., 0., 0., 0., 0., 0x0000ffff, 0., 0);
+            assert!(!faded || loom_fade_end(0.5));
+            assert!(loom_blur_end(2.));
+            images().pop().unwrap()
+        };
+        let ((plain, sharp), (place, image)) = (blurred(false), blurred(true));
+        assert_eq!((place, image.size(0)), (plain, sharp.size(0)));
+        assert!((127..=129).contains(&at(&image, 0.5, 0.5)[3]));
+        crate::desktop::glass::set_window_effects(supported);
         reset();
     }
 }

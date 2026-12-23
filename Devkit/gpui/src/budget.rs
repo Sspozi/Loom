@@ -1,6 +1,8 @@
 
 #![allow(dead_code)]
 
+use std::collections::BinaryHeap;
+
 pub const PAGE: u32 = 2048;
 pub const SHORT_PAGE_HEIGHT: u32 = 256;
 pub const GUTTER: u32 = 2;
@@ -17,6 +19,7 @@ const PAGE_HEIGHTS: usize = (PAGE / SHORT_PAGE_HEIGHT).ilog2() as usize + 1;
 pub struct ScratchLevel {
     pub recent: [Option<usize>; 2],
     available: [Vec<usize>; PAGE_HEIGHTS],
+    gaps: [BinaryHeap<(u32, usize)>; PAGE_HEIGHTS],
 }
 
 impl ScratchLevel {
@@ -33,12 +36,67 @@ impl ScratchLevel {
         self.available[Self::bucket(needed)..].iter_mut().find_map(Vec::pop)
     }
 
+    pub fn remember(&mut self, index: usize, height: u32, shelf: &ScratchShelf) {
+        let width = PAGE - shelf.x;
+        let remaining = height - shelf.y;
+        if width > 2 * GUTTER && remaining >= SHORT_PAGE_HEIGHT {
+            self.gaps[Self::bucket(remaining)].push((width, index));
+        }
+    }
+
+    fn gap_bucket(&self, w: u32, h: u32) -> Option<usize> {
+        let width = padded(w);
+        let needed = scratch_page_height(padded(h));
+        (Self::bucket(needed)..PAGE_HEIGHTS).find(|&bucket| {
+            self.gaps[bucket]
+                .peek()
+                .is_some_and(|&(free, _)| free >= width)
+        })
+    }
+
+    pub fn has_gap(&self, w: u32, h: u32) -> bool {
+        self.gap_bucket(w, h).is_some()
+    }
+
+    pub fn take_gap(&mut self, w: u32, h: u32) -> Option<usize> {
+        let bucket = self.gap_bucket(w, h)?;
+        self.gaps[bucket].pop().map(|(_, index)| index)
+    }
+
     pub fn clear(&mut self) {
         self.recent = [None; 2];
         for pages in &mut self.available {
             pages.clear();
         }
+        for gaps in &mut self.gaps {
+            gaps.clear();
+        }
     }
+}
+
+pub fn deferred_count<T>(entries: &[(Option<T>, u64)]) -> usize {
+    entries.partition_point(|(texture, _)| texture.is_none())
+}
+
+pub fn return_target<T>(entries: &mut Vec<(Option<T>, u64)>, mut texture: Option<T>, frame: u64) {
+    if texture.is_none() {
+        let first = deferred_count(entries);
+        if let Some((available, _)) = entries.get_mut(first) {
+            texture = available.take();
+        }
+    }
+    entries.push((texture, frame));
+}
+
+pub fn take_target<T>(entries: &mut Vec<(Option<T>, u64)>, defer: bool) -> Option<Option<T>> {
+    let (mut texture, _) = entries.pop()?;
+    if defer
+        && texture.is_some()
+        && let Some(last) = deferred_count(entries).checked_sub(1)
+    {
+        std::mem::swap(&mut entries[last].0, &mut texture);
+    }
+    Some(texture)
 }
 
 #[derive(Default)]
@@ -137,6 +195,90 @@ mod tests {
         level.clear();
         assert_eq!(level.recent, [None, None]);
         assert_eq!(level.take(256), None);
+    }
+
+    #[test]
+    fn a_deferred_target_reserves_a_size_without_moving_the_expiry_dates() {
+        let mut entries = Vec::new();
+        return_target(&mut entries, Some(11), 1);
+        return_target(&mut entries, None, 2);
+        return_target(&mut entries, Some(12), 2);
+        return_target(&mut entries, None, 3);
+        assert_eq!(deferred_count(&entries), 2);
+        assert_eq!(
+            entries.iter().map(|x| x.1).collect::<Vec<_>>(),
+            [1, 2, 2, 3]
+        );
+        assert_eq!(take_target(&mut entries, true), Some(None));
+        assert_eq!(deferred_count(&entries), 1);
+        entries.retain(|(_, frame)| *frame >= 2);
+        assert_eq!(deferred_count(&entries), 0);
+        let mut ids = [
+            take_target(&mut entries, true),
+            take_target(&mut entries, false),
+        ];
+        ids.sort();
+        assert_eq!(ids, [Some(Some(11)), Some(Some(12))]);
+        assert_eq!(take_target(&mut entries, true), None);
+    }
+
+    #[test]
+    fn a_real_target_precedes_a_deferred_one_when_no_shelf_fits() {
+        let mut entries = Vec::new();
+        return_target(&mut entries, Some(11), 1);
+        return_target(&mut entries, None, 1);
+        assert_eq!(take_target(&mut entries, false), Some(Some(11)));
+        assert_eq!(take_target(&mut entries, false), Some(None));
+        assert_eq!(take_target(&mut entries, false), None);
+    }
+
+    #[test]
+    fn older_shelves_leave_both_gutters_and_never_lose_a_gap_on_a_miss() {
+        let mut level = ScratchLevel::default();
+        let mut shelf = ScratchShelf::default();
+        assert_eq!(shelf.alloc(256, 1200, 200), Some((2, 2)));
+        level.remember(4, 256, &shelf);
+        assert_eq!(level.take_gap(841, 1), None);
+        assert_eq!(level.take_gap(840, 253), None);
+        assert_eq!(level.take_gap(800, 200), Some(4));
+        assert_eq!(level.take_gap(1, 1), None);
+        assert_eq!(shelf.alloc(256, 800, 200), Some((1206, 2)));
+        level.remember(4, 256, &shelf);
+        assert_eq!(level.take_gap(36, 252), Some(4));
+        assert_eq!(shelf.alloc(256, 36, 252), Some((2010, 2)));
+        level.remember(4, 256, &shelf);
+        assert_eq!(level.take_gap(1, 1), None);
+    }
+
+    #[test]
+    fn older_shelves_count_only_the_height_left_below_the_last_wrap() {
+        let mut level = ScratchLevel::default();
+        let mut shelf = ScratchShelf::default();
+        assert_eq!(shelf.alloc(1024, 1800, 300), Some((2, 2)));
+        assert_eq!(shelf.alloc(1024, 600, 400), Some((2, 306)));
+        level.remember(7, 1024, &shelf);
+        assert_eq!(level.take_gap(800, 800), None);
+        assert_eq!(level.take_gap(800, 508), Some(7));
+        assert_eq!(shelf.alloc(1024, 800, 508), Some((606, 306)));
+        level.remember(7, 1024, &shelf);
+        level.clear();
+        assert_eq!(level.take_gap(1, 1), None);
+    }
+
+    #[test]
+    fn older_shelves_match_height_before_width_without_taking_a_nested_target() {
+        let mut level = ScratchLevel::default();
+        for (index, height, width) in [(0, 1024, 1100), (1, 256, 1400), (2, 256, 1200)] {
+            let mut shelf = ScratchShelf::default();
+            assert!(shelf.alloc(height, width, 200).is_some());
+            level.add(index, height);
+            level.remember(index, height, &shelf);
+        }
+        assert_eq!(level.take_gap(800, 200), Some(2));
+        assert_eq!(level.take_gap(800, 200), Some(0));
+        assert_eq!(level.take(1024), Some(0));
+        assert_eq!(level.take_gap(600, 200), Some(1));
+        assert_eq!(level.take_gap(1, 1), None);
     }
 
     #[test]

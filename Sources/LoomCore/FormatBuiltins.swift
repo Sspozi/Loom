@@ -158,8 +158,13 @@ public enum LoomLocaleFormatters {
         defer { lock.unlock() }
         let key = ZoneLocaleKey(locale: locale, timeZone: .current, pattern: template)
         return cached(&patterns, key) {
-            DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
+            localizedPattern(template, locale: locale)
         }
+    }
+
+    private static func localizedPattern(_ template: String, locale: Locale) -> String {
+        let template = template.contains("w") ? template : template.replacingOccurrences(of: "Y", with: "y")
+        return DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
     }
 
     static func formatTemplate(_ date: Date, template: String, locale: Locale, timeZone: TimeZone) -> String {
@@ -171,7 +176,7 @@ public enum LoomLocaleFormatters {
             let f = DateFormatter()
             f.locale = locale
             f.timeZone = timeZone
-            f.dateFormat = DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale) ?? template
+            f.dateFormat = localizedPattern(template, locale: locale)
             return f
         }
         return formatter.string(from: date)
@@ -251,9 +256,23 @@ public enum LoomLocaleFormatters {
             f.locale = locale
             f.numberStyle = .percent
             if let maxFractionDigits { f.maximumFractionDigits = maxFractionDigits }
+            applyGrouping(to: f, locale: locale)
             return f
         }
         return formatter.string(from: NSNumber(value: fraction))
+    }
+
+    static func applyGrouping(to formatter: NumberFormatter, locale: Locale) {
+        #if !canImport(ObjectiveC)
+        let sample: String
+        switch formatter.numberStyle {
+        case .percent: sample = 1_000_000.formatted(.percent.locale(locale))
+        case .currency: sample = 1_000_000.formatted(.currency(code: formatter.currencyCode ?? "USD").precision(.fractionLength(0)).locale(locale))
+        default: sample = 1_000_000.formatted(.number.locale(locale))
+        }
+        let groups = sample.split { !$0.isNumber }
+        if groups.count > 2, groups[groups.count - 2].count != 3 { formatter.secondaryGroupingSize = groups[groups.count - 2].count }
+        #endif
     }
 
     static func currencyName(_ code: String, locale: Locale) -> String {

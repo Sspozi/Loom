@@ -97,6 +97,16 @@ final class HostApplicationTests: XCTestCase {
         }
     }
 
+    func testActivatingAtOnceCancelsHiding() {
+        run { [self] application in
+            window.report(true, true)
+            application.hide()
+            application.activate(ignoringOtherApps: false)
+            window.report(false, false)
+            XCTAssertFalse(application.isHidden)
+        }
+    }
+
     func testQuittingAsksTheWindowOnceAndStopsReports() {
         run { [self] application in
             window.report(true, true)

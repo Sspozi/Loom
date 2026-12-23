@@ -37,9 +37,6 @@ public struct LoomPendingSweep: Equatable {
 
 public enum LoomTextShimmer {
     public static let rest: CGFloat = 0.35
-    public static let reach: CGFloat = 0.15
-    public static let from: CGFloat = -0.3
-    public static let to: CGFloat = 1.3
     public static let duration: Double = 1.6
 }
 
@@ -66,8 +63,9 @@ public struct LoomMovingMask: Equatable {
             return CGFloat(LoomTimingCurve(.named(curve.rawValue)).value(at: (passed < 0 ? passed + duration : passed) / duration))
         }
         if Self.isShimmer(mask) {
-            center = width * (LoomTextShimmer.from + (LoomTextShimmer.to - LoomTextShimmer.from) * way(LoomTextShimmer.duration, .easeInOut))
-            (reach, middle, rest) = (width * LoomTextShimmer.reach, 1, LoomTextShimmer.rest)
+            let passed = way(LoomTextShimmer.duration, .easeInOut)
+            let stops = zip(SpoilerDustPlan.shimmerFromLocations, SpoilerDustPlan.shimmerToLocations).map { width * (CGFloat($0) + CGFloat($1 - $0) * passed) }
+            (center, reach, middle, rest) = (stops[1], stops[2] - stops[1], 1, LoomTextShimmer.rest)
         } else if let sweep = LoomPendingSweep(mask, width: width) {
             let band = max(1, sweep.band)
             center = (width + band) * way(sweep.duration, sweep.curve) - band / 2

@@ -3,7 +3,7 @@ import Foundation
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus {
+public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus {
     private typealias Listeners<Value> = [UInt32: (handle: String, handler: (Value) -> Void)]
 
     private static let lock = NSLock()
@@ -23,6 +23,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private var observers: [UInt32: (PortalAppearanceSignal) -> Void] = [:]
     private var bindings: Listeners<PortalShortcutResponse> = [:]
     private var signals: [UInt32: (PortalShortcutSignal) -> Void] = [:]
+    private var warnings: [UInt32: (UInt8) -> Void] = [:]
     private var uris: [String] = []
     private var shortcuts: [PortalBoundShortcut] = []
     private var answer: (session: String?, shortcuts: [PortalBoundShortcut]?)
@@ -78,6 +79,15 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         }
         if !isConnected { handler(.serviceLost) }
         return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.signals[id] = nil } }
+    }
+
+    public func onLowMemoryWarning(_ handler: @escaping (UInt8) -> Void) -> PlatformObservation {
+        let id = lock.withLock {
+            let id = nextID()
+            warnings[id] = handler
+            return id
+        }
+        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.warnings[id] = nil } }
     }
 
     public func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation {
@@ -263,6 +273,8 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             signal(code == 1 ? .activated(session: text, id: id) : .deactivated(session: text, id: id))
         case 12:
             signal(.changed(session: text, shortcuts: takeShortcuts()))
+        case 13:
+            lock.withLock { Array(warnings.values) }.forEach { $0(UInt8(clamping: code)) }
         default:
             let (handlers, unanswered) = lock.withLock {
                 guard id == 1 else { return (Array(losses.values), [(String?) -> Void]()) }
