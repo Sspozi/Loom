@@ -143,6 +143,10 @@ public enum LoomPathData {
         var delta = angle(ux, uy, vx, vy)
         if !sweep, delta > 0 { delta -= 2 * .pi }
         if sweep, delta < 0 { delta += 2 * .pi }
+        guard delta.isFinite else {
+            path.pathLine(p1)
+            return
+        }
         let segments = max(1, Int((abs(delta) / (.pi / 2)).rounded(.up)))
         let step = delta / CGFloat(segments)
         let t = 4 / 3 * tan(step / 4)

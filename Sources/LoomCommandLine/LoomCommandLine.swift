@@ -31,16 +31,11 @@ public struct LoomCommandLine {
     }
 
     private func option(_ name: String) -> String? {
-        args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
-    }
-
-    private func options(_ name: String) -> [String] {
-        args.indices.compactMap { args[$0] == name && $0 + 1 < args.count ? args[$0 + 1] : nil }
+        LoomPortableCommandLine.option(name, in: args)
     }
 
     private var docsWords: [String] {
-        let options = ["--repo", "--overrides", "--out", "--profile", "--prelude", "--library"]
-        return args.indices.dropFirst(2).filter { !args[$0].hasPrefix("--") && !options.contains(args[$0 - 1]) }.map { args[$0] }
+        LoomPortableCommandLine.docsWords(in: args)
     }
 
     private var usage: String {
@@ -102,46 +97,15 @@ public struct LoomCommandLine {
     }
 
     private mutating func applyPreludeOptions() -> Bool {
-        let preludeFile = option("--prelude")
-        let manifests = options("--library")
-        if let directory = option("--profile") {
-            do {
-                host.profile = try LoomHostProfileFile.load(URL(fileURLWithPath: directory)).with(tooling: host.profile.tooling)
-            } catch {
-                FileHandle.standardError.write(Data("\(directory): \(error)\n".utf8))
-                exit(1)
-            }
+        do {
+            let selection = try LoomPortableCommandLine.applyProfileOptions(args: args, base: host.profile, preludeFlags: host.preludeFlags)
+            host.profile = selection.profile
             LoomHostProfile.current = host.profile
-            if preludeFile == nil && manifests.isEmpty { return true }
+            return selection.usesPrelude
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
         }
-        guard preludeFile != nil || !manifests.isEmpty else { return host.preludeFlags.contains(where: args.contains) }
-        let base = host.profile
-        let prelude: String?
-        if let preludeFile {
-            guard let text = try? String(contentsOfFile: preludeFile, encoding: .utf8) else {
-                FileHandle.standardError.write(Data("\(preludeFile): cannot read the prelude\n".utf8))
-                exit(1)
-            }
-            prelude = text
-        } else {
-            prelude = base.prelude
-        }
-        var declared: [LoomLibrary] = []
-        for manifest in manifests {
-            do {
-                declared.append(try LoomLibraryManifest.load(URL(fileURLWithPath: manifest)))
-            } catch {
-                FileHandle.standardError.write(Data("\(manifest): \(error)\n".utf8))
-                exit(1)
-            }
-        }
-        host.profile = LoomHostProfile(name: base.name, prelude: { prelude }, preludeDocs: { base.preludeDocs }, docs: base.docs, libraries: {
-            let libraries = base.libraries()
-            for library in declared where libraries.libraries[library.name] == nil { libraries.declare(library) }
-            return libraries
-        }, tooling: base.tooling, iconTable: base.iconTable)
-        LoomHostProfile.current = host.profile
-        return true
     }
 
     private mutating func run() -> Never {
@@ -206,14 +170,10 @@ public struct LoomCommandLine {
                 FileHandle.standardError.write(usage.data(using: .utf8)!)
                 exit(2)
             }
-            do {
-                try LoomHostProfileFile.write(host.profile, to: URL(fileURLWithPath: args[2]))
-                print("\(args[2]): \(host.profile.name) profile")
-                exit(0)
-            } catch {
-                FileHandle.standardError.write(Data("\(args[2]): \(error)\n".utf8))
-                exit(1)
-            }
+            let result = LoomPortableCommandLine.exportProfile(to: args[2], profile: host.profile)
+            if !result.stderr.isEmpty { FileHandle.standardError.write(Data(result.stderr.utf8)) }
+            if !result.stdout.isEmpty { FileHandle.standardOutput.write(Data(result.stdout.utf8)) }
+            exit(result.exitCode)
         case "fuzz":
             guard let targets = option("--targets").map({ LoomFuzz.Target.list($0) }) ?? LoomFuzz.Target.allCases else {
                 FileHandle.standardError.write(Data("--targets takes a comma-separated list of \(LoomFuzz.Target.allCases.map { $0.rawValue }.joined(separator: ", "))\n".utf8))
@@ -246,61 +206,11 @@ public struct LoomCommandLine {
             break
         }
 
-        let outputFlags = self.args.dropFirst(2).indices.filter { self.args[$0] == "-o" }
-        let output: URL?
-        if let index = outputFlags.first {
-            guard outputFlags.count == 1, index + 1 < self.args.count, !self.args[index + 1].isEmpty,
-                  !self.args[index + 1].hasPrefix("-") else {
-                FileHandle.standardError.write(Data("-o requires exactly one output path\n".utf8))
-                exit(2)
-            }
-            output = URL(fileURLWithPath: self.args[index + 1])
-        } else {
-            output = nil
-        }
-
         let usesPrelude = applyPreludeOptions()
-        let args = self.args
-        do {
-            let source = try String(contentsOfFile: args[1], encoding: .utf8)
-            let input = URL(fileURLWithPath: args[1]).standardizedFileURL.resolvingSymlinksInPath()
-            let base = input.deletingLastPathComponent()
-            let modules = LoomModules.fileResolver(root: LoomScreenBuild.moduleRoot(from: base))
-            var doc: Document
-            do {
-                let theme = repositoryRoot() == nil && host.profile.name == LoomHostProfile.engine.name ? LoomDeveloperTools.standaloneTheme : nil
-                doc = try LoomCompiler.compile(source, prelude: usesPrelude ? host.profile.prelude : nil, libraries: usesPrelude ? host.profile.libraries() : nil, trust: .app, resources: LoomSVG.fileResolver(base: base), modules: modules, sourceID: input.path, theme: theme, warnings: { FileHandle.standardError.write("\($0.file ?? args[1]):\($0) (warning)\n".data(using: .utf8)!) })
-            } catch let error as CompileError where error.isViewlessModule && args.contains("--skip-modules") {
-                print("\(args[1]): module")
-                exit(0)
-            }
-            try LoomShaderBuild.embedLibrary(&doc, file: args[1])
-            let data = doc.encoded()
-            do {
-                _ = try Document(data: data, limits: .bundled)
-            } catch {
-                FileHandle.standardError.write("\(args[1]): does not decode with the bundled limits (maxDepth \(DecodeLimits.bundled.maxDepth)): \(error)\n".data(using: .utf8)!)
-                exit(1)
-            }
-            if let output {
-                try data.write(to: output)
-            }
-            if args.contains("--dump") {
-                print("title: \(doc.title)")
-                for (i, s) in doc.state.enumerated() { print("state[\(i)] \(s.name) = \(s.initial.text)") }
-                for (i, e) in doc.exprs.enumerated() { print("expr[\(i)] deps=\(e.deps.slots) \(e.code)") }
-                for (i, a) in doc.actions.enumerated() { print("action[\(i)] \(a.ops)") }
-                for (i, n) in doc.nodes.enumerated() { print("node[\(i)] \(n.kind) children=\(n.children) props=\(n.props.map { "\($0.key)=\($0.value)" })") }
-            }
-            print("\(args[1]): \(doc.nodes.count) nodes, \(doc.exprs.count) exprs, \(doc.actions.count) actions, \(data.count) bytes")
-            exit(0)
-        } catch let error as CompileError {
-            let excerpt = error.file == nil ? (try? String(contentsOfFile: args[1], encoding: .utf8)).flatMap { error.excerpt(in: $0) } : nil
-            FileHandle.standardError.write("\(error.file ?? args[1]):\(error)\n\(excerpt.map { $0 + "\n" } ?? "")".data(using: .utf8)!)
-            exit(1)
-        } catch {
-            FileHandle.standardError.write("\(args[1]):\(error)\n".data(using: .utf8)!)
-            exit(1)
-        }
+        let theme = repositoryRoot() == nil && host.profile.name == LoomHostProfile.engine.name ? LoomDeveloperTools.standaloneTheme : nil
+        let result = LoomPortableCommandLine.compileDocument(args: args, profile: host.profile, usesPrelude: usesPrelude, theme: theme)
+        if !result.stderr.isEmpty { FileHandle.standardError.write(Data(result.stderr.utf8)) }
+        if !result.stdout.isEmpty { FileHandle.standardOutput.write(Data(result.stdout.utf8)) }
+        exit(result.exitCode)
     }
 }

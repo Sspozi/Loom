@@ -19,6 +19,6 @@ public enum LoomFieldCaret {
     private static func isContent(_ character: Character) -> Bool { character.isLetter || character.isNumber }
 
     private static func content(of text: String) -> [String] {
-        text.filter(isContent).map { character in character.wholeNumberValue.map(String.init) ?? character.lowercased() }
+        text.filter(isContent).map { character in character.wholeNumberValue.map(String.init) ?? character.uppercased().lowercased() }
     }
 }

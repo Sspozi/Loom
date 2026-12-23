@@ -205,6 +205,53 @@ final class AudioMixerTests: XCTestCase {
         }
     }
 
+    private func loseOutput(_ session: LoomAudioSession) {
+        (session.engine.driver as? LoomAudioMixer)?.deviceLost()
+    }
+
+    func testALostOutputKeepsAOneShotOnlyWhileItWaits() {
+        withSlowOutput { output, session in
+            session.play(tone("shot", seconds: 0.5))
+            session.play(tone("engine"), key: "engine", loop: true)
+            session.playMusic(tone("song"), fade: 0)
+            pass(0.3)
+            loseOutput(session)
+            output.isRendering = true
+            pass(2) { playing(session).count == 3 }
+            XCTAssertEqual(playing(session), ["shot", "engine", "song"])
+            loseOutput(session)
+            pass(0.1)
+            XCTAssertEqual(playing(session), ["engine", "song"])
+        }
+    }
+
+    func testALostOutputDoesNotExtendTheWaitOfAOneShot() {
+        withSlowOutput { _, session in
+            session.play(tone("shot", seconds: 0.1))
+            pass(1.2)
+            loseOutput(session)
+            XCTAssertEqual(session.activeVoices, 1)
+            pass(1.4) { session.engine.droppedStarts == 1 }
+            XCTAssertEqual(session.engine.droppedStarts, 1)
+        }
+    }
+
+    func testAPausedOrClosedSessionKeepsNoOneShotWhenTheOutputIsLost() {
+        for close in [false, true] {
+            withSlowOutput { output, session in
+                session.play(tone("shot", seconds: 0.5))
+                pass(0.1)
+                if close { session.close() } else { session.setUserPaused(true) }
+                loseOutput(session)
+                session.setUserPaused(false)
+                output.isRendering = true
+                pass(0.2)
+                XCTAssertEqual(playing(session), [])
+                XCTAssertEqual(session.activeVoices, 0)
+            }
+        }
+    }
+
     func testWithoutADeviceSoundsAreSilentAndLoopsStayWanted() {
         let live = LoomAudioEngine(offline: false, driver: LoomAudioMixer(offline: false))
         let session = LoomAudioSession(engine: live)

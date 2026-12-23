@@ -443,10 +443,12 @@ public enum LoomStandardLibrary {
     static func namingNearDay(_ date: Date, writtenAs day: @autoclosure () -> String, in text: String, now: Date = Date(), locale: Locale, timeZone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        let today = calendar.startOfDay(for: now)
-        guard let distance = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day, (-2...2).contains(distance),
-              let near = calendar.date(byAdding: .day, value: distance, to: today) else { return text }
-        let name = Date.AnchoredRelativeFormatStyle(anchor: near, allowedFields: [.day], presentation: .named, unitsStyle: .wide, locale: locale, calendar: calendar, capitalizationContext: .beginningOfSentence).format(today)
+        var utc = calendar
+        utc.timeZone = utcTimeZone
+        let fields: Set<Calendar.Component> = [.year, .month, .day]
+        guard let today = utc.date(from: calendar.dateComponents(fields, from: now)), let near = utc.date(from: calendar.dateComponents(fields, from: date)),
+              let distance = utc.dateComponents([.day], from: today, to: near).day, (-2...2).contains(distance) else { return text }
+        let name = Date.AnchoredRelativeFormatStyle(anchor: near, allowedFields: [.day], presentation: .named, unitsStyle: .wide, locale: locale, calendar: utc, capitalizationContext: .beginningOfSentence).format(today)
         let countsDays = name.unicodeScalars.contains { $0.properties.generalCategory == .decimalNumber }
         guard !countsDays, let range = text.range(of: day()) else { return text }
         return text.replacingCharacters(in: range, with: name)

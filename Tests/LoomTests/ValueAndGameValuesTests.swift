@@ -3,6 +3,19 @@ import XCTest
 import LoomGame
 
 final class ValueAndGameValuesTests: XCTestCase {
+    func testWholeDoublesPrintWithoutAFractionUpToTheIntegerRange() {
+        XCTAssertEqual(Value.double(999_999_500_000_000).text, "999999500000000")
+        XCTAssertEqual(Value.double(1_000_000_500_000_000).text, "1000000500000000")
+        XCTAssertEqual(Value.double(-1_500_000_500_000_000).text, "-1500000500000000")
+        XCTAssertEqual(Value.double(12_000_000_500_000_000).text, "12000000500000000")
+        XCTAssertEqual(Value.double(9_007_199_254_740_992).text, "9007199254740992")
+        XCTAssertEqual(Value.double(1e18).text, "1000000000000000000")
+        XCTAssertEqual(Value.double(1e19).text, "1e+19")
+        XCTAssertEqual(Value.double(-1e19).text, "-1e+19")
+        XCTAssertEqual(Value.double(1.5).text, "1.5")
+        XCTAssertEqual(Value.double(40).text, "40")
+    }
+
     func testValueAsDoubleCoversNumericBoolStringAndNonFiniteCases() {
         XCTAssertEqual(Value.int(42).asDouble, 42.0)
         XCTAssertEqual(Value.double(-3.5).asDouble, -3.5)

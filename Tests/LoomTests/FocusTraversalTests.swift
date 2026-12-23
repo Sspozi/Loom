@@ -109,4 +109,76 @@ final class FocusTraversalTests: XCTestCase {
         XCTAssertEqual(ring.frame.height, 38)
         XCTAssertGreaterThanOrEqual(ring.radius, 4)
     }
+
+    func testAButtonInAPinnedHeaderHasItsRingWhereTheHeaderIsDrawnAndNeedsNoScrolling() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state rows = map(range(100), i => ["id": i, "header": i % 50 == 0])
+        ScrollView { List(spacing: 0) { for r in rows key r.id {
+            if r.header { HStack { Button("Clear") { }.id("clear-\\(r.id)") }.frame(height: 30).fillWidth().sticky() }
+            else { Text("Row \\(r.id)").frame(height: 30).fillWidth() }
+        } } }
+        """, trust: .app), measurer: FixedMeasurer(), trust: .app, visibleRowsOnly: true)
+        _ = session.layout(in: size)
+        let runtime = session.runtime, scroll: Element = runtime.root, rows = runtime.lazyForEaches[0]
+        scroll.scrollOffset.y = 600
+        _ = session.layout(in: size)
+        let (header, top) = try XCTUnwrap(rows.stickyHeader(top: 600))
+        XCTAssertEqual(header, 0)
+        rows.pinnedRow = (try XCTUnwrap(runtime.realize(rows, row: header)), top - rows.rowOffsets[header])
+        session.engine.layout(scroll, in: size)
+        var found: Element?
+        scroll.forEachDescendant { if $0.style.id == "clear-0" { found = $0 } }
+        let clear = try XCTUnwrap(found)
+        let layoutFrame = LoomFocusTraversal.absoluteFrame(clear)
+        let frame = layoutFrame.offsetBy(dx: 0, dy: 600)
+        XCTAssertGreaterThanOrEqual(frame.minY, 0)
+        XCTAssertLessThanOrEqual(frame.maxY, 30)
+        let ring = try XCTUnwrap(LoomFocusTraversal.ring(around: clear, in: runtime))
+        XCTAssertEqual(ring.frame, frame.insetBy(dx: -3, dy: -3))
+        var moved: [CGFloat] = []
+        LoomFocusTraversal.reveal(clear) { _, delta in moved.append(delta) }
+        XCTAssertEqual(moved, [])
+        rows.pinnedRow = nil
+        XCTAssertEqual(LoomFocusTraversal.absoluteFrame(clear), layoutFrame)
+        XCTAssertNil(LoomFocusTraversal.ring(around: clear, in: runtime))
+    }
+
+    func testRowsOfAListAreVisitedInDocumentOrderHoweverTheyWereCreated() throws {
+        let source = """
+        state rows = map(range(100), i => ["id": i, "title": "Row \\(i)"])
+        on rename(i) { rows[i].title = "Renamed" }
+        ScrollView { List(spacing: 0) { for r in rows key r.id { Button(r.title) { emit("open", r.id) }.frame(height: 40).id("r\\(r.id)") } } }
+        """
+        func view(_ rows: [Int]) throws -> (LoomRuntime, () -> Void) {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app), engine = LayoutEngine(measurer: FixedMeasurer())
+            let layout = { [size] in
+                _ = runtime.flush()
+                engine.layout(runtime.root, in: size)
+            }
+            layout()
+            for row in rows { runtime.realize(runtime.lazyForEaches[0], row: row) }
+            layout()
+            return (runtime, layout)
+        }
+        func ids(_ runtime: LoomRuntime) -> [String] { order(runtime).map { $0.style.id } }
+        XCTAssertEqual(ids(try view([5, 6, 7, 4, 3, 2]).0), ["r2", "r3", "r4", "r5", "r6", "r7"])
+        var (runtime, layout) = try view(Array(0...4))
+        var rows = try XCTUnwrap(runtime.value(of: "rows")?.asList)
+        rows[1] = ["id": 1, "title": "Renamed"]
+        runtime.set("rows", .list(rows))
+        layout()
+        XCTAssertEqual(ids(runtime), ["r0", "r1", "r2", "r3", "r4"])
+        (runtime, layout) = try view(Array(0...4))
+        _ = runtime.handle("rename", [.int(1)])
+        layout()
+        XCTAssertEqual(ids(runtime), ["r0", "r1", "r2", "r3", "r4"])
+        (runtime, layout) = try view(Array(0...4))
+        rows = try XCTUnwrap(runtime.value(of: "rows")?.asList)
+        rows.insert(["id": 100, "title": "New"], at: 0)
+        runtime.set("rows", .list(rows))
+        layout()
+        runtime.realize(runtime.lazyForEaches[0], row: 0)
+        layout()
+        XCTAssertEqual(ids(runtime), ["r100", "r0", "r1", "r2", "r3", "r4"])
+    }
 }

@@ -219,6 +219,61 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(events, ["step 1"])
     }
 
+    func testMovableRowsOfferTheMovesThatStayInTheirRange() throws {
+        let screen = try open("""
+        state rows = ["Fixed", "One", "Two", "Three"]
+        VStack(spacing: 0) {
+            for row in rows key row { Text(row).moveDisabled(row == "Fixed") }.onMove { emit("move", from, to) }
+        }
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.names), [[], ["Move Down"], ["Move Up", "Move Down"], ["Move Up"]])
+        let two = try XCTUnwrap(screen.accessNodes().first { $0.label == "Two" })
+        try perform(screen, "Two", .named, value: 1)
+        try perform(screen, "Two", .named, value: 1)
+        screen.perform(two, .named, value: 1, text: "")
+        XCTAssertEqual(events, ["move 2 3"])
+        try perform(screen, "Three", .named, value: 0)
+        XCTAssertEqual(events, ["move 2 3", "move 2 1"])
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["Fixed", "Three", "One", "Two"])
+        XCTAssertEqual(screen.accessNodes().map(\.names), [[], ["Move Down"], ["Move Up", "Move Down"], ["Move Up"]])
+    }
+
+    func testAStripNamesItsMovesEarlierAndLaterBeforeItsOtherActions() throws {
+        let screen = try open("""
+        HStack(spacing: 0) {
+            for chip in ["One", "Two"] key chip {
+                Text(chip).frame(width: 100, height: 40).accessibilityAction("Open") { emit("open", chip) }
+            }.onMove { emit("move", from, to) }
+        }
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.names), [["Move Later", "Open"], ["Move Earlier", "Open"]])
+        try perform(screen, "Two", .named, value: 1)
+        try perform(screen, "Two", .named, value: 0)
+        XCTAssertEqual(events, ["open Two", "move 1 0"])
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["Two", "One"])
+        screen.down(CGPoint(x: 100, y: 100), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(screen.accessNodes().map(\.names), [["Open"], ["Open"]])
+    }
+
+    func testAMoveStopsAtAFixedRowThatIsNotBuiltYet() throws {
+        let screen = try open("""
+        state fixed = -1
+        ScrollView {
+            List(spacing: 0) {
+                for row in range(100) key row { Text("\\(row)").frame(width: 300, height: 40).moveDisabled(row == fixed) }.onMove { emit("move", from, to) }
+            }
+        }
+        """)
+        let built = screen.accessNodes().count
+        XCTAssertLessThan(built, 100)
+        screen.change(0) { $0.set("fixed", .int(built)) }
+        screen.frame(size, scale: 1, time: 1)
+        try perform(screen, "\(built - 1)", .named, value: 1)
+        XCTAssertEqual(events, [])
+        try perform(screen, "\(built - 1)", .named, value: 0)
+        XCTAssertEqual(events, ["move \(built - 1) \(built - 2)"])
+    }
+
     func testShowMenuOnASegmentOpensTheMenuForThatSegment() throws {
         let screen = try open("""
         VStack(spacing: 0) {

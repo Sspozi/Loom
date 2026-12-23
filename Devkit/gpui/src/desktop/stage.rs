@@ -1,4 +1,5 @@
 mod conic;
+mod layer;
 mod drawing;
 pub(super) mod soft;
 
@@ -125,6 +126,7 @@ struct Stage {
     blend: Option<Blend>,
     curve: CornerCurve,
     groups: Vec<(Bounds<Pixels>, usize)>,
+    layering: layer::Open,
 }
 
 #[derive(Clone, Default)]
@@ -199,6 +201,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.blend = None;
         s.curve = CornerCurve::Circular;
         s.groups.clear();
+        s.layering.clear();
     });
 }
 

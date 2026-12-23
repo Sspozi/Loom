@@ -110,9 +110,6 @@ impl LoomConic {
 
     fn raster(self, key: &Key, angle: f32) -> Option<Arc<RenderImage>> {
         let [width, height] = key.size;
-        let (w, h) = (width as f32, height as f32);
-        let dx = (self.a / w).hypot(self.c / h) * self.width;
-        let dy = (self.b / w).hypot(self.d / h) * self.height;
         let stops: Vec<_> = key
             .stops
             .iter()
@@ -121,6 +118,25 @@ impl LoomConic {
                 color: color.to_be_bytes().map(f32::from),
             })
             .collect();
+        let data = match stops.as_slice() {
+            [lo, hi] if lo.location == 0. && hi.location == 1. => {
+                let lo = lo.color;
+                let delta = std::array::from_fn::<_, 4, _>(|i| hi.color[i] - lo[i]);
+                self.raster_pixels(key.size, angle, |t| {
+                    if t.is_nan() { lo } else { std::array::from_fn(|i| lo[i] + t * delta[i]) }
+                })
+            }
+            _ => self.raster_pixels(key.size, angle, |t| interpolate(&stops, t)),
+        };
+        let frame = ImageFrame::from_bgra(width, height, data, Duration::ZERO).ok()?;
+        Some(Arc::new(RenderImage::from_frames([frame])))
+    }
+
+    fn raster_pixels(self, size: [u32; 2], angle: f32, colors: impl Fn(f32) -> [f32; 4]) -> Vec<u8> {
+        let [width, height] = size;
+        let (w, h) = (width as f32, height as f32);
+        let dx = (self.a / w).hypot(self.c / h) * self.width;
+        let dy = (self.b / w).hypot(self.d / h) * self.height;
         let mut data = Vec::with_capacity((width * height * 4) as usize);
         for y in 0..height {
             let sy = (y as f32 + 0.5) / h;
@@ -130,7 +146,7 @@ impl LoomConic {
                 let v = self.b * sx + self.d * sy + self.ty;
                 let direction = f64::from(v - self.cy).atan2(f64::from(u - self.cx)) as f32;
                 let t = (direction - angle).rem_euclid(TAU) / TAU;
-                let [r, g, b, a] = interpolate(&stops, t);
+                let [r, g, b, a] = colors(t);
                 let cover = if self.transformed {
                     self.coverage(u, v, dx, dy)
                 } else {
@@ -139,8 +155,7 @@ impl LoomConic {
                 data.extend_from_slice(&[b, g, r, a * cover].map(|c| c.round() as u8));
             }
         }
-        let frame = ImageFrame::from_bgra(width, height, data, Duration::ZERO).ok()?;
-        Some(Arc::new(RenderImage::from_frames([frame])))
+        data
     }
 }
 
@@ -238,6 +253,41 @@ mod tests {
 
     fn stops() -> [Stop; 2] {
         [(0., rgba(0xff000080).into()), (1., rgba(0x0000ff80).into())]
+    }
+
+    #[test]
+    fn two_endpoint_gradients_match_general_interpolation() {
+        let stops = [
+            (0., rgba(0xff00177f).into()),
+            (1., rgba(0x24f5b0d1).into()),
+        ];
+        for size in [[1, 1], [17, 15], [37, 19], [73, 61]] {
+            let mut fill = centered();
+            for transformed in [false, true] {
+                fill.transformed = transformed;
+                if transformed {
+                    fill.a = -0.75;
+                    fill.b = 0.25;
+                    fill.c = 0.3;
+                    fill.d = 0.85;
+                    fill.tx = 0.9;
+                    fill.tl = 3.;
+                    fill.br = 5.;
+                    fill.width = size[0] as f32;
+                    fill.height = size[1] as f32;
+                }
+                for angle in [0., FRAC_PI_2, -FRAC_PI_2, TAU, -TAU, 27., f32::NAN] {
+                    let key = fill.key(size, angle, &stops);
+                    let colors: Vec<_> = key.stops.iter().map(|&(at, color)| gradient::Stop {
+                        location: f32::from_bits(at),
+                        color: color.to_be_bytes().map(f32::from),
+                    }).collect();
+                    let expected = fill.raster_pixels(size, angle, |t| interpolate(&colors, t));
+                    let image = fill.raster(&key, angle).unwrap();
+                    assert_eq!(image.as_bytes(0).unwrap(), expected);
+                }
+            }
+        }
     }
 
     #[test]

@@ -455,4 +455,20 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         let unknownCursor = (unknown as NSString).range(of: "dot").location + 2
         XCTAssertFalse(LoomCompletion.complete(unknown, cursor: unknownCursor, data: data).items.contains { $0.doc?.qualifiedName == "vectors.dot" })
     }
+
+    func testTestExpressionsRefuseCountAndFirstWithAFieldName() throws {
+        let items = Value.list([.record(["id": .int(1), "done": .bool(false)]), .record(["id": .int(2), "done": .bool(true)]), .record(["id": .int(3), "done": .bool(true)])])
+        func evaluate(_ expression: String) throws -> Value {
+            let step = try LoomFixtureBlock.parse("test \"t\" { expect(\(expression)) }", keyword: "test")[0].steps[0]
+            return try step.arguments[0].expression.evaluate { _, _ in items }
+        }
+        for expression in ["count(items, \"done\")", "first(items, \"done\").id", "count(items, \"done\") == 2"] {
+            XCTAssertThrowsError(try evaluate(expression), expression) { error in
+                XCTAssertTrue("\(error)".contains("takes a lambda"), "\(error)")
+            }
+        }
+        XCTAssertEqual(try evaluate("count(items)"), .int(3))
+        XCTAssertEqual(try evaluate("first(items).id"), .int(1))
+        XCTAssertEqual(try evaluate("count(where(items, \"done\", true))"), .int(2))
+    }
 }

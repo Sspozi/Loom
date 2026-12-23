@@ -905,95 +905,20 @@ extension LoomView {
         CATransaction.commit()
     }
 
-    func revealMouseDown(_ p: CGPoint) -> Bool {
-        guard let s = revealSession, !s.tracking else { return false }
-        if let i = revealButton(s, p) {
-            s.pressed = i
-            highlightReveal(s.buttons[i], true)
-            return true
-        }
-        let inside = s.element.map { drawnContains($0, p) } ?? false
-        closeReveal(animated: true)
-        return inside
-    }
-
-    func revealMouseDragged(_ p: CGPoint) -> Bool {
-        guard let s = revealSession, let i = s.pressed, i < s.buttons.count else { return false }
-        highlightReveal(s.buttons[i], revealButton(s, p) == i)
-        return true
-    }
-
-    func revealMouseUp(_ p: CGPoint) -> Bool {
-        guard let s = revealSession, let i = s.pressed else { return false }
-        s.pressed = nil
-        for b in s.buttons { highlightReveal(b, false) }
-        if revealButton(s, p) == i, i < s.options.count { deliverReveal(s, s.options[i]) }
-        return true
-    }
-
     public func handleRevealScrollWheel(_ event: LoomInputEvent, at point: CGPoint?) -> Bool {
-        let phase = event.eventPhase, momentum = event.eventMomentum
-        if !momentum.isEmpty { return revealWheel.consumesMomentum(momentum) }
-        if phase == .mayBegin {
-            return !requiresHorizontalRevealStart && point.flatMap { revealElement(at: $0) } != nil
-        }
-        let dy = event.scrollingDeltaY
-        let dx = revealWheelDelta(event)
-        if phase == .began {
-            if revealWheel.isTracking { closeReveal() }
-            revealWheel.reset()
-            let canStart = LoomSwipeWheel<LoomSwipeHeldEvent>.canStart(dx: dx, dy: dy, needsHorizontal: requiresHorizontalRevealStart)
-            revealWheelCandidate = canStart ? point.flatMap { revealElement(at: $0) } : nil
-        } else if let step = revealWheel.track(phase, dx: dx, needsHorizontal: requiresHorizontalRevealStart) {
-            switch step {
-            case .ignore: break
-            case .report: claimRevealScroll(event)
-            case let .update(translation):
-                updateReveal(translation: translation)
-                claimRevealScroll(event)
-            case let .end(translation, updates, cancelled, consumes):
-                if updates { updateReveal(translation: translation) }
-                endReveal(translation: translation, cancelled: cancelled)
-                return consumes
-            }
-            return true
-        }
-        if requiresHorizontalRevealStart, phase == .ended || phase == .cancelled { return false }
-        guard revealSession != nil || revealWheelCandidate != nil else { return false }
-        let vertical = LoomSwipeWheel<LoomSwipeHeldEvent>.isVertical(dx: dx, dy: dy)
-        guard let row = revealWheelCandidate else {
-            if vertical && isRevealOpen { closeReveal() }
-            return false
-        }
-        if dx == 0 && dy == 0 {
-            if phase == .began, let point {
-                revealWheel.hold(LoomSwipeHeldEvent(event: event, point: point))
-                return true
-            }
-            if phase == .changed || phase == .stationary { return true }
-        }
-        revealWheelCandidate = nil
-        if let direction = LoomSwipeWheel<LoomSwipeHeldEvent>.direction(dx: dx, dy: dy, phase: phase),
-           revealSession?.element === row || allowsRevealDirection?(row.rightToLeft ? -direction : direction) != false,
-           beginReveal(row, direction: direction) {
-            pendingReveal = nil
-            layerScroll?.yieldTouch()
-            if let translation = revealWheel.begin(dx: dx, needsHorizontal: requiresHorizontalRevealStart) { updateReveal(translation: translation) }
-            claimRevealScroll(event)
-            return true
-        }
-        if let held = revealWheel.release(), vertical, let event = held.event.appKitEvent { scrollWheelAfterReveal(event, at: held.point) }
-        if vertical && isRevealOpen { closeReveal() }
-        return false
+        revealScrollWheel(event, phase: event.eventPhase, momentum: event.eventMomentum, at: point)
     }
 
-    private func claimRevealScroll(_ event: LoomInputEvent) {
+    func revealScrollDelta(_ event: LoomInputEvent) -> CGPoint { CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY) }
+
+    func heldRevealScroll(_ event: LoomInputEvent, at point: CGPoint) -> LoomSwipeHeldEvent { LoomSwipeHeldEvent(event: event, point: point) }
+
+    func replayRevealScroll(_ held: LoomSwipeHeldEvent) {
+        if let event = held.event.appKitEvent { scrollWheelAfterReveal(event, at: held.point) }
+    }
+
+    func claimRevealScroll(_ event: LoomInputEvent) {
         if let event = event.appKitEvent { onClaimedRevealScroll?(event) }
-    }
-
-    private func revealWheelDelta(_ event: LoomInputEvent) -> CGFloat {
-        let inverted = revealScrollInverted?() ?? LoomView.isScrollInverted
-        return inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
     }
 
     func syncReveal() {
@@ -1050,5 +975,39 @@ extension LoomView {
         }
         collect(element)
         return views
+    }
+}
+
+extension LoomView: LoomSwipeWheelHost, LoomSwipePressHost {
+    var isRevealScrollInverted: Bool { revealScrollInverted?() ?? LoomView.isScrollInverted }
+
+    var revealedElement: Element? { revealSession?.element }
+
+    func revealScrollStarted() {
+        pendingReveal = nil
+        layerScroll?.yieldTouch()
+    }
+
+    var revealPressed: Int? {
+        get { revealSession?.pressed }
+        set { revealSession?.pressed = newValue }
+    }
+
+    var revealButtonCount: Int { revealSession?.buttons.count ?? 0 }
+
+    var revealOptionCount: Int { revealSession?.options.count ?? 0 }
+
+    func revealButton(at point: CGPoint) -> Int? { revealSession.flatMap { revealButton($0, point) } }
+
+    func revealRowContains(_ point: CGPoint) -> Bool { revealSession?.element.map { drawnContains($0, point) } ?? false }
+
+    func highlightReveal(_ button: Int, _ on: Bool) {
+        guard let s = revealSession else { return }
+        highlightReveal(s.buttons[button], on)
+    }
+
+    func deliverReveal(_ option: Int) {
+        guard let s = revealSession else { return }
+        deliverReveal(s, s.options[option])
     }
 }

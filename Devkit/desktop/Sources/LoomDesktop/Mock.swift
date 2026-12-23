@@ -1,6 +1,7 @@
 import Foundation
 import LoomCompiler
 import LoomCore
+import LoomCoreAnimation
 
 struct Scenario {
     var state: [String: Value] = [:]
@@ -126,20 +127,18 @@ final class Clock {
     private static let longestFrame = 0.1
 
     var uptime: () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
-    private var advanced = 0.0
-    private var visibleBeforeResume = 0.0
-    private var visibleSince = 0.0
-    var frameTime: Double { visibleBeforeResume + (advanced - visibleSince) }
+    private(set) var advanced = 0.0
     private var advancedAt: Double?
     private var origin: Double?
     var media: Double { (origin ?? uptime()) + advanced }
     var now: Double { advanced + (advancedAt.map { uptime() - $0 } ?? 0) }
     private var entries: [Entry] = []
     private var order = 0
+    let frames = LoomFrameClockRegistry()
 
     var next: Double? {
         entries.removeAll { $0.work == nil }
-        return entries.map(\.due).min()
+        return [entries.map(\.due).min(), frames.nextTick(after: advanced)].compactMap { $0 }.min()
     }
 
     @discardableResult
@@ -152,15 +151,13 @@ final class Clock {
 
     func advance(to time: Double, resumingFrames: Bool = false) {
         let time = max(advanced, time)
-        if resumingFrames {
-            visibleBeforeResume = frameTime
-            visibleSince = time
-        }
+        if resumingFrames { frames.pause(for: time - advanced) }
         advanced = time
         advancedAt = uptime()
         if origin == nil { origin = uptime() - advanced }
         let due = entries.filter { $0.due <= advanced }.sorted { ($0.due, $0.order) < ($1.due, $1.order) }
         entries.removeAll { $0.due <= advanced }
+        frames.deliver(at: advanced, ordered: true)
         for entry in due { entry.work?() }
     }
 
@@ -182,37 +179,6 @@ final class Clock {
         return {
             stopped = true
             cancel()
-        }
-    }
-
-    private final class Ticks {
-        static let earliestShareOfPeriod = 0.9
-        let period: Double
-        let tick: (Double) -> Void
-        var last: Double?
-        var cancel: () -> Void = {}
-
-        init(_ maxFps: Double, since start: Double?, _ tick: @escaping (Double) -> Void) {
-            period = maxFps.isFinite && maxFps > 0 ? Self.earliestShareOfPeriod / maxFps : 0
-            last = start
-            self.tick = tick
-        }
-    }
-
-    func frames(maxFps: Double, since start: Double?, _ tick: @escaping (Double) -> Void) -> () -> Void {
-        let ticks = Ticks(maxFps, since: start, tick)
-        scheduleNext(ticks)
-        return { ticks.cancel() }
-    }
-
-    private func scheduleNext(_ ticks: Ticks) {
-        ticks.cancel = schedule(ticks.period) { [weak self] in
-            guard let self else { return }
-            let time = self.frameTime
-            let passed = ticks.last.map { time - $0 } ?? 0
-            ticks.last = time
-            self.scheduleNext(ticks)
-            ticks.tick(passed)
         }
     }
 }

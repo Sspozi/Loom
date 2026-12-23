@@ -35,6 +35,19 @@ final class EntranceTracksTests: XCTestCase {
         XCTAssertEqual(instant.map(\.motion), [.spring(.soft, seconds: 0.001)])
     }
 
+    func testAFadeWithItsOwnDurationLastsThatLongWhateverTheUpdate() {
+        let own = LoomCurve(kind: .timing("easeIn"), duration: 0.7, delay: 0.1)
+        for name in ["fade", "opacity"] {
+            for animation in [0, 0.25, 1] {
+                let side = LoomTransition("\(name)/0.5|\(name)/0.5").enter
+                let fade = Track.tracks(side, duration: 0.5, curve: nil, animation: animation, outside: 0)
+                XCTAssertEqual(fade, [Track(property: .opacity, from: 0, motion: .timed(0.5, .side))], "\(name) \(animation)")
+            }
+            XCTAssertEqual(tracks("\(name)/0.4", curve: own).map(\.motion), [.timed(0.4, .side)])
+            XCTAssertEqual(tracks("\(name)/0.4").map(\.motion), tracks("\(name)/0.4/easeInOut").map(\.motion))
+        }
+    }
+
     func testAPopSettlesByItselfAndABounceInAFixedTime() {
         for name in ["pop", "scale"] { XCTAssertEqual(tracks("\(name)@0.9")[0], Track(property: .scale, from: 0.6, to: 1, motion: .spring(.loose, seconds: nil))) }
         XCTAssertEqual(tracks("bounce")[0], Track(property: .scale, from: 0.1, to: 1, motion: .spring(.stiff, seconds: 0.3)))

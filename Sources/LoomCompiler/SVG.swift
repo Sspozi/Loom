@@ -343,6 +343,7 @@ enum SVGPaint {
     case color(UInt32)
     case current
     case url(String, fallback: VectorPaint)
+    case context(VectorPaint)
 }
 
 struct SVGStyle {
@@ -356,6 +357,8 @@ struct SVGStyle {
     var join: UInt8 = 0
     var miter: Float = 4
     var strokeFirst = false
+    var markerIndex = 2
+    var markers = SVGMarkers()
     var dash: [Float] = []
     var dashOffset: Float = 0
     var color: UInt32?
@@ -380,6 +383,7 @@ struct SVGBuilder {
     var innerClips: [(reference: String, transform: CGAffineTransform)] = []
     var expanding: Set<ObjectIdentifier> = []
     var useDepth = 0
+    var markerContext: VectorNode?
     var boxClipDepth = 0
     var viewport = CGSize(width: 300, height: 150)
     var budget: Int
@@ -461,8 +465,10 @@ struct SVGBuilder {
                 warn("unknown paint \(value.prefix(32))")
                 continue
             }
-            if isImportant { important.insert(key) } else if important.contains(key) { continue }
-            out[key] = value
+            for name in SVGStyleSheet.expandedNames(key) {
+                if isImportant { important.insert(name) } else if important.contains(name) { continue }
+                out[name] = value
+            }
         }
         return out
     }
@@ -478,7 +484,9 @@ struct SVGBuilder {
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
         if let v = p["paint-order"], !SVGBuilder.isInherit(v) {
-            s.strokeFirst = v.lowercased().split(whereSeparator: \.isWhitespace).first { $0 == "fill" || $0 == "stroke" } == "stroke"
+            let order = v.lowercased().split(whereSeparator: \.isWhitespace)
+            s.strokeFirst = order.first { $0 == "fill" || $0 == "stroke" } == "stroke"
+            s.markerIndex = order.firstIndex(of: "markers") ?? 2
         }
         if let v = p["stroke-linecap"] {
             switch v.trimmingCharacters(in: .whitespaces).lowercased() {
@@ -534,8 +542,9 @@ struct SVGBuilder {
         }
         if p["filter"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("filters are not supported and are ignored") }
         if p["mask"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("masks are not supported and are ignored") }
-        let drawsMarkers = ["marker", "marker-start", "marker-mid", "marker-end"].contains { p[$0].map { $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" } == true }
-        if drawsMarkers { warn("markers are not supported and are ignored") }
+        if let value = p["marker-start"] ?? p["marker"], !Self.isInherit(value) { s.markers.start = reference(value, kind: "marker") }
+        if let value = p["marker-mid"] ?? p["marker"], !Self.isInherit(value) { s.markers.mid = reference(value, kind: "marker") }
+        if let value = p["marker-end"] ?? p["marker"], !Self.isInherit(value) { s.markers.end = reference(value, kind: "marker") }
         return s
     }
 
@@ -547,6 +556,14 @@ struct SVGBuilder {
     mutating func paint(_ raw: String, current: UInt32?) -> SVGPaint? {
         let v = raw.trimmingCharacters(in: .whitespaces)
         let lower = v.lowercased()
+        if let context = markerContext, lower == "context-fill" || lower == "context-stroke" {
+            let paint = lower == "context-fill" ? context.fill : context.stroke
+            if case .gradient = paint {
+                warn("gradient context paint on markers is ignored")
+                return SVGPaint.none
+            }
+            return .context(paint)
+        }
         if lower == "none" || lower.hasPrefix("context-") { return SVGPaint.none }
         if lower == "currentcolor" { return .current }
         if lower.hasPrefix("url(") {
@@ -978,7 +995,7 @@ struct SVGBuilder {
         guard visitBudget >= 0 else { throw SVGError(message: "more than \(visitLimit) expanded elements") }
     }
 
-    static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "symbol", "stop", "style"]
+    static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "marker", "symbol", "stop", "style"]
     static let unsupported: [String: String] = [
         "script": "scripts are never run and are ignored",
         "foreignObject": "foreignObject is not supported and is ignored",
@@ -987,7 +1004,6 @@ struct SVGBuilder {
         "mask": "masks are not supported and are ignored",
         "pattern": "patterns are not supported and are ignored",
         "text": "text is not supported; convert it to paths",
-        "marker": "markers are not supported and are ignored",
         "animate": "SVG animations are ignored; animate with Loom modifiers",
         "animateTransform": "SVG animations are ignored; animate with Loom modifiers",
         "animateMotion": "SVG animations are ignored; animate with Loom modifiers",
@@ -1005,9 +1021,9 @@ struct SVGBuilder {
     }
 
     mutating func element(_ e: XMLElement, isRoot: Bool = false, style parentStyle: SVGStyle, pending: CGAffineTransform, extra: CGAffineTransform = .identity) throws {
+        try spendVisit()
         if SVGBuilder.ignoredSilently.contains(e.name) { return }
         if let message = SVGBuilder.unsupported[e.name] { warn(message); return }
-        try spendVisit()
         var p = props(e)
         scanUnsafe(e.attrs)
         if p["display"]?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { return }
@@ -1063,15 +1079,16 @@ struct SVGBuilder {
         case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
             guard style.visible || boxClipDepth > 0 else { return }
             let fill = style.visible ? try resolve(style.fill, current: style.color) : .none
-            let stroke = style.visible && style.strokeWidth > 0 ? try resolve(style.stroke, current: style.color) : .none
-            guard !fill.isNone || !stroke.isNone || boxClipDepth > 0 else { return }
+            let hasMarkers = style.visible && !style.markers.isEmpty
+            let marked = hasMarkers && boxClipDepth == 0
+            if hasMarkers && !marked { warn("markers under an objectBoundingBox clip are ignored") }
+            let stroke = style.visible && (style.strokeWidth > 0 || marked) ? try resolve(style.stroke, current: style.color) : .none
+            guard !fill.isNone || !stroke.isNone || marked || boxClipDepth > 0 else { return }
             let verbStart = c.verbs.count, pointStart = c.points.count
-            shape(e, p)
+            let joins = shape(e, p, marked: marked)
             let verbCount = c.verbs.count - verbStart
             guard verbCount > 0 else { return }
-            try spend()
             var n = VectorNode()
-            n.end = Int32(c.nodes.count + 1)
             n.transform = addTransform(local.concatenating(pending))
             n.opacity = opacity
             n.clip = clip
@@ -1094,10 +1111,10 @@ struct SVGBuilder {
                 c.dashes += style.dash.map { $0 * scale }
                 n.dashOffset = style.dashOffset * scale
             }
-            if style.strokeFirst, !fill.isNone, !stroke.isNone {
-                try appendStrokeFirst(n)
+            if marked || (style.strokeFirst && !fill.isNone && !stroke.isNone) {
+                try appendLayers(n, style: style, marked: marked, skipping: joins)
             } else {
-                c.nodes.append(n)
+                try appendShape(n)
             }
         default:
             if !e.name.contains(":") { warn("<\(e.name)> is not supported and is ignored") }
@@ -1109,26 +1126,15 @@ struct SVGBuilder {
         if c.nodes.count == index + 1 { c.nodes.removeLast() }
     }
 
-    mutating func appendStrokeFirst(_ shape: VectorNode) throws {
-        var shape = shape
-        let grouped = shape.opacity < 1
-        if grouped {
-            try spend()
-            var group = VectorNode()
-            group.group = true
-            group.end = Int32(c.nodes.count + 3)
-            (group.transform, group.opacity, group.clip) = (shape.transform, shape.opacity, shape.clip)
-            c.nodes.append(group)
-            (shape.transform, shape.opacity, shape.clip) = (-1, 1, -1)
-        }
+    mutating func appendShape(_ shape: VectorNode) throws {
         try spend()
-        var stroke = shape, fill = shape
-        stroke.fill = .none
-        fill.stroke = .none
-        for var node in [stroke, fill] {
-            node.end = Int32(c.nodes.count + 1)
-            c.nodes.append(node)
+        var node = shape
+        if node.stroke.isNone {
+            (node.strokeOpacity, node.strokeWidth, node.cap, node.join, node.miter) = (1, 1, 0, 0, 4)
+            (node.dashStart, node.dashCount, node.dashOffset) = (0, 0, 0)
         }
+        node.end = Int32(c.nodes.count + 1)
+        c.nodes.append(node)
     }
 
     func dashScale(_ e: XMLElement, _ n: VectorNode, _ style: SVGStyle) -> Float {
@@ -1233,6 +1239,7 @@ struct SVGBuilder {
         case .none: return .none
         case let .color(col): return .color(col)
         case .current: return current.map { .color($0) } ?? .current
+        case let .context(value): return value
         case let .url(id, fallback):
             if let target = ids[id] {
                 if target.name == "linearGradient" || target.name == "radialGradient" { return try gradient(target) }
@@ -1324,13 +1331,21 @@ struct SVGBuilder {
         return result
     }
 
-    mutating func clipReference(_ raw: String?) throws -> Int32 {
-        guard let raw = raw?.trimmingCharacters(in: .whitespaces), raw.lowercased().hasPrefix("url(") else { return -1 }
-        guard let close = raw.firstIndex(of: ")") else { return -1 }
+    mutating func reference(_ raw: String?, kind: String) -> XMLElement? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespaces), raw.lowercased().hasPrefix("url(") else { return nil }
+        guard let close = raw.firstIndex(of: ")") else { return nil }
         var ref = raw[raw.index(raw.startIndex, offsetBy: 4)..<close].trimmingCharacters(in: .whitespaces)
         if ref.hasPrefix("\"") || ref.hasPrefix("'") { ref = String(ref.dropFirst().dropLast()) }
-        guard ref.hasPrefix("#") else { warn("external references are ignored"); return -1 }
-        guard let target = ids[String(ref.dropFirst())], target.name == "clipPath" else { return -1 }
+        guard ref.hasPrefix("#") else { warn("external references are ignored"); return nil }
+        guard let target = ids[String(ref.dropFirst())], target.name == kind else {
+            if kind == "marker" { warn("missing marker reference") }
+            return nil
+        }
+        return target
+    }
+
+    mutating func clipReference(_ raw: String?) throws -> Int32 {
+        guard let target = reference(raw, kind: "clipPath") else { return -1 }
         let userSpace = target.attrs["clipPathUnits"] != "objectBoundingBox"
         let key = paintKey(target, userSpace: userSpace), id = ObjectIdentifier(target)
         if let i = clipIndex[key] { return i }
@@ -1426,9 +1441,10 @@ struct SVGBuilder {
         }
     }
 
-    mutating func shape(_ e: XMLElement, _ p: [String: String]) {
+    @discardableResult
+    mutating func shape(_ e: XMLElement, _ p: [String: String], marked: Bool = false) -> Set<Int> {
         func len(_ k: String, _ axis: Int) -> Double? { p[k].flatMap { length($0, axis: axis) } }
-        var path = PathSink(points: [], verbs: [])
+        var path = PathSink(points: [], verbs: [], joins: marked ? [] : nil)
         swap(&path.points, &c.points)
         swap(&path.verbs, &c.verbs)
         defer {
@@ -1473,12 +1489,14 @@ struct SVGBuilder {
         default:
             break
         }
+        return path.joins ?? []
     }
 }
 
 struct PathSink {
     var points: [Float]
     var verbs: [UInt8]
+    var joins: Set<Int>?
     var x: Double = 0, y: Double = 0
     var sx: Double = 0, sy: Double = 0
 
@@ -1530,6 +1548,7 @@ struct PathSink {
         cubic(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy)
         cubic(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry)
         cubic(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
+        joins?.insert(verbs.count - 1)
         close()
     }
 
@@ -1548,6 +1567,7 @@ struct PathSink {
         cubic(x0 + kx, y0 + h, x0, y0 + h - ky, x0, y0 + h - ry)
         line(x0, y0 + ry)
         cubic(x0, y0 + ky, x0 + kx, y0, x0 + rx, y0)
+        joins?.insert(verbs.count - 1)
         close()
     }
 
@@ -1672,6 +1692,7 @@ struct PathSink {
             let c2 = map(cb + t * sb, sb - t * cb)
             let end = k == segments - 1 ? (x2, y2) : map(cb, sb)
             cubic(c1.0, c1.1, c2.0, c2.1, end.0, end.1)
+            if k + 1 < segments { joins?.insert(verbs.count - 1) }
             a = b
         }
     }

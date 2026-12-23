@@ -26,7 +26,7 @@ fn inside(p: vec2f, area: vec4f, radii: vec4f) -> f32 {
     if (any(at < vec2f(0.0)) || any(at > vec2f(1.0))) {
         return vec4f(0.0);
     }
-    var shown = 1.0;
+    var shown = P.down.w;
     for (var i = 0u; i < u32(P.across.w); i++) {
         shown *= inside(pos.xy, P.clips[2u * i], P.clips[2u * i + 1u]);
     }

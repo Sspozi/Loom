@@ -75,3 +75,83 @@ struct LoomSwipeWheel<Held> {
         return held
     }
 }
+
+protocol LoomSwipeWheelHost: AnyObject {
+    associatedtype WheelEvent
+    associatedtype HeldWheelEvent
+    var revealWheel: LoomSwipeWheel<HeldWheelEvent> { get set }
+    var revealWheelCandidate: Element? { get set }
+    var requiresHorizontalRevealStart: Bool { get }
+    var allowsRevealDirection: ((CGFloat) -> Bool)? { get }
+    var isRevealScrollInverted: Bool { get }
+    var isRevealActive: Bool { get }
+    var isRevealOpen: Bool { get }
+    var revealedElement: Element? { get }
+    func revealScrollDelta(_ event: WheelEvent) -> CGPoint
+    func heldRevealScroll(_ event: WheelEvent, at point: CGPoint) -> HeldWheelEvent
+    func revealElement(at point: CGPoint) -> Element?
+    func beginReveal(_ element: Element, direction: CGFloat) -> Bool
+    func updateReveal(translation: CGFloat, velocity: CGFloat?)
+    func endReveal(translation: CGFloat, velocity: CGFloat?, cancelled: Bool)
+    func closeReveal(animated: Bool)
+    func revealScrollStarted()
+    func claimRevealScroll(_ event: WheelEvent)
+    func replayRevealScroll(_ held: HeldWheelEvent)
+}
+
+extension LoomSwipeWheelHost {
+    func revealScrollWheel(_ event: WheelEvent, phase: LoomEventPhase, momentum: LoomEventPhase, at point: CGPoint?) -> Bool {
+        if !momentum.isEmpty { return revealWheel.consumesMomentum(momentum) }
+        if phase == .mayBegin {
+            return !requiresHorizontalRevealStart && point.flatMap { revealElement(at: $0) } != nil
+        }
+        let delta = revealScrollDelta(event)
+        let dy = delta.y
+        let dx = isRevealScrollInverted ? delta.x : -delta.x
+        if phase == .began {
+            if revealWheel.isTracking { closeReveal(animated: true) }
+            revealWheel.reset()
+            let canStart = LoomSwipeWheel<HeldWheelEvent>.canStart(dx: dx, dy: dy, needsHorizontal: requiresHorizontalRevealStart)
+            revealWheelCandidate = canStart ? point.flatMap { revealElement(at: $0) } : nil
+        } else if let step = revealWheel.track(phase, dx: dx, needsHorizontal: requiresHorizontalRevealStart) {
+            switch step {
+            case .ignore: break
+            case .report: claimRevealScroll(event)
+            case let .update(translation):
+                updateReveal(translation: translation, velocity: nil)
+                claimRevealScroll(event)
+            case let .end(translation, updates, cancelled, consumes):
+                if updates { updateReveal(translation: translation, velocity: nil) }
+                endReveal(translation: translation, velocity: nil, cancelled: cancelled)
+                return consumes
+            }
+            return true
+        }
+        if requiresHorizontalRevealStart, phase == .ended || phase == .cancelled { return false }
+        guard isRevealActive || revealWheelCandidate != nil else { return false }
+        let vertical = LoomSwipeWheel<HeldWheelEvent>.isVertical(dx: dx, dy: dy)
+        guard let row = revealWheelCandidate else {
+            if vertical && isRevealOpen { closeReveal(animated: true) }
+            return false
+        }
+        if dx == 0 && dy == 0 {
+            if phase == .began, let point {
+                revealWheel.hold(heldRevealScroll(event, at: point))
+                return true
+            }
+            if phase == .changed || phase == .stationary { return true }
+        }
+        revealWheelCandidate = nil
+        if let direction = LoomSwipeWheel<HeldWheelEvent>.direction(dx: dx, dy: dy, phase: phase),
+           revealedElement === row || allowsRevealDirection?(row.rightToLeft ? -direction : direction) != false,
+           beginReveal(row, direction: direction) {
+            revealScrollStarted()
+            if let translation = revealWheel.begin(dx: dx, needsHorizontal: requiresHorizontalRevealStart) { updateReveal(translation: translation, velocity: nil) }
+            claimRevealScroll(event)
+            return true
+        }
+        if let held = revealWheel.release(), vertical { replayRevealScroll(held) }
+        if vertical && isRevealOpen { closeReveal(animated: true) }
+        return false
+    }
+}

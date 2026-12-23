@@ -123,9 +123,9 @@ final class LoomFrameClock {
 
     func add(maxFps: Double, fast: Bool = false, _ tick: @escaping (Double) -> Void) -> () -> Void {
         #if DEBUG || LOOM_TEST_CLOCK
-        let initial = manual ? frameTarget : 0
+        let initial = manual ? frameTarget : nil
         #else
-        let initial = 0.0
+        let initial: Double? = nil
         #endif
         let id = registry.add(maxFps: maxFps, fast: fast, initialTimestamp: initial, tick: tick)
         refresh()
@@ -264,7 +264,7 @@ final class LoomFrameClock {
     }
 
     private func start() {
-        registry.resetLastTimestamps(to: 0)
+        registry.resetLastTimestamps(to: nil)
         LoomFramePacing.observeSystem()
         pacer.resume(at: LoomHostClock.now)
         extraWork = 0

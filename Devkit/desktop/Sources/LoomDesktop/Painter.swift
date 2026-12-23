@@ -148,7 +148,7 @@ final class Painter {
         followsPointer = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
         cubes.begin(at: time)
-        animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
+        animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
         fireTimers.removeAll(keepingCapacity: true)
         let bounds = CGRect(origin: .zero, size: size)
@@ -211,7 +211,7 @@ final class Painter {
     }
 
     private func gather(_ e: Element, into siblings: inout [Element]) {
-        let lifted = reorder.flatMap { $0.isLifted ? $0.loop : nil }
+        let lifted = reorder.flatMap { $0.drag.isActive ? $0.loop : nil }
         for c in e.children where !look(c).skipped && e.hostsChosenAlternative(c) {
             if !c.kind.isTransparent || c.style.zIndex != 0 || c === lifted || e === lifted { siblings.append(c) } else { gather(c, into: &siblings) }
         }
@@ -228,7 +228,7 @@ final class Painter {
     }
 
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
-        if let reorder, reorder.isLifted {
+        if let reorder, reorder.drag.isActive {
             if e === reorder.container { gap(reorder, canvas) }
             if e === reorder.loop { return drawRows(reorder, canvas, visible) }
         }
@@ -336,10 +336,27 @@ final class Painter {
         let (seen, scrolled) = (showsGuarded, strips.count)
         if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
         (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
+        let layered = !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.draws && ![.text, .image, .media, .svg].contains(e.kind)
+        if layered, c.alpha < canvas.alpha * 0.999 {
+            let faded = c.faded { canvas in
+                glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
+            }
+            if faded { return }
+            (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
+        }
         compose(e, look, shown, c, bounds, radii, resting: resting, visible)
     }
 
     private func compose(_ e: Element, _ look: Look, _ shown: Shown?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
+        guard let shadow = shadow(e, shown), shadow.followsContent, shadow.ink.a > 0 else {
+            return draw(e, look, shown, c, bounds, radii, resting: resting, visible)
+        }
+        c.shaded(dx: shadow.dx, dy: shadow.dy, radius: shadow.radius, shadow.ink) {
+            draw(e, look, shown, c, bounds, radii, resting: resting, visible)
+        }
+    }
+
+    private func draw(_ e: Element, _ look: Look, _ shown: Shown?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
         let area = c.t.area(bounds)
         if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
             if area.touches(visible) { again(1.0 / 60) }
@@ -604,6 +621,13 @@ final class Painter {
         }
     }
 
+    private func shadow(_ e: Element, _ shown: Shown?) -> (dx: Double, dy: Double, radius: Double, ink: Ink, followsContent: Bool)? {
+        guard case let .record(r) = e.style.shadowStyle else { return nil }
+        let radius = r["radius"]?.asDouble ?? 6
+        let ink = palette.ink(r["color"].flatMap { ColorRef($0) }, "black").faded(shown?.shadowOpacity ?? r["opacity"]?.asDouble ?? 0.18)
+        return (r["x"]?.asDouble ?? 0, r["y"]?.asDouble ?? radius / 3, radius, ink, !e.style.pathData.isEmpty || r["path"] == .bool(false))
+    }
+
     private func box(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ shown: Shown? = nil, resting: Affine, in visible: Area) -> (() -> Void)? {
         let s = e.style
         if e.kind == .searchField, s.stripWheel { return nil }
@@ -611,10 +635,8 @@ final class Painter {
         defer { ripple(e, c, bounds, radii) }
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
         if e.kind == .searchField, radii.isZero { radii = Radii(Double(bounds.height) / 2) }
-        if case let .record(r) = s.shadowStyle {
-            let radius = r["radius"]?.asDouble ?? 6
-            let ink = palette.ink(r["color"].flatMap { ColorRef($0) }, "black").faded(shown?.shadowOpacity ?? r["opacity"]?.asDouble ?? 0.18)
-            c.shadow(bounds, radii, dx: r["x"]?.asDouble ?? 0, dy: r["y"]?.asDouble ?? radius / 3, blur: radius, ink)
+        if let shadow = shadow(e, shown) {
+            if !shadow.followsContent { c.shadow(bounds, radii, dx: shadow.dx, dy: shadow.dy, blur: shadow.radius, shadow.ink) }
         } else if s.shadow > 0 {
             c.shadow(bounds, radii, dx: 0, dy: Double(s.shadow) / 3, blur: Double(s.shadow), Ink(0, 0, 0, shown?.shadowOpacity ?? 0.18))
         }

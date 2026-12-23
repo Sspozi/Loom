@@ -89,9 +89,11 @@ public enum LoomKeyNames {
 
     public static func shortcut(_ keyCode: UInt16, characters: String?, modifiers: LoomModifierFlags) -> String? {
         if keyCode == 48 { return "tab" }
-        guard !modifiers.isDisjoint(with: [.control, .command]), let characters = characters?.lowercased(),
-              characters.count == 1, let scalar = characters.unicodeScalars.first,
-              ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) else { return nil }
+        guard !modifiers.isDisjoint(with: [.control, .command]) else { return nil }
+        guard let characters = characters?.lowercased(), characters.count == 1, let scalar = characters.unicodeScalars.first,
+              ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) else {
+            return modifiers.contains(.shift) ? digit(keyCode).map { "\($0)" } : nil
+        }
         return characters
     }
 }

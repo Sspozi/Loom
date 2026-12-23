@@ -67,8 +67,23 @@ extension Codegen {
             return "malformed colour \"\(text)\": write a theme token such as .accent, or #rgb, #rrggbb or #rrggbbaa"
         }
         guard let theme = themeVocabulary else { return nil }
-        guard let unknown = Codegen.tokens(in: ref).first(where: { $0 != "none" && $0 != "clear" && !theme.colors.contains(Codegen.shadeBase($0)) }) else { return nil }
+        guard let unknown = Codegen.tokens(in: ref).first(where: { $0 != "none" && $0 != "clear" && !theme.colors.contains(Codegen.shadeBase($0)) && !definesToken(Codegen.shadeBase($0)) }) else { return nil }
         return "unknown colour token .\(unknown)" + Codegen.knownNames(near: Codegen.shadeBase(unknown), in: theme.colors, kind: "colour tokens")
+    }
+
+    func definesToken(_ name: String) -> Bool {
+        var layers: [ExprAST] = []
+        for m in file.meta {
+            if m.key == "tokens" { layers.append(m.value) }
+            if m.key == "tokensState", case let .literal(.string(slot)) = m.value { layers += file.state.filter { $0.0 == slot }.map(\.1) }
+        }
+        return layers.contains { layer in
+            switch layer {
+            case let .record(fields): return fields.contains { $0.0 == name }
+            case let .literal(.record(record)): return record[name] != nil
+            default: return false
+            }
+        }
     }
 
     func fontProblem(_ text: String) -> String? {

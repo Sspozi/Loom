@@ -13,11 +13,12 @@ pub struct Turned {
     pub place: Transform,
     pub picture: Rc<EffectImage>,
     pub clips: Vec<(Bounds<Pixels>, [f32; 4])>,
+    pub opacity: f32,
 }
 
 impl PartialEq for Turned {
     fn eq(&self, other: &Self) -> bool {
-        self.place == other.place && self.clips == other.clips && Rc::ptr_eq(&self.picture, &other.picture)
+        self.place == other.place && self.clips == other.clips && self.opacity == other.opacity && Rc::ptr_eq(&self.picture, &other.picture)
     }
 }
 
@@ -40,7 +41,7 @@ impl Turned {
         let [w, h] = self.picture.texture.size.map(|side| side as f32);
         let Some(back) = self.place.post_scale(scale, scale).invert().map(|t| t.post_scale(1. / w, 1. / h)) else { return };
         let Some(area) = area(self.bounds().dilate(px(1. / scale)), scale) else { return };
-        let mut params = vec![back.sx, back.kx, back.tx, self.clips.len() as f32, back.ky, back.sy, back.ty, 0.];
+        let mut params = vec![back.sx, back.kx, back.tx, self.clips.len() as f32, back.ky, back.sy, back.ty, self.opacity];
         for (clip, radii) in &self.clips {
             params.extend([clip.left(), clip.top(), clip.right(), clip.bottom()].map(|edge| f32::from(edge) * scale));
             params.extend(radii.map(|radius| radius * scale));
@@ -82,17 +83,17 @@ mod tests {
 
     #[test]
     fn the_whole_picture_turns_and_mirrors_under_the_clip() {
-        let quarter = shot("quarter", 60., || corner(|| loom_turn_end(0., 1., -1., 0., 60., 0.)));
+        let quarter = shot("quarter", 60., || corner(|| loom_turn_end(0., 1., -1., 0., 60., 0., 1.)));
         for (x, y, color) in [(45., 25., 0x0000ff), (35., 25., 0xff0000), (45., 15., 0xff0000), (25., 25., 0xffffff), (55., 15., 0xffffff)] {
             near(&quarter, x, y, color, 1).unwrap();
         }
-        let mirrored = shot("mirrored", 60., || corner(|| loom_turn_end(-1., 0., 0., 1., 60., 0.)));
+        let mirrored = shot("mirrored", 60., || corner(|| loom_turn_end(-1., 0., 0., 1., 60., 0., 1.)));
         for (x, y, color) in [(35., 15., 0x0000ff), (45., 15., 0xff0000), (35., 25., 0xff0000), (25., 15., 0xffffff)] {
             near(&mirrored, x, y, color, 1).unwrap();
         }
         let clipped = shot("clipped", 60., || {
             loom_clip_push(0., 0., 40., 60.);
-            corner(|| loom_turn_end(-1., 0., 0., 1., 60., 0.));
+            corner(|| loom_turn_end(-1., 0., 0., 1., 60., 0., 1.));
             loom_clip_pop();
         });
         near(&clipped, 35., 15., 0x0000ff, 1).unwrap();
@@ -108,7 +109,7 @@ mod tests {
             quad(0., 0., 60., 0xff0000ff);
             loom_clip_pop();
             loom_turn_clip(0., 0., 60., 60., 20., 0., 30., 0.);
-            assert!(loom_turn_end(0., 1., -1., 0., 60., 0.));
+            assert!(loom_turn_end(0., 1., -1., 0., 60., 0., 1.));
         };
         let flat = shot("rounded", 60., round);
         for (x, y, color) in [(1., 1., 0xffffff), (59., 1., 0xff0000), (55., 55., 0xffffff), (1., 59., 0xff0000), (7., 7., 0xff0000), (45., 45., 0xff0000)] {
@@ -122,8 +123,8 @@ mod tests {
             quad(0., 0., 60., 0xff0000ff);
             loom_clip_pop();
             loom_turn_clip(0., 0., 60., 60., 20., 0., 0., 0.);
-            assert!(loom_turn_end(0., 1., -1., 0., 60., 0.));
-            assert!(loom_turn_end(-1., 0., 0., 1., 60., 0.));
+            assert!(loom_turn_end(0., 1., -1., 0., 60., 0., 1.));
+            assert!(loom_turn_end(-1., 0., 0., 1., 60., 0., 1.));
         });
         for (x, y, color) in [(59., 1., 0xffffff), (1., 1., 0xff0000), (59., 59., 0xff0000)] {
             near(&nested, x, y, color, 1).unwrap();
@@ -132,7 +133,7 @@ mod tests {
 
     #[test]
     fn a_slanted_edge_is_smooth() {
-        let slanted = shot("slanted", 60., || corner(|| loom_turn_end(0.8, 0.6, -0.6, 0.8, 18., -10.)));
+        let slanted = shot("slanted", 60., || corner(|| loom_turn_end(0.8, 0.6, -0.6, 0.8, 18., -10., 1.)));
         near(&slanted, 18., 15., 0xff0000, 1).unwrap();
         let mixed = slanted.pixels().filter(|p| p[0] == 255 && (20..235).contains(&p[1])).count();
         assert!(mixed > 20, "{mixed}");

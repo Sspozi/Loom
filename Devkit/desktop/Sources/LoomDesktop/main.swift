@@ -85,6 +85,14 @@ do {
         }
         Log.warn("displays: " + describe())
         Desktop.displays = Platform.current.screens.observeParameters { Log.warn("displays changed: " + describe()) }
+        #if os(Linux)
+        let input = Platform.current.input
+        func listLanguages(_: Notification? = nil) {
+            Log.warn("keyboard: \(input.keyboardLanguage ?? "unknown") of \(input.keyboardLanguages.joined(separator: ", "))")
+        }
+        listLanguages()
+        _ = NotificationCenter.default.addObserver(forName: input.keyboardSelectionDidChange, object: nil, queue: nil, using: listLanguages)
+        #endif
         #if os(Windows)
         Desktop.network = Platform.current.network.observePath(on: .main) { Log.warn("network: connected \($0.isConnected), metered \($0.isMetered)") }
         #endif

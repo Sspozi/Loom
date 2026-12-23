@@ -655,7 +655,7 @@ impl Line {
                 }
             }
         }
-        let pad = max_size * 2.0;
+        let pad = max_size * REACH;
         Self {
             row,
             width,
@@ -913,6 +913,14 @@ impl Block {
     }
 }
 
+const REACH: f32 = 2.;
+
+fn boxed([left, top, right, bottom]: [f32; 4], x: f32, baseline: f32, scale: f32) -> Bounds<Pixels> {
+    let at = |v: f32, w: f32| point(px(x + v * scale), px(baseline + w * scale));
+    let (a, b) = (at(left, top), at(right, bottom));
+    Bounds::from_corners(a.min(&b), a.max(&b))
+}
+
 pub enum Mark {
     Rect(Bounds<Pixels>, Hsla),
     Glyph { origin: [f32; 2], font_id: FontId, glyph_id: GlyphId, size: Pixels, color: Hsla },
@@ -961,27 +969,29 @@ impl Block {
         Some(marks)
     }
 
+    fn drawn_line(&self, line: usize) -> Option<(&Line, &[Segment])> {
+        self.drawing(line).map(|(line, segments, _)| (line, segments)).filter(|(_, segments)| segments.iter().any(|s| s.layout.is_some()))
+    }
+
+    pub fn area(&self, line: usize, x: f32, baseline: f32, scale: f32) -> Option<Bounds<Pixels>> {
+        let (line, _) = self.drawn_line(line)?;
+        let (top, bottom) = (line.reach_top.min(-self.ascent * 1.5), line.reach_bottom.max(self.descent * 1.5));
+        Some(boxed([line.reach_left, top, line.reach_right, bottom], x, baseline, scale))
+    }
+
+    pub fn ink(&self, line: usize, x: f32, baseline: f32, scale: f32) -> Option<Bounds<Pixels>> {
+        let (line, segments) = self.drawn_line(line)?;
+        let side = segments.iter().flat_map(|s| &s.styles).map(|(_, style)| style.size).fold(0., f32::max);
+        let pad = REACH * side;
+        Some(boxed([line.reach_left + pad, line.reach_top + pad - side, line.reach_right - pad, line.reach_bottom - pad + 0.3 * side], x, baseline, scale))
+    }
+
     pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
         if !(opacity > 0.) {
             return;
         }
-        let Some((line, segments, part)) = self.drawing(line) else { return };
-        if !segments.iter().any(|s| s.layout.is_some()) {
-            return;
-        }
-        let (left_a, left_b) = (x + line.reach_left * scale, x + line.reach_right * scale);
-        let (left, right) = (left_a.min(left_b), left_a.max(left_b));
-        let (top_a, top_b) = (
-            baseline + line.reach_top.min(-self.ascent * 1.5) * scale,
-            baseline + line.reach_bottom.max(self.descent * 1.5) * scale,
-        );
-        let (top, bottom) = (top_a.min(top_b), top_a.max(top_b));
-        let mask = window.content_mask().bounds;
-        if right <= f32::from(mask.left())
-            || left >= f32::from(mask.right())
-            || bottom <= f32::from(mask.top())
-            || top >= f32::from(mask.bottom())
-        {
+        let (Some(area), Some((_, segments, part))) = (self.area(line, x, baseline, scale), self.drawing(line)) else { return };
+        if !area.intersects(&window.content_mask().bounds) {
             return;
         }
         let device = window.scale_factor();

@@ -100,17 +100,26 @@ enum LoomLinkScanner {
     }
 
     private static func mailtoLink(_ units: [UInt16], at colon: Int, before end: Int) -> Range<Int>? {
-        let start = colon + 1
+        guard var cursor = mailtoRecipientEnd(units, from: colon + 1, before: end) else { return nil }
+        while cursor < end, units[cursor] == 44,
+              let next = mailtoRecipientEnd(units, from: cursor + 1, before: end) {
+            cursor = next
+        }
+        if cursor < end, units[cursor] == 63 {
+            cursor = tailEnd(units, from: cursor, before: end, mailtoQuery: true)
+        }
+        return (colon - 6) ..< cursor
+    }
+
+    private static func mailtoRecipientEnd(_ units: [UInt16], from start: Int, before end: Int) -> Int? {
         var sign = start
         while sign < end, isMailUnit(units, at: sign, from: start) {
             guard units[sign] != 35 else { return nil }
             sign += 1
         }
         guard start < sign, sign < end, units[sign] == 64,
-              isMailLetter(units, at: start) || units[start] == 95 || units[start] == 37,
-              let domain = mailDomain(units, at: sign, before: end) else { return nil }
-        let asks = domain.upperBound < end && units[domain.upperBound] == 63
-        return (colon - 6) ..< (asks ? tailEnd(units, from: domain.upperBound, before: end) : domain.upperBound)
+              isMailLetter(units, at: start) || units[start] == 95 || units[start] == 37 else { return nil }
+        return mailDomain(units, at: sign, before: end)?.upperBound
     }
 
     private static func mailDomain(_ units: [UInt16], at sign: Int, before end: Int) -> Range<Int>? {
@@ -162,15 +171,21 @@ enum LoomLinkScanner {
         return tailEnd(units, from: range.lowerBound, before: limit) == range.upperBound
     }
 
-    private static func tailEnd(_ units: [UInt16], from start: Int, before limit: Int) -> Int {
+    private static func tailEnd(_ units: [UInt16], from start: Int, before limit: Int, mailtoQuery: Bool = false) -> Int {
         var open: [UInt16] = []
         var end = start
         while end < limit {
             let unit = units[end]
+            let opens = unit == 40 || unit == 91 || unit == 123
+            if mailtoQuery, unit == 44 || opens {
+                var colon = end + 1
+                while colon < limit, isASCIIAlphanumeric(units[colon]) { colon += 1 }
+                if colon > end + 1, hasSchemeMark(units, at: colon, before: limit) { break }
+            }
             if let opening = openingBracket(for: unit) {
                 guard open.last == opening else { break }
                 open.removeLast()
-            } else if unit == 40 || unit == 91 || unit == 123 {
+            } else if opens {
                 open.append(unit)
             }
             end += 1

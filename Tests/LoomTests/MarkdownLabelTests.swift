@@ -101,6 +101,23 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(labelCode.links.map(\.target), ["https://example.com"])
     }
 
+    func testAnEscapedBacktickDoesNotHideALaterRichLink() {
+        let later = LoomRichMarkdown.parse(#"Close it with \` first, see [docs](https://example.com) or `help`"#)
+        XCTAssertEqual(later.string, "Close it with ` first, see docs or help")
+        XCTAssertEqual(later.links.map(\.range), [NSRange(location: 27, length: 4)])
+        XCTAssertEqual(later.links.map(\.target), ["https://example.com"])
+        XCTAssertEqual(later.runs.filter(\.code).map(\.length), [4])
+
+        let label = LoomRichMarkdown.parse(#"[a \` b](u) `y`"#)
+        XCTAssertEqual(label.string, "a ` b y")
+        XCTAssertEqual(label.links.map(\.range), [NSRange(location: 0, length: 5)])
+        XCTAssertEqual(label.links.map(\.target), ["u"])
+
+        let escapedSlash = LoomRichMarkdown.parse(#"\\`[a](u)` [b](v)"#)
+        XCTAssertEqual(escapedSlash.string, #"\[a](u) b"#)
+        XCTAssertEqual(escapedSlash.links.map(\.target), ["v"])
+    }
+
     func testEscapedOpeningBracketsDoNotStartLinks() {
         for source in [#"\[x](y)"#, #"a\[x](y)"#] {
             let escaped = LoomMarkdown.parse(source)

@@ -85,6 +85,28 @@ final class ShaderCodeTests: XCTestCase {
         }
     }
 
+    func testArgumentsReadInALoopCountAsAllEight() throws {
+        func compile(_ body: String, _ call: String) throws {
+            _ = try LoomCompiler.compile("shader fill \"\"\"\nLOOM_FILL(fill) {\n\(body)\n}\n\"\"\"\n\(call)", trust: .app)
+        }
+        let numbers = "    float sum = 0;\n    for (int i = 0; i < 3; i++) sum += loom_arg(u, i, 0);\n    return half4(sum);"
+        let subscripts = "    float sum = 0;\n    for (int i = 0; i < 3; i++) sum += u.args[i + 1].x;\n    return half4(sum);"
+        let colors = "    half4 sum = half4(0);\n    for (int i = 0; i < 2; i++) sum += 0.5h * loom_color(u.args[i]);\n    return sum;"
+        XCTAssertEqual(LoomShaderCode.analyze(name: "fill", source: "LOOM_FILL(fill) {\n\(numbers)\n}", line: 1)?.argCount, 8)
+        XCTAssertEqual(LoomShaderCode.analyze(name: "fill", source: "LOOM_FILL(fill) {\n\(subscripts)\n}", line: 1)?.argCount, 8)
+        let looped = try XCTUnwrap(LoomShaderCode.analyze(name: "fill", source: "LOOM_FILL(fill) {\n\(colors)\n}", line: 1))
+        XCTAssertEqual(looped.argCount, 8)
+        XCTAssertEqual(looped.colorArgs, [])
+        XCTAssertTrue(looped.readsColorsByComputedIndex)
+        XCTAssertNoThrow(try compile(numbers, "MetalView(\"fill\", 0.1, 0.2, 0.3)"))
+        XCTAssertNoThrow(try compile(subscripts, "MetalView(\"fill\", 0.1, 0.2, 0.3)"))
+        XCTAssertNoThrow(try compile(colors, "MetalView(\"fill\", \"#ff0000\", \"#0000ff\")"))
+        XCTAssertNoThrow(try compile(numbers, "MetalView(\"fill\", passes: [[\"shader\": \"fill\", \"args\": [0.1, 0.2, 0.3]]])"))
+        XCTAssertThrowsError(try compile(numbers, "MetalView(\"fill\", \"#ff0000\")"))
+        XCTAssertThrowsError(try compile("    return half4(loom_arg(u, 0, 0));", "MetalView(\"fill\", 0.1, 0.2)"))
+        XCTAssertEqual(LoomShaderCode.analyze(name: "fill", source: "LOOM_FILL(fill) { return half4(u.args[].x + loom_arg(u, )); }", line: 1)?.argCount, 0)
+    }
+
     func testShadersInMetaAndValueRoundTrip() {
         let a = LoomShaderInfo(name: "alpha", kind: "fill", argCount: 2, colorArgs: [0, 1], source: "LOOM_FILL(alpha) {}", line: 4)
         let b = LoomShaderInfo(name: "beta", kind: "color", argCount: 1, colorArgs: [], source: "LOOM_COLOR_EFFECT(beta) {}", line: 9)

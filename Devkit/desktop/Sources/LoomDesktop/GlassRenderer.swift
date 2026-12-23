@@ -38,6 +38,17 @@ final class GlassRenderer {
     private(set) var paints = 0
     private var cache: [GlassCacheID: (key: GlassKey, bytes: [UInt8]?, frame: Int)] = [:]
     private var frame = 0
+    private var captures = false
+    private var refused = false
+
+    func capture(_ body: () -> Void) -> Bool {
+        let outer = (captures, refused)
+        (captures, refused) = (true, false)
+        body()
+        let holds = !refused
+        (captures, refused) = (outer.0, outer.1 || refused)
+        return holds
+    }
 
     var enabled: Bool { GlassSetting.active == .gpui }
 
@@ -48,6 +59,10 @@ final class GlassRenderer {
     }
 
     func draw(_ id: GlassCacheID, _ key: GlassKey, build: () -> [UInt8]?) -> Bool {
+        guard !captures else {
+            refused = true
+            return false
+        }
         var key = key
         key.numbers += [Double(GlassHost.size.width), Double(GlassHost.size.height), GlassHost.scale]
         let bytes: [UInt8]?

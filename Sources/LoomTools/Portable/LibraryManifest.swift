@@ -28,7 +28,7 @@ public struct LoomLibraryManifest: Codable {
     let functions: [Function]
 
     public static func load(_ file: URL) throws -> LoomLibrary {
-        let manifest = try LoomToolJSON.decode(Self.self, file: file)
+        let manifest = try LoomPortableJSON.decode(Self.self, file: file)
         var seen = Set<String>()
         guard !manifest.name.isEmpty, !manifest.name.contains(".") else {
             throw LoomToolError("invalid library name \(manifest.name)")

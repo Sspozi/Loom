@@ -13,7 +13,7 @@ public struct LoomHostProfileFile: Codable {
 
     public static func load(_ directory: URL) throws -> LoomHostProfile {
         let root = directory.standardizedFileURL
-        let file = try LoomToolJSON.decode(Self.self, file: root.appendingPathComponent(fileName))
+        let file = try LoomPortableJSON.decode(Self.self, file: root.appendingPathComponent(fileName))
         let prelude = try file.prelude.map { try String(contentsOf: resolve($0, in: root), encoding: .utf8) }
         let docs = try file.preludeDocs.map { try String(contentsOf: resolve($0, in: root), encoding: .utf8) }
         var topics: [String: () -> String?] = [:]
@@ -81,8 +81,22 @@ public struct LoomHostProfileFile: Codable {
     }
 
     private static func resolve(_ path: String, in root: URL) throws -> URL {
+        let isDrivePath = path.count >= 2 && path[path.index(after: path.startIndex)] == ":"
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("\\"), !isDrivePath else {
+            throw LoomToolError("\(path) is outside the profile")
+        }
+        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath()
         let url = root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
-        guard !path.hasPrefix("/"), url.path.hasPrefix(root.resolvingSymlinksInPath().path + "/") else {
+        let rootComponents = resolvedRoot.pathComponents
+        let urlComponents = url.pathComponents
+        guard urlComponents.count > rootComponents.count,
+              zip(rootComponents, urlComponents).allSatisfy({
+                  #if os(Windows)
+                  $0.caseInsensitiveCompare($1) == .orderedSame
+                  #else
+                  $0 == $1
+                  #endif
+              }) else {
             throw LoomToolError("\(path) is outside the profile")
         }
         return url

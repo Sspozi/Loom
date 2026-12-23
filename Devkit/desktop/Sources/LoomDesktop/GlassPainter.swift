@@ -129,7 +129,7 @@ extension Painter {
                 let s = child.style
                 if s.hidden { continue }
                 var t = t
-                if let reorder, reorder.isLifted {
+                if let reorder, reorder.drag.isActive {
                     if child === reorder.row { continue }
                     if child.parent === reorder.loop {
                         let shift = reorder.slide(of: child, at: time)

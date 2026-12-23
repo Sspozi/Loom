@@ -74,12 +74,47 @@ final class WallpaperTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(motion.picture(try swirl(3), in: CGSize(width: 200, height: 100), at: 13)).moving)
     }
 
-    func testOnlyAMorphAsksForFramesAndAHiddenWallpaperIsForgotten() throws {
-        let stage = try Stage("""
+    func testRetargetingStartsAtTheCurrentSwirlAndResizingKeepsItsClock() throws {
+        let motion = WallpaperMotion(), square = CGSize(width: 200, height: 200), wide = CGSize(width: 300, height: 100)
+        func frame(_ phase: Int, _ time: Double, _ size: CGSize) throws -> WallpaperMotion.Picture {
+            try XCTUnwrap(motion.picture(try swirl(phase), in: size, at: time)).picture
+        }
+        _ = try frame(0, 0, square)
+        _ = try frame(1, 1, square)
+        let middle = try frame(1, 1.1, square)
+        XCTAssertEqual(try frame(2, 1.1, square).bgra, middle.bgra)
+        let resized = try frame(2, 1.2, wide)
+        XCTAssertNotEqual(resized.height, middle.height)
+        let end = try frame(2, 1.6, wide)
+        XCTAssertNotEqual(resized.bgra, end.bgra)
+        XCTAssertEqual(end.bgra, try XCTUnwrap(WallpaperMotion().picture(try swirl(2), in: wide, at: 0)).picture.bgra)
+    }
+
+    private func wallpaperStage() throws -> Stage {
+        try Stage("""
         state phase = 0
         state shown = true
         ZStack { if shown { Rect().gradient(colors: \(four), type: "wallpaper", phase: phase).frame(width: 60, height: 60) } }
         """)
+    }
+
+    func testReduceMotionStopsTheSwirlAndDoesNotReplayIt() throws {
+        let stage = try wallpaperStage()
+        stage.nextFrame(at: 0)
+        stage.set("phase", .int(1))
+        XCTAssertNotNil(stage.nextFrame(at: 1))
+        stage.painter.reducesMotion = true
+        XCTAssertNil(stage.nextFrame(at: 1.1))
+        stage.set("phase", .int(2))
+        XCTAssertNil(stage.nextFrame(at: 1.2))
+        stage.painter.reducesMotion = false
+        XCTAssertNil(stage.nextFrame(at: 1.3))
+        stage.set("phase", .int(3))
+        XCTAssertNotNil(stage.nextFrame(at: 1.4))
+    }
+
+    func testOnlyAMorphAsksForFramesAndAHiddenWallpaperIsForgotten() throws {
+        let stage = try wallpaperStage()
         XCTAssertNil(stage.nextFrame(at: 0))
         XCTAssertEqual(stage.painter.wallpapers.count, 1)
         stage.set("phase", .int(1))

@@ -150,7 +150,15 @@ extension LoomCurve {
             let r = spread(given)
             let delay = max(0, r["delay"]?.asDouble ?? 0)
             if let response = r["spring"]?.asDouble ?? r["response"]?.asDouble {
-                let c = spring(response: response, bounce: r["bounce"]?.asDouble ?? 0, delay: delay)
+                var c = spring(response: response, bounce: r["bounce"]?.asDouble ?? 0, delay: delay)
+                if let duration = r["duration"]?.asDouble {
+                    let given = r["springDuration"]?.asDouble
+                    guard duration.isFinite, duration > 0, given.map({ $0.isFinite && $0 > 0 }) ?? true else { return (0, nil) }
+                    if case let .spring(mass, stiffness, damping, _) = c.kind {
+                        c.kind = .spring(mass: mass, stiffness: stiffness, damping: damping, springDuration: given.map { min(10, max(0.001, $0)) } ?? c.duration)
+                    }
+                    c.duration = min(10, duration)
+                }
                 return (c.duration, c)
             }
             if let stiffness = r["stiffness"]?.asDouble {

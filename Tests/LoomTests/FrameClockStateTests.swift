@@ -131,4 +131,38 @@ final class FrameClockStateTests: XCTestCase {
         registry.deliver(at: 20.10, ordered: true)
         XCTAssertEqual(events, ["1:0.10"])
     }
+
+    func testNextTickIsTheEarliestTimeASubscriberMayRun() {
+        let registry = LoomFrameClockRegistry()
+        var passed: [Double] = []
+        XCTAssertNil(registry.nextTick(after: 0))
+        let capped = registry.add(maxFps: 10, initialTimestamp: 0) { passed.append($0) }
+        XCTAssertEqual(registry.nextTick(after: 0) ?? 0, 0.09, accuracy: 1e-9)
+        registry.deliver(at: 0.05, ordered: true)
+        XCTAssertEqual(passed, [])
+        registry.deliver(at: 0.1, ordered: true)
+        XCTAssertEqual(passed, [0.1])
+        XCTAssertEqual(registry.nextTick(after: 0.12) ?? 0, 0.19, accuracy: 1e-9)
+
+        _ = registry.add(maxFps: 1) { _ in }
+        XCTAssertEqual(registry.nextTick(after: 0.12), 0.12)
+        registry.deliver(at: 0.12, ordered: true)
+        XCTAssertEqual(registry.nextTick(after: 0.12) ?? 0, 0.19, accuracy: 1e-9)
+        registry.remove(capped)
+        XCTAssertEqual(registry.nextTick(after: 0.12) ?? 0, 1.02, accuracy: 1e-9)
+        _ = registry.add(maxFps: 0, initialTimestamp: 0.12) { _ in }
+        XCTAssertEqual(registry.nextTick(after: 0.12), 0.12)
+    }
+
+    func testAPauseCountsForTheRateButNotForTheStep() {
+        let registry = LoomFrameClockRegistry()
+        var passed: [Double] = []
+        _ = registry.add(maxFps: 10, initialTimestamp: 0.1) { passed.append($0) }
+        registry.pause(for: 0.02)
+        registry.deliver(at: 0.2, ordered: true)
+        registry.deliver(at: 0.3, ordered: true)
+        XCTAssertEqual(passed.count, 2)
+        XCTAssertEqual(passed.first ?? 0, 0.08, accuracy: 1e-9)
+        XCTAssertEqual(passed.last ?? 0, 0.1, accuracy: 1e-9)
+    }
 }

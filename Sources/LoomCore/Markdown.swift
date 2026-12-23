@@ -143,7 +143,7 @@ public struct LoomMarkdown {
         let following = Dictionary(uniqueKeysWithValues: zip(ticks, ticks.dropFirst()))
         var i = 0
         while i < units.count {
-            if units[i] == tick, let close = following[i], close > i + 1 {
+            if units[i] == tick, !escapedTerminator(in: units, at: i), let close = following[i], close > i + 1 {
                 for position in (i + 1)..<close { interior[position] = true }
                 i = close + 1
             } else {

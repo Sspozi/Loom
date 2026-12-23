@@ -527,7 +527,7 @@ final class GlassTests: XCTestCase {
             let rest = paint(screen, at: 1)
             screen.down(CGPoint(x: 30, y: 75), button: 0, clicks: 1, modifiers: 0)
             screen.move(CGPoint(x: 30, y: 180), held: true)
-            XCTAssertEqual(screen.reorder?.isHeld, true)
+            XCTAssertEqual(screen.reorder?.drag.phase, .dragging)
             let lifted = paint(screen, at: 2)
             if !grouped { XCTAssertEqual(try XCTUnwrap(lifted.last).minY, rest[1].minY + 105, accuracy: 1) }
             XCTAssertEqual(try XCTUnwrap(lifted.last).midY, 180, accuracy: 3, "grouped \(grouped)")
@@ -542,7 +542,7 @@ final class GlassTests: XCTestCase {
         let held = try XCTUnwrap(screen.painter.swells.values.first)
         XCTAssertTrue(held.press.pressed)
         screen.move(CGPoint(x: 200, y: 120), held: true)
-        XCTAssertEqual(screen.reorder?.isHeld, true)
+        XCTAssertEqual(screen.reorder?.drag.phase, .dragging)
         XCTAssertFalse(held.press.pressed)
 
         let lift = Screen.reportsLift

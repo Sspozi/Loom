@@ -8,6 +8,22 @@ closure = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2] / "sync
 
 
 class SyncFixturesTests(unittest.TestCase):
+    def test_nested_screens_keep_their_own_mocks(self):
+        files = {
+            "left/item.loom": 'Text("Left")',
+            "left/item.mock.json": '{"scenarios":{"left":{}}}',
+            "right/item.loom": 'Text("Right")',
+            "right/item.mock.json": '{"scenarios":{"right":{}}}',
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for name, source in files.items():
+                file = root / "screens" / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(source, encoding="utf-8")
+            screens = {"left/item": "screens", "right/item": "screens"}
+            self.assertEqual(closure(root, screens), files)
+
     def test_nested_relative_imports_keep_their_paths(self):
         files = {
             "sample.loom": 'import "./summary.loom"\nimport "./left/item.loom"\nimport "./right/item.loom"',

@@ -74,6 +74,9 @@ final class GradientSpacePortableTests: XCTestCase {
         XCTAssertEqual(LoomGradientSampling.samples(LoomRecord([:])), 8)
         XCTAssertEqual(LoomGradientSampling.samples(LoomRecord(["samples": .int(1)])), 2)
         XCTAssertEqual(LoomGradientSampling.samples(LoomRecord(["samples": .int(500)])), 64)
+        XCTAssertEqual(LoomGradientSampling.samples(LoomRecord(["samples": .double(1e20)])), 64)
+        XCTAssertEqual(LoomGradientSampling.samples(LoomRecord(["samples": .double(-1e20)])), 2)
+        XCTAssertEqual(LoomGradientSampling.samples(LoomRecord(["samples": .double(.infinity)])), 8)
         XCTAssertNil(LoomGradientSampling.sampleAt(LoomRecord(["sampleAt": .double(.nan)])))
         XCTAssertEqual(LoomGradientSampling.sampleAt(LoomRecord(["sampleAt": .double(12.5)])), 12.5)
     }

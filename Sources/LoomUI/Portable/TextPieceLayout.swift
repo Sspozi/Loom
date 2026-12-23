@@ -22,7 +22,7 @@ struct TextPieceRange: Equatable {
 
     init?(_ value: Value) {
         guard case let .list(bounds) = value, bounds.count == 2, let from = bounds[0].asInt, let to = bounds[1].asInt,
-              abs(from) <= Self.limit, abs(to) <= Self.limit else { return nil }
+              (-Self.limit ... Self.limit).contains(from), (-Self.limit ... Self.limit).contains(to) else { return nil }
         self.init(from: from, to: to)
     }
 

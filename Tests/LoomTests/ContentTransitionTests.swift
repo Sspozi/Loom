@@ -26,6 +26,17 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertNil(text("push", "same", "same"))
     }
 
+    func testPushNumericReadsTheSignBehindADirectionMark() {
+        for mark in ["\u{200E}", "\u{200F}", "\u{061C}"] {
+            XCTAssertEqual(text("pushNumeric", "\(mark)-6", "\(mark)-5")?.entersFrom, -1, mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)-5", "\(mark)-6")?.entersFrom, 1, mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)\u{2212}\u{6F5}", "\u{6F1}")?.entersFrom, -1, mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)-3", "3")?.entersFrom, -1, mark)
+            XCTAssertEqual(text("pushNumeric", "3", "\(mark)-3")?.entersFrom, 1, mark)
+            XCTAssertEqual(text("pushNumeric", "\(mark)5", "\(mark)6")?.entersFrom, -1, mark)
+        }
+    }
+
     func testReducedMotionKeepsOnlyFades() {
         for name in ["push", "pushDown", "pushUp", "fade", "textMorph"] { XCTAssertEqual(text(name, reduced: true)?.entersFrom, 0, name) }
         XCTAssertNil(text("pushNumeric", reduced: true))

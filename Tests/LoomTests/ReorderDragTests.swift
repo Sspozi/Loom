@@ -1,5 +1,6 @@
 import Foundation
-@testable import LoomUI
+import LoomCompiler
+@testable import LoomCore
 import XCTest
 
 final class ReorderDragTests: XCTestCase {
@@ -98,19 +99,6 @@ final class ReorderDragTests: XCTestCase {
         XCTAssertFalse(row.hasMoved)
     }
 
-    func testOnlyARowAtTheEdgeOfItsCardTakesTheCardCorners() {
-        let card = CGRect(x: 0, y: 0, width: 100, height: 200)
-        func shape(_ y: CGFloat, radius: CGFloat = 12) -> ReorderLiftShape {
-            ReorderLiftShape(slot: CGRect(x: 0, y: y, width: 100, height: 40), card: card, cornerRadius: radius)
-        }
-        XCTAssertNil(shape(80).card)
-        XCTAssertEqual(shape(0).card, card)
-        XCTAssertEqual(shape(160).card, card.offsetBy(dx: 0, dy: -160))
-        XCTAssertEqual(shape(0, radius: 500).radius, 50)
-        XCTAssertNil(ReorderLiftShape(slot: card, card: nil, cornerRadius: 9).card)
-        XCTAssertEqual(ReorderLiftShape(slot: card, card: nil, cornerRadius: 9).radius, 0)
-    }
-
     func testVoiceOverOffersOnlyTheMovesThatStayInRange() {
         XCTAssertEqual(ReorderMove.available(from: 1, in: 0...2), [.back, .forward])
         XCTAssertEqual(ReorderMove.available(from: 0, in: 0...2), [.forward])
@@ -139,5 +127,17 @@ final class ReorderDragTests: XCTestCase {
         XCTAssertEqual(ReorderMove.destination(from: 5, by: action.offset, in: 4...6), 6)
         XCTAssertNil(ReorderMove.destination(from: 5, by: action.offset, in: 4...5))
         XCTAssertNil(ReorderMove.destination(from: 6, by: action.offset, in: 4...6))
+    }
+
+    func testTheMovableRangeStopsAtItsReach() throws {
+        let doc = try LoomCompiler.compile("""
+        VStack { for row in range(8) key row { Text(str(row)).moveDisabled(row == 6) }.onMove { emit("move", from, to) } }
+        """)
+        let runtime = LoomRuntime(document: doc)
+        let rows = try XCTUnwrap(runtime.root.children.first)
+        XCTAssertEqual(rows.movableRange(around: 3), 0...5)
+        XCTAssertEqual(rows.movableRange(around: 3, reach: 1), 2...4)
+        XCTAssertEqual(rows.movableRange(around: 5, reach: 1), 4...5)
+        XCTAssertNil(rows.movableRange(around: 6, reach: 1))
     }
 }

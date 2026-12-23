@@ -7,6 +7,7 @@ public struct LoomShaderInfo: Equatable {
     public var colorArgs: [Int]
     public var source: String
     public var line: Int
+    public var readsColorsByComputedIndex = false
 
     public init(name: String, kind: String, argCount: Int, colorArgs: [Int], source: String, line: Int) {
         self.name = name
@@ -42,6 +43,7 @@ public enum LoomShaderCode {
         var kind: String?
         var count = 0
         var colors: Set<Int> = []
+        var anyColor = false
         var i = scanner.startIndex
         while i < scanner.endIndex {
             switch scanner.utf8[i] {
@@ -61,8 +63,8 @@ public enum LoomShaderCode {
             case 108:
                 if let index = scanner.matchLoomArg(at: i) {
                     count = max(count, min(index, 7) + 1)
-                } else if let index = scanner.matchLoomColor(at: i) {
-                    colors.insert(index)
+                } else if let read = scanner.matchLoomColor(at: i) {
+                    if let index = read.index { colors.insert(index) } else { anyColor = true }
                 }
             default:
                 break
@@ -70,7 +72,9 @@ public enum LoomShaderCode {
             scanner.utf8.formIndex(after: &i)
         }
         guard let kind else { return nil }
-        return LoomShaderInfo(name: name, kind: kind, argCount: min(count, 8), colorArgs: colors.sorted(), source: source, line: line)
+        var info = LoomShaderInfo(name: name, kind: kind, argCount: min(count, 8), colorArgs: colors.sorted(), source: source, line: line)
+        info.readsColorsByComputedIndex = anyColor
+        return info
     }
 
     public static func shaders(in meta: LoomRecord) -> [LoomShaderInfo] {
@@ -235,17 +239,34 @@ public enum LoomShaderCode {
 
         func matchArgsSubscript(at index: Index) -> Int? {
             guard let (_, value) = parseArgsSubscript(at: index) else { return nil }
-            return value
+            return value ?? 7
         }
 
-        private func parseArgsSubscript(at index: Index) -> (next: Index, value: Int)? {
+        private func parseArgsSubscript(at index: Index) -> (next: Index, value: Int?)? {
             guard let afterU = matchByte(117, at: index) else { return nil }
             guard let afterDot = matchByte(46, at: skipWhitespace(afterU)) else { return nil }
             guard let afterArgs = match(Self.argsWord, at: skipWhitespace(afterDot)) else { return nil }
             guard let afterOpen = matchByte(91, at: skipWhitespace(afterArgs)) else { return nil }
-            guard let digits = scanDigits(at: skipWhitespace(afterOpen)) else { return nil }
-            guard let afterClose = matchByte(93, at: skipWhitespace(digits.next)) else { return nil }
-            return (afterClose, digits.value)
+            let start = skipWhitespace(afterOpen)
+            if let digits = scanDigits(at: start), let afterClose = matchByte(93, at: skipWhitespace(digits.next)) {
+                return (afterClose, digits.value)
+            }
+            guard start < endIndex, utf8[start] != 93 else { return nil }
+            var depth = 1
+            var i = start
+            while i < endIndex {
+                let b = utf8[i]
+                utf8.formIndex(after: &i)
+                if b == 91 {
+                    depth += 1
+                } else if b == 93 {
+                    depth -= 1
+                    if depth == 0 { return (i, nil) }
+                } else if b == 59 || b == 123 || b == 125 {
+                    return nil
+                }
+            }
+            return nil
         }
 
         func matchLoomArg(at index: Index) -> Int? {
@@ -253,16 +274,18 @@ public enum LoomShaderCode {
             guard let afterOpen = matchByte(40, at: skipWhitespace(afterName)) else { return nil }
             guard let afterU = matchByte(117, at: skipWhitespace(afterOpen)) else { return nil }
             guard let afterComma = matchByte(44, at: skipWhitespace(afterU)) else { return nil }
-            guard let digits = scanDigits(at: skipWhitespace(afterComma)) else { return nil }
-            return digits.value
+            let start = skipWhitespace(afterComma)
+            if let digits = scanDigits(at: start) { return digits.value }
+            guard start < endIndex, utf8[start] != 41, utf8[start] != 44 else { return nil }
+            return 7
         }
 
-        func matchLoomColor(at index: Index) -> Int? {
+        func matchLoomColor(at index: Index) -> (index: Int?, next: Index)? {
             guard let afterName = match(Self.loomColorWord, at: index) else { return nil }
             guard let afterOpen = matchByte(40, at: skipWhitespace(afterName)) else { return nil }
             guard let parsed = parseArgsSubscript(at: skipWhitespace(afterOpen)) else { return nil }
-            guard matchByte(41, at: skipWhitespace(parsed.next)) != nil else { return nil }
-            return parsed.value
+            guard let afterClose = matchByte(41, at: skipWhitespace(parsed.next)) else { return nil }
+            return (parsed.value, afterClose)
         }
 
         func matchError(at index: Index, file: String.UTF8View) -> (line: Int, column: Int, message: String)? {

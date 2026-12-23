@@ -85,6 +85,32 @@ final class DocumentAudioTests: XCTestCase {
         XCTAssertEqual(screen.sound?.session.activeVoices, 0)
     }
 
+    func testAShortSoundIsHeardWhenTheOutputOpensOnTheSecondTry() throws {
+        device.isLate = true
+        let screen = try show("""
+        import audio
+        Rect().frame(width: 200, height: 100).onTap { audio.play("builtin:blip") }
+        """)
+        tap(screen, at: CGPoint(x: 50, y: 50))
+        XCTAssertEqual(device.loudest(within: 0.6), 0)
+        device.isLate = false
+        device.mixer?.deviceLost()
+        XCTAssertGreaterThan(device.loudest(within: 0.6), 0.1)
+        XCTAssertEqual(screen.sound?.session.activeVoices, 0)
+        XCTAssertEqual(device.loudest(within: 0.3), 0)
+    }
+
+    func testASoundThatWasPlayingIsNotRepeatedByANewOutput() throws {
+        let screen = try show("""
+        import audio
+        Rect().frame(width: 200, height: 100).onTap { audio.play("builtin:coin") }
+        """)
+        tap(screen, at: CGPoint(x: 50, y: 50))
+        XCTAssertGreaterThan(device.loudest(within: 0.05), 0.1)
+        device.mixer?.deviceLost()
+        XCTAssertEqual(device.loudest(within: 0.4), 0)
+    }
+
     func testTheNewRowIsHeardWhenTwoKeysArriveBetweenFrames() throws {
         let screen = try show("""
         state typed = 0
@@ -133,6 +159,31 @@ final class DocumentAudioTests: XCTestCase {
         if screen.runtime.root.kind == .scroll { screen.runtime.root.scrollOffset.y = 250 }
         XCTAssertEqual(before.minY, 300)
         XCTAssertEqual(screen.absoluteFrame(horn).minY, 50)
+    }
+
+    func testAMovedViewIsHeardWhereItIsSeen() throws {
+        let screen = try show("""
+        ZStack { Rect().frame(width: 20, height: 20).id("horn").sound("builtin:hum", loop: true).offset(x: 40, y: 10) }.frame(width: 200, height: 100)
+        """)
+        let horn = try XCTUnwrap(screen.element(withId: "horn"))
+        let seen = screen.window(horn).bounds(CGRect(origin: .zero, size: horn.frame.size))
+        XCTAssertEqual(seen.midX, 140)
+        XCTAssertEqual(screen.sound?.session.position?(horn), SIMD3(Float(seen.midX), Float(seen.midY), 0))
+    }
+
+    func testAnEmbeddedDocumentIsSilentWhileItIsNotShown() throws {
+        let child = try Screen(document: LoomCompiler.compile("Rect().frame(width: 50, height: 50).sound(\"builtin:hum\", loop: true)"), title: "", size: size, state: [:])
+        let screen = try show("""
+        state open = false
+        VStack { if open { Media("screen:child").frame(width: 50, height: 50) } }
+        """)
+        screen.embedded = { $0 == "screen:child" ? child : nil }
+        for (frame, open) in [true, false, true].enumerated() {
+            screen.change(0) { $0.set("open", .bool(open)) }
+            screen.frame(size, scale: 1, time: Double(frame + 1))
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertEqual(child.sound?.session.paused, !open)
+        }
     }
 
     func testASilentDocumentHasNoSession() throws {

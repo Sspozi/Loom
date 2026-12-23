@@ -102,6 +102,7 @@ pub(in crate::v2) struct Cache {
     pool: Map<(u32, u32), Vec<(GpuTexture, u64)>>,
     large_sizes: Map<(u32, u32), (u64, u64)>,
     pool_bytes: usize,
+    skipped_paints: u64,
     scratch_needed: u32,
     // Uncached targets drawn this frame return to the pool when it ends.
     transient: Vec<Layer>,
@@ -305,12 +306,27 @@ impl Cache {
         if self.spare_scenes.len() > SPARE_SCENE_LIMIT {
             self.spare_scenes.truncate(SPARE_SCENE_LIMIT);
         }
+        self.skipped_paints = 0;
+        self.trim_pool(POOL_IDLE_FRAMES);
+    }
+
+    pub(in crate::v2) fn skip_paint(&mut self) {
+        if self.skipped_paints < POOL_IDLE_FRAMES {
+            self.skipped_paints += 1;
+            if self.skipped_paints == POOL_IDLE_FRAMES {
+                self.trim_pool(0);
+            }
+        }
+    }
+
+    fn trim_pool(&mut self, max_idle: u64) {
+        let frame = self.frame;
         let mut freed = 0usize;
         self.pool.retain(|size, textures| {
             let bytes = texture_bytes(*size);
             let before = textures.len();
             let once = self.large_sizes.get(size).is_some_and(|(first, last)| first == last);
-            let idle = if once { 0 } else { POOL_IDLE_FRAMES };
+            let idle = if once { 0 } else { max_idle };
             textures.retain(|(_, returned)| frame.saturating_sub(*returned) <= idle);
             freed += (before - textures.len()) * bytes;
             !textures.is_empty()

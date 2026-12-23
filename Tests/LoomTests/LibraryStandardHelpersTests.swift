@@ -327,5 +327,33 @@ final class LibraryStandardHelpersTests: XCTestCase {
             XCTAssertEqual(text.contains(day.string(from: Date(timeIntervalSince1970: seconds))), !isNamed, text)
         }
     }
+
+    func testDateTimeNamesTheDaysAroundAClockChangeThatSkipsMidnight() throws {
+        for (name, month, day) in [("America/Nuuk", 3, 29), ("Africa/Cairo", 4, 24), ("Asia/Beirut", 3, 29), ("America/Havana", 3, 8), ("America/Santiago", 9, 6), ("Atlantic/Azores", 3, 29), ("Europe/Berlin", 3, 29)] {
+            let zone = try XCTUnwrap(TimeZone(identifier: name))
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            func formatter(_ time: DateFormatter.Style) -> DateFormatter {
+                let f = DateFormatter()
+                f.locale = Locale(identifier: "en_US")
+                f.timeZone = zone
+                f.dateStyle = .medium
+                f.timeStyle = time
+                return f
+            }
+            let full = formatter(.short), written = formatter(.none)
+            func shown(_ offset: Int, now: Int) throws -> String {
+                let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day + offset, hour: 15)))
+                let clock = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day + now, hour: 18)))
+                return LoomStandardLibrary.namingNearDay(date, writtenAs: written.string(from: date), in: full.string(from: date), now: clock, locale: full.locale, timeZone: zone)
+            }
+            XCTAssertTrue(try shown(0, now: 0).hasPrefix("Today"), name)
+            XCTAssertTrue(try shown(1, now: 0).hasPrefix("Tomorrow"), name)
+            XCTAssertTrue(try shown(-1, now: 0).hasPrefix("Yesterday"), name)
+            XCTAssertTrue(try shown(0, now: 1).hasPrefix("Yesterday"), name)
+            XCTAssertTrue(try shown(1, now: 1).hasPrefix("Today"), name)
+            XCTAssertFalse(try shown(3, now: 0).contains("day"), name)
+        }
+    }
     #endif
 }

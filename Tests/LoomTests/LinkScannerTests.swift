@@ -212,6 +212,54 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(scanned("mailto:#tag@example.com"), [])
     }
 
+    func testMailtoKeepsRecipientsAndHeadersInOneLink() {
+        let links = [
+            "mailto:alice@example.com,bob@example.org",
+            "mailto:alice@example.com,bob@example.org?subject=One,Two",
+            "MAILTO:a@x.com,b+news@y.org,jose\u{301}%23tag@z.net?cc=c@x.com,d@y.org&subject=Hi%20all",
+            "mailto:a@x.com,b@y.org?body=See(https%3A%2F%2Fexample.com)",
+        ]
+        for link in links {
+            let prefix = "👋 ("
+            let text = prefix + link + ")."
+            let range = NSRange(location: prefix.utf16.count, length: link.utf16.count)
+            XCTAssertEqual(LoomLinkScanner.ranges(in: Array(text.utf16)), [range], text)
+            #if !canImport(ObjectiveC)
+            XCTAssertEqual(detectedTextLinks(in: text, mentions: true).map(\.range), [range], text)
+            let runs = textLinkRuns(in: text)
+            XCTAssertEqual(runs.map(\.linked), [false, true, false], text)
+            XCTAssertEqual(runs.map { Array($0.text.utf16) }, [prefix, link, ")."].map { Array($0.utf16) }, text)
+            #endif
+        }
+    }
+
+    func testMailtoStopsBeforeSeparateLinks() {
+        let first = "mailto:a@x.com"
+        let list = first + ",b@y.org"
+        XCTAssertEqual(scanned("a@x.com,b@y.org"), ["a@x.com", "b@y.org"])
+        XCTAssertEqual(scanned(list + ","), [list])
+        XCTAssertEqual(scanned(first + ", b@y.org"), [first, "b@y.org"])
+        XCTAssertEqual(scanned(first + ",,b@y.org"), [first, "b@y.org"])
+        XCTAssertEqual(scanned(first + ",b#tag@y.org"), [first, "b#tag@y.org"])
+        XCTAssertEqual(scanned(first + ",mailto:b@y.org"), [first, "mailto:b@y.org"])
+        XCTAssertEqual(scanned(list + ",https://z.net"), [list, "https://z.net"])
+        XCTAssertEqual(scanned("slack://a@x.com,b@y.org"), [])
+        for address in [first, list] {
+            let mail = address + "?subject=Hi"
+            for suffix in [",https://z.net", "[https://z.net]", "(https://z.net)", "{https://z.net}"] {
+                XCTAssertEqual(scanned(mail + suffix), [mail, "https://z.net"], suffix)
+            }
+            XCTAssertEqual(scanned(mail + ",HTTPS://z.net"), [mail, "HTTPS://z.net"])
+        }
+        let url = "https://x.com/?next=a,https://y.org"
+        XCTAssertEqual(scanned(url), [url])
+    }
+
+    func testLongMailtoList() {
+        let link = "mailto:" + String(repeating: "a@x.com,", count: 8_000) + "b@y.org?subject=Hi"
+        XCTAssertEqual(LoomLinkScanner.ranges(in: Array(link.utf16)), [NSRange(location: 0, length: link.utf16.count)])
+    }
+
     func testPrefixedMailtoDoesNotMatchAsMailtoScheme() {
         XCTAssertEqual(scanned("xmailto:john@example.com"), ["john@example.com"])
         XCTAssertEqual(scanned("notmailto:john@example.com"), ["john@example.com"])

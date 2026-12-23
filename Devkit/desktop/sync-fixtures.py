@@ -164,9 +164,13 @@ def closure(root: pathlib.Path, screens: dict[str, str]) -> dict[str, str]:
             target = pathlib.PurePosixPath(normpath(path.parent / value))
             queue.append((folder, module, target))
     for name, folder in screens.items():
-        mock = root / folder / f"{name}.mock.json"
+        screen = pathlib.PurePosixPath(f"{name}.loom")
+        if screen.as_posix() not in sources:
+            continue
+        path = screen.with_suffix(".mock.json")
+        mock = root / folder / path
         if mock.exists():
-            found[mock.name] = mock.read_text(encoding="utf-8")
+            found[path.as_posix()] = mock.read_text(encoding="utf-8")
     return found
 
 

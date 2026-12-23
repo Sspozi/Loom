@@ -28,7 +28,7 @@ resvg = { version = "0.51", default-features = false, optional = true }
 serde = { version = "1", optional = true }
 wayland-client = { version = "0.31", optional = true }
 wayland-protocols = { version = "0.32", features = ["client", "unstable"], optional = true }
-x11rb = { version = "0.13", features = ["randr", "resource_manager", "screensaver"], optional = true }
+x11rb = { version = "0.13", features = ["randr", "resource_manager", "screensaver", "xkb"], optional = true }
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
