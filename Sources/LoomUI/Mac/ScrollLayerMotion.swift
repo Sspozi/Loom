@@ -15,6 +15,50 @@ public struct LoomGlidePath {
     public let content: CALayer
 }
 
+extension LoomRowPins {
+    func transform(for element: Element) -> LoomPluginTransform? {
+        guard let shift = shift(for: element) else { return nil }
+        return LoomPluginLayerPose.scale(x: 1, y: 1, movedBy: CGPoint(x: 0, y: shift))
+    }
+
+    func hitTransform(for element: Element) -> LoomPluginTransform? { transform(for: element) }
+}
+
+struct LoomRowPinMotion {
+    private let follower = LoomGlideFollower(key: "loom.rowPin.glide")
+
+    func stopAll() { follower.stopAll() }
+
+    private func flightPath(of scroll: Element) -> LoomGlidePath? {
+        guard let layer = scroll.renderObject as? ScrollLayer, let flight = layer.activeNavigation else { return nil }
+        return LoomRowMotion.verticalFlight(on: layer.content, key: flight.key) { from, begin, progress in
+            let track = LoomScrollFlightTiming.pinTrack(from: from, begin: begin, end: flight.end, progress: progress)
+            return LoomGlidePath(times: track.times, offsets: track.offsets, content: layer.content)
+        }
+    }
+
+    func place(in view: LoomView, source: LoomView, scroll: Element, _ update: (CGFloat, LoomGlidePath?) -> Void) {
+        let glide = source.glidePath(of: scroll) ?? flightPath(of: scroll)
+        let scale = view.content.contentsScale
+        LoomLayerTransaction.still { update(scale, glide) }
+    }
+
+    func apply(to element: Element, shift: CGFloat, hop: CGFloat?, key: @autoclosure () -> String, glide: LoomGlidePath?,
+               frames: (LoomGlidePath) -> (times: [TimeInterval], values: [CGFloat])) {
+        guard let layer = element.renderObject as? LoomPluginLayer else { return }
+        if let hop {
+            let animation = LoomRowMotion.slide(from: CGPoint(x: 0, y: hop), duration: 0.35, timing: LoomCurve.timingFunction(LoomView.scrollTiming))
+            layer.add(animation, forKey: key())
+        }
+        if let glide {
+            let track = frames(glide)
+            follower.follow(layer, times: track.times, values: track.values, base: shift, content: glide.content)
+        } else {
+            follower.stop(layer)
+        }
+    }
+}
+
 extension LoomGlideFollower {
     @discardableResult
     public func follow(_ layer: CALayer, path: LoomGlidePath, origin: CGFloat = 0, kinks: [CGFloat], base: CGFloat, position: (CGFloat) -> CGFloat?) -> Outcome {

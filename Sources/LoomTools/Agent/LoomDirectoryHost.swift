@@ -88,20 +88,7 @@ public final class LoomDirectoryHost: LoomAgentHost {
     public var themes: [(name: String, theme: LoomTheme)] { makeThemes() }
 
     public static func repositoryScreens(root: URL) -> [String: URL] {
-        var out: [String: URL] = [:]
-        let packages = root.appendingPathComponent("packages")
-        for package in (try? FileManager.default.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil)) ?? [] {
-            let sources = package.appendingPathComponent("Sources")
-            for target in (try? FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)) ?? [] {
-                let dir = target.appendingPathComponent("Loom")
-                for file in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "loom" && !file.lastPathComponent.hasSuffix(".test.loom") && !file.lastPathComponent.hasSuffix(".mock.loom") {
-                    if !FileManager.default.fileExists(atPath: file.deletingPathExtension().appendingPathExtension("loomb").path),
-                       let source = try? String(contentsOf: file, encoding: .utf8), LoomCompiler.isModuleSource(source) { continue }
-                    out[file.deletingPathExtension().lastPathComponent] = file
-                }
-            }
-        }
-        return out
+        LoomPortableCheck.repositoryScreens(root: root)
     }
 
     private func overrideFiles() -> [String] {

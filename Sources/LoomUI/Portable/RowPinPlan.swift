@@ -137,6 +137,32 @@ public struct LoomRowPinPlan {
         self.viewport = viewport
     }
 
+    struct Placement {
+        let top: CGFloat
+        let shift: CGFloat
+        let leader: Int?
+        let heldAway: Bool?
+    }
+
+    func placement(_ item: Item, at offset: CGFloat, scale: CGFloat, glide: [CGFloat]) -> Placement {
+        let top: CGFloat
+        let leader: Int?
+        if item.leading.isEmpty {
+            top = item.pin.top(at: offset)
+            leader = nil
+        } else {
+            let stacked = item.pin.stacked(at: offset, below: item.leading, viewport: viewport)
+            top = stacked.top
+            leader = stacked.leader.map { item.leaders[$0] }
+        }
+        let density = max(1, scale)
+        func snap(_ y: CGFloat) -> CGFloat { (y * density).rounded() / density }
+        let distance = abs(top - item.pin.start)
+        let shift = distance < 0.01 ? snap(top) + snap(-offset) : snap(top - offset)
+        let held = isHeld(item, top: top, at: offset) || glide.contains { isHeld(item, at: offset + $0) }
+        return Placement(top: top, shift: shift, leader: leader, heldAway: held ? distance >= item.pin.height / 2 : nil)
+    }
+
     public func top(_ item: Item, at offset: CGFloat) -> CGFloat {
         item.leading.isEmpty ? item.pin.top(at: offset) : item.pin.top(at: offset, below: item.leading, viewport: viewport)
     }
@@ -151,8 +177,11 @@ public struct LoomRowPinPlan {
     }
 
     public func isHeld(_ item: Item, at offset: CGFloat) -> Bool {
-        let top = top(item, at: offset)
-        return abs(top - item.pin.start) > LoomSpanPin.tolerance && top + item.pin.height > offset
+        isHeld(item, top: top(item, at: offset), at: offset)
+    }
+
+    private func isHeld(_ item: Item, top: CGFloat, at offset: CGFloat) -> Bool {
+        abs(top - item.pin.start) > LoomSpanPin.tolerance && top + item.pin.height > offset
     }
 
     public func glide(_ item: Item, times: [TimeInterval], offsets: [CGFloat], from offset: CGFloat) -> (times: [TimeInterval], values: [CGFloat]) {
@@ -164,6 +193,16 @@ public struct LoomRowPinPlan {
 }
 
 extension LoomSpanPin {
+    func release(from start: LoomSpanPin, previousTop: CGFloat?, to endTop: CGFloat) -> (progress: [CGFloat], values: [CGFloat])? {
+        let from = previousTop ?? start.top(at: 0)
+        if abs(endTop - top(at: 0)) > 0.01 || abs(from - start.top(at: 0)) > 0.01 {
+            let distance = from - endTop
+            return abs(distance) > 0.25 ? ([0, 1], [distance, 0]) : nil
+        }
+        let motion = Self.move(from: start, to: self)
+        return motion.values.contains { abs($0) > 0.25 } ? motion : nil
+    }
+
     public func placed(at offset: CGFloat) -> LoomSpanPin {
         LoomSpanPin(start: start - offset, end: end - offset, height: height, line: line)
     }

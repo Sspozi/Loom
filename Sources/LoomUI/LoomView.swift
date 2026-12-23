@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import class LoomCoreAnimationCA.LoomRowMotion
 import LoomNavigation
 
 public struct LoomMetrics {
@@ -1886,6 +1887,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     package func updateIfPending() {
         guard runtime.hasPendingChanges || heldUpdate != nil || !committed else { return }
         updateNow()
+    }
+
+    public func releaseRowPins(duration: Double = 0, timing: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeOut)) {
+        guard let pins = plugin(LoomRowPins.self) else { return }
+        pins.release(duration: duration) { element, values, progress in
+            LoomRowMotion.installVerticalKeyframes(on: element.renderObject, values: values, progress: progress,
+                                                    duration: duration, timing: timing, key: pins.nextMotionKey())
+        }
     }
 
     public func updateNow(movingRows duration: Double) {

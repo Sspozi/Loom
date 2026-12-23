@@ -19,6 +19,13 @@ enum LoomScrollFlightTiming {
         let keyTimes: [Double]
     }
 
+    static func pinTrack(from: CGFloat, begin: TimeInterval, end: TimeInterval, progress: (TimeInterval) -> Double) -> (times: [TimeInterval], offsets: [CGFloat]) {
+        let span = end - begin
+        let steps = max(1, Int((span * 120).rounded(.up)))
+        let times = (0 ... steps).map { begin + span * Double($0) / Double(steps) }
+        return (times, times.map { -from * CGFloat(1 - progress($0 - begin)) })
+    }
+
     static func criticalSpring(duration: Double, settle: Double = LoomLayerScrolling.scrollSettle) -> CriticalSpring {
         let w = settle / max(minSpringDuration, duration)
         return CriticalSpring(mass: 1, stiffness: CGFloat(w * w), damping: CGFloat(2 * w), initialVelocity: 0)

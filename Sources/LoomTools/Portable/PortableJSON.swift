@@ -37,6 +37,14 @@ enum LoomPortableJSON {
         #endif
     }
 
+    static func read(_ url: URL) throws -> Value {
+        let bytes = try readBytes(url, limit: maxMetadataBytes)
+        guard let value = LoomJSON.decodeUTF8(bytes, maxBytes: maxMetadataBytes, maxNodes: maxMetadataNodes, maxDepth: maxMetadataDepth) else {
+            throw LoomToolError("Invalid JSON")
+        }
+        return value
+    }
+
     static func decode<T: Decodable>(_ type: T.Type, file: URL) throws -> T {
         let bytes = try readBytes(file, limit: maxMetadataBytes)
         guard LoomJSON.decodeUTF8(bytes, maxBytes: maxMetadataBytes, maxNodes: maxMetadataNodes, maxDepth: maxMetadataDepth, uniqueKeys: true) != nil else {

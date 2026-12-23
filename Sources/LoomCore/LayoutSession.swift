@@ -4,6 +4,7 @@ public final class LoomLayoutSession {
     public let runtime: LoomRuntime
     public let engine: LayoutEngine
     public var keptElements: [Element] = []
+    let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
     private let visibleRowsOnly: Bool
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
@@ -15,6 +16,7 @@ public final class LoomLayoutSession {
                 trust: LoomTrust = .untrusted, visibleRowsOnly: Bool = false,
                 imageSizes: ((String) -> CGSize?)? = nil) {
         self.visibleRowsOnly = visibleRowsOnly
+        headers = LoomHeaderPins(document)
         runtime = LoomRuntime(document: document, environment: environment, initialState: state,
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust,
                               spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
@@ -112,6 +114,7 @@ public final class LoomLayoutSession {
                 if needsEstimate { break }
                 index += 1
             }
+            if let header = headers.headerIndex(of: rows), !rows.isLazyRowRealized(header), runtime.realize(rows, row: header) != nil { changed = true }
         }
         return changed
     }
@@ -124,8 +127,9 @@ public final class LoomLayoutSession {
             let first = window.firstBuiltRow(from: window.top - window.length * 1.5)
             let end = max(first, rows.rowOffsets.upperBound(of: window.top + window.length * 2.5))
             guard span.lowerBound < first || span.upperBound >= end else { continue }
+            let header = headers.headerIndex(of: rows)
             for row in rows.children {
-                guard let index = row.locals.last?.asInt, index < first || index >= end else { continue }
+                guard let index = row.locals.last?.asInt, index < first || index >= end, index != header else { continue }
                 if kept == nil {
                     var built = Set<ObjectIdentifier>()
                     for element in keptElements {
@@ -149,6 +153,7 @@ public final class LoomLayoutSession {
         let position: CGFloat
         let translation: CGFloat
         let height: CGFloat
+        let isSticky: Bool
     }
 
     private struct VisibleRows {
@@ -182,11 +187,11 @@ public final class LoomLayoutSession {
         placedRows.removeAll(keepingCapacity: true)
         for rows in runtime.lazyForEaches where !rows.isLazyGrid && !rows.isConcealed && !rows.isHorizontalOrNested {
             guard let window = RowWindow(rows, in: viewport), window.length.isFinite, let scroll = window.scroll else { continue }
-            let offsets = rows.rowOffsets, heights = rows.rowHeightList
+            let offsets = rows.rowOffsets, heights = rows.rowHeightList, sticks = headers.mayStick(rows)
             for row in rows.children {
                 guard let index = row.locals.last?.asInt, offsets.indices.contains(index), heights.indices.contains(index) else { continue }
                 placedRows.append(PlacedRow(rows: rows, scroll: scroll, row: row, position: window.position(of: index),
-                                            translation: window.translation, height: heights[index]))
+                                            translation: window.translation, height: heights[index], isSticky: sticks && rows.isStickyRow(index)))
             }
         }
     }
@@ -198,7 +203,8 @@ public final class LoomLayoutSession {
         for placed in placedRows where !placed.scroll.sticksToBottom {
             let offset = placed.scroll.scrollOffset.y, top = placed.position + placed.translation
             guard offset > 0.5 || placed.scroll.anchorsBottom, placed.height > 0.5,
-                  top + placed.height > offset + 0.5, top < offset + placed.scroll.frame.height else { continue }
+                  top + placed.height > offset + 0.5, top < offset + placed.scroll.frame.height,
+                  !placed.isSticky || top >= offset + placed.scroll.contentInsetTop else { continue }
             if visible.count == 1 && visible[0].scroll === placed.scroll {
                 visible[0].append(placed, top: top)
             } else if visible.isEmpty {
@@ -324,7 +330,7 @@ public extension Element {
     }
 }
 
-private struct RowWindow {
+struct RowWindow {
     let rows: Element
     let scroll: Element?
     let horizontal: Bool
@@ -383,7 +389,7 @@ private struct RowWindow {
     func position(of row: Int) -> CGFloat { mirroredExtent.map { origin + $0 - start(of: row) } ?? origin + start(of: row) }
 }
 
-private extension Element {
+extension Element {
     var isConcealed: Bool {
         var node: Element? = self
         while let current = node {
@@ -392,7 +398,9 @@ private extension Element {
         }
         return isInactiveAlternative
     }
+}
 
+private extension Element {
     func index(ofRealizedRow row: Element) -> Int? {
         guard let index = row.locals.last?.asInt, let rows = lazyRows, rows.indices.contains(index), rows[index] === row else { return nil }
         return index

@@ -10,6 +10,7 @@ struct ShownChildren: Sequence, IteratorProtocol {
     private let isSorted: Bool
     private let chooses: Bool
     private let cutting: Bool
+    private let pinned: Element?
     private let step: Int
     private var index: Int
 
@@ -19,6 +20,7 @@ struct ShownChildren: Sequence, IteratorProtocol {
         self.parent = parent
         self.children = children
         self.isSorted = isSorted
+        pinned = isSorted ? nil : painter.pin(of: parent)?.row
         chooses = !isSorted && (parent.kind == .fits || parent.kind.isTransparent && parent.layoutParentKind == .fits)
         step = backwards ? -1 : 1
         index = backwards ? children.count - 1 : 0
@@ -28,7 +30,7 @@ struct ShownChildren: Sequence, IteratorProtocol {
         while children.indices.contains(index) {
             let child = children[index], look = painter.look(child)
             index += step
-            if isSorted || !(look.skipped && !(cutting && look.cuts)) && (!chooses || parent.hostsChosenAlternative(child)) { return (child, look) }
+            if isSorted || child !== pinned && !(look.skipped && !(cutting && look.cuts)) && (!chooses || parent.hostsChosenAlternative(child)) { return (child, look) }
         }
         return nil
     }
@@ -40,6 +42,7 @@ final class Painter {
     let animations: Animations
     let tilts: PointerTilts
     let cubes: Cubes
+    let headers: LoomHeaderPins
     var palette: Palette { type.palette }
     var scale: CGFloat = 1
     var time = 0.0 {
@@ -139,6 +142,7 @@ final class Painter {
         stacks = uses([.zIndex])
         usesBlend = uses([.blend])
         usesMask = uses([.mask])
+        headers = LoomHeaderPins(document)
     }
 
     func again(_ seconds: Double) { wake = min(wake ?? seconds, seconds) }
@@ -200,11 +204,12 @@ final class Painter {
     static func pose(_ e: Element) -> Affine { Cubes.Face(e)?.pose(e.frame) ?? Turn(e).pose(e.frame) }
 
     static func window(_ e: Element) -> Affine {
-        var pose = pose(e), parent = e.parent
-        while let x = parent {
+        var pose = pose(e), child = e
+        while let x = child.parent {
+            pose = pose.pinned(child, in: x)
             if x.kind.isScroll { pose = pose.then(.translation(-Double(x.scrollOffset.x), -Double(x.scrollOffset.y))) }
             if !x.kind.isTransparent { pose = pose.then(self.pose(x)) }
-            parent = x.parent
+            child = x
         }
         return pose
     }
@@ -219,8 +224,8 @@ final class Painter {
     }
 
     private func gather(_ e: Element, into siblings: inout [Element]) {
-        let lifted = reorder.flatMap { $0.drag.isActive ? $0.loop : nil }
-        for c in e.children where !look(c).skipped && e.hostsChosenAlternative(c) {
+        let lifted = reorder.flatMap { $0.drag.isActive ? $0.loop : nil }, pinned = pin(of: e)?.row
+        for c in e.children where c !== pinned && !look(c).skipped && e.hostsChosenAlternative(c) {
             if !c.kind.isTransparent || c.style.zIndex != 0 || c === lifted || e === lifted { siblings.append(c) } else { gather(c, into: &siblings) }
         }
     }
@@ -239,6 +244,9 @@ final class Painter {
         if let reorder, reorder.drag.isActive {
             if e === reorder.container { gap(reorder, canvas) }
             if e === reorder.loop { return drawRows(reorder, canvas, visible) }
+        }
+        defer {
+            for pin in pins(in: e) { draw(pin.row, look(pin.row), pin.canvas(canvas), visible) }
         }
         guard usesBlend, e.children.contains(where: { look($0).cuts }) else {
             for (child, look) in shownChildren(e) { draw(child, look, canvas, visible) }
@@ -519,9 +527,9 @@ final class Painter {
         let stationary = fields["stationary"]?.isTruthy == true
         let holes = stationary ? [] : dustHoles(e)
         let ink = Ink(1, 1, 1).faded(opacity)
-        dust.draw(bounds, stationary: stationary, time: dustTime, limit: dustLimit, holes: holes) { rect, alpha in
-            c.fill(rect, ink.faded(alpha))
-        }
+        var specks = Specks(c, ink, within: Area(MediaDust.area(bounds, stationary: stationary)))
+        dust.draw(bounds, stationary: stationary, time: dustTime, limit: dustLimit, holes: holes) { specks.add(x: $0, y: $1, side: $2, $3) }
+        specks.paint()
         if active { again(Dust.frame) }
     }
 

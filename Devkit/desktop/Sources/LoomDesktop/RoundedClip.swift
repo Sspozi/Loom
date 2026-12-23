@@ -6,6 +6,11 @@ struct RoundedClip {
     let rect: CGRect
     let radii: Radii
 
+    var core: Area {
+        let r = max(radii.tl, radii.tr, radii.br, radii.bl), area = Area(rect)
+        return Area(left: area.left + r, top: area.top + r, right: area.right - r, bottom: area.bottom - r)
+    }
+
     func reaches(_ view: CGRect) -> Bool {
         let r = CGFloat(max(radii.tl, radii.tr, radii.br, radii.bl))
         return (view.minX < rect.minX + r || view.maxX > rect.maxX - r) && (view.minY < rect.minY + r || view.maxY > rect.maxY - r)

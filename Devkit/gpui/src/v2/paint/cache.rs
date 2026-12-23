@@ -124,6 +124,8 @@ pub(in crate::v2) struct Cache {
     paths: Map<Vec<u8>, (Rc<[u8]>, Option<gpui::PaintedPath>, bool)>,
     #[cfg(has_paths)]
     path_key: Vec<u8>,
+    outlines: Map<Vec<u8>, (Rc<slice::Outline>, bool)>,
+    outline_key: Vec<u8>,
     pub(super) retained: Vec<Rc<Texture>>,
     pub(super) retained_texts: Vec<Rc<[Glyph]>>,
 }
@@ -138,6 +140,7 @@ pub(super) const SPARE_SCENE_LIMIT: usize = 8;
 const TILE_LIMIT: usize = 256;
 #[cfg(has_paths)]
 const PATH_LIMIT: usize = 1024;
+const OUTLINE_LIMIT: usize = 1024;
 const RECYCLED_CAPACITY_LIMIT: usize = 256;
 const LOOKUP_KEY_CAPACITY_LIMIT: usize = 64 * 1024;
 
@@ -250,6 +253,10 @@ impl Cache {
         if self.lookup_key.capacity() > LOOKUP_KEY_CAPACITY_LIMIT {
             self.lookup_key.shrink_to(LOOKUP_KEY_CAPACITY_LIMIT);
         }
+        if self.outline_key.capacity() > LOOKUP_KEY_CAPACITY_LIMIT {
+            self.outline_key.clear();
+            self.outline_key.shrink_to(LOOKUP_KEY_CAPACITY_LIMIT);
+        }
         for layer in std::mem::take(&mut self.transient) {
             for texture in [Some(layer.content), layer.mask].into_iter().flatten() {
                 self.give(layer.size, texture);
@@ -282,6 +289,7 @@ impl Cache {
                 });
             }
         }
+        self.outlines.retain(|_, (_, used)| std::mem::take(used));
         let frame = self.frame;
         self.fresh.retain(|_, (_, last)| *last == frame);
         self.layer_seen.retain(|_, (_, last)| *last == frame);
@@ -487,6 +495,33 @@ impl Cache {
             self.transient.push(old);
             self.layer_bytes -= Self::layer_size(self.transient.last().unwrap());
         }
+    }
+
+    /// Returns the outline of a path that casts a shadow, found again only when
+    /// its commands, style, transform or blur change.
+    pub(super) fn outline(
+        &mut self,
+        item: &Record,
+        m: Transform,
+        reach: f32,
+        find: impl FnOnce() -> slice::Outline,
+    ) -> Rc<slice::Outline> {
+        let key = &mut self.outline_key;
+        key.clear();
+        for v in [m.sx, m.ky, m.kx, m.sy, m.tx, m.ty, reach] {
+            key.extend(v.to_le_bytes());
+        }
+        key.extend_from_slice(&item.p[16..]);
+        key.extend_from_slice(item.path.map_or(&[], |commands| commands));
+        if let Some((outline, used)) = self.outlines.get_mut(key.as_slice()) {
+            *used = true;
+            return outline.clone();
+        }
+        let outline = Rc::new(find());
+        if self.outlines.len() < OUTLINE_LIMIT {
+            self.outlines.insert(key.clone(), (outline.clone(), true));
+        }
+        outline
     }
 
     /// Returns the tiles of a path, built again only when its commands,
@@ -731,6 +766,41 @@ mod tests {
         write_slices_key(&mut buf, &path_bytes, 1.5, area);
         assert_eq!(buf, slices_key(&path_bytes, 1.5, area));
         assert_eq!(buf[0], 2);
+    }
+
+    #[test]
+    fn an_outline_is_found_once_while_it_is_drawn() {
+        let mut cache = Cache::default();
+        let (style, faded) = ([7u8; 40], [8u8; 40]);
+        let [commands, copied, longer]: [Rc<[u8]>; 3] = [56, 56, 84].map(|size| vec![1; size].into());
+        let item = |p, path| Record {
+            path: Some(path),
+            ..Record::leaf(6, p)
+        };
+        let scale = Transform::from_scale;
+        let mut found = 0;
+        let mut look = |cache: &mut Cache, item: Record, m: Transform, reach: f32| {
+            cache.outline(&item, m, reach, || {
+                found += 1;
+                slice::Outline {
+                    bounds: rect(found as f32, 0., 1., 1.),
+                    slices: None,
+                }
+            });
+            found
+        };
+        assert_eq!(look(&mut cache, item(&style, &commands), scale(2., 2.), 8.), 1);
+        assert_eq!(look(&mut cache, item(&style, &copied), scale(2., 2.), 8.), 1);
+        assert_eq!(look(&mut cache, item(&style, &commands), scale(1., 1.), 8.), 2);
+        assert_eq!(look(&mut cache, item(&style, &commands), scale(2., 2.), 9.), 3);
+        assert_eq!(look(&mut cache, item(&faded, &commands), scale(2., 2.), 8.), 4);
+        assert_eq!(look(&mut cache, item(&style, &longer), scale(2., 2.), 8.), 5);
+        cache.finish();
+        assert_eq!(look(&mut cache, item(&style, &commands), scale(2., 2.), 8.), 5);
+        cache.finish();
+        assert_eq!(cache.outlines.len(), 1);
+        cache.finish();
+        assert_eq!(look(&mut cache, item(&style, &commands), scale(2., 2.), 8.), 6);
     }
 
     #[test]

@@ -36,9 +36,11 @@ final class MediaDust {
         return opacity
     }
 
-    func draw(_ bounds: CGRect, stationary: Bool, time: Double, limit: Int?, holes: [Hole], paint: (CGRect, Double) -> Void) {
+    static func area(_ bounds: CGRect, stationary: Bool) -> CGRect { stationary ? bounds : bounds.insetBy(dx: -20, dy: -20) }
+
+    func draw(_ bounds: CGRect, stationary: Bool, time: Double, limit: Int?, holes: [Hole], paint: (_ x: Double, _ y: Double, _ side: Double, _ alpha: Double) -> Void) {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let area = stationary ? bounds : bounds.insetBy(dx: -20, dy: -20)
+        let area = Self.area(bounds, stationary: stationary)
         let width = Double(area.width), height = Double(area.height)
         let births = min(100000, width * height * (stationary ? 0.016 : 0.02), Double(limit ?? 800000) / 8)
         guard births > 0, time.isFinite else { return }
@@ -65,8 +67,7 @@ final class MediaDust {
             let center = CGPoint(x: x, y: y)
             guard !holes.contains(where: { $0.contains(center) }) else { continue }
             let side = min(1, age / 0.4) * 10 / 9
-            let rect = CGRect(x: x - side / 2, y: y - side / 2, width: side, height: side)
-            if area.contains(rect) { paint(rect, alpha) }
+            paint(x - side / 2, y - side / 2, side, alpha)
         }
     }
 }

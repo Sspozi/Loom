@@ -15,6 +15,47 @@ final class RowPinPlanTests: XCTestCase {
         try XCTUnwrap(LoomRowPinSpec(.record(LoomRecord(fields))))
     }
 
+    func testPlacementSnapsTheRestingRowAndScrollSeparatelyUntilPinned() throws {
+        let pin = try spec(["from": .int(1), "to": .int(2), "line": .double(0.3)])
+        let plan = LoomRowPinPlan([(pin, 10)], rows: rows([20.3, 20, 100]), viewport: 80)
+        let item = try XCTUnwrap(plan.items[0])
+        let resting = plan.placement(item, at: 0.1, scale: 2, glide: [])
+        XCTAssertEqual(resting.shift, 20.5)
+        XCTAssertNil(resting.heldAway)
+        let future = plan.placement(item, at: 0.1, scale: 2, glide: [0, 30])
+        XCTAssertEqual(future.heldAway, false)
+        let pinned = plan.placement(item, at: 30.3, scale: 2, glide: [])
+        XCTAssertEqual(pinned.shift, 0.5)
+        XCTAssertEqual(pinned.heldAway, true)
+        XCTAssertNil(plan.placement(item, at: 150, scale: 2, glide: []).heldAway)
+    }
+
+    func testStackedPlacementAndReleaseFollowTheActualLeader() throws {
+        let first = try spec(["from": .int(0), "to": .int(2)])
+        let next = try spec(["from": .int(1), "to": .int(2), "level": .int(1)])
+        let plan = LoomRowPinPlan([(first, 30), (next, 24)], rows: rows([30, 24, 500]), viewport: 400)
+        let item = try XCTUnwrap(plan.items[1])
+        let place = plan.placement(item, at: 100, scale: 1, glide: [])
+        XCTAssertEqual(place.leader, 0)
+        XCTAssertEqual(place.top, 130)
+        XCTAssertEqual(place.shift, 30)
+        let rest = item.pin.placed(at: 100)
+        let leaving = try XCTUnwrap(rest.release(from: rest, previousTop: place.shift, to: 0))
+        XCTAssertEqual(leaving.progress, [0, 1])
+        XCTAssertEqual(leaving.values, [30, 0])
+        let entering = try XCTUnwrap(rest.release(from: rest, previousTop: nil, to: 30))
+        XCTAssertEqual(entering.values, [-30, 0])
+        XCTAssertNil(rest.release(from: rest, previousTop: 0.25, to: 0))
+    }
+
+    func testUnstackedReleaseKeepsIntermediateCrossings() throws {
+        let start = LoomSpanPin(start: 20, end: 100, height: 10, line: 0)
+        let end = start.placed(at: 40)
+        let move = try XCTUnwrap(end.release(from: start, previousTop: nil, to: 0))
+        XCTAssertEqual(move.progress, [0, 0.5, 1])
+        XCTAssertEqual(move.values, [20, 0, 0])
+    }
+
     func testASpecNeedsAFirstRowAndSpansOneRowWithoutALastOne() throws {
         XCTAssertNil(LoomRowPinSpec(.null))
         XCTAssertNil(LoomRowPinSpec(.record(["to": .int(3)])))

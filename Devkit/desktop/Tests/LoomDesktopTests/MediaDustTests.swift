@@ -65,7 +65,10 @@ final class MediaDustTests: XCTestCase {
         XCTAssertTrue(hole.contains(CGPoint(x: 60, y: 40)))
         func sample(_ time: Double, _ stationary: Bool, _ limit: Int?, _ holes: [MediaDust.Hole]) -> [CGRect] {
             var result: [CGRect] = []
-            MediaDust().draw(bounds, stationary: stationary, time: time, limit: limit, holes: holes) { rect, _ in result.append(rect) }
+            MediaDust().draw(bounds, stationary: stationary, time: time, limit: limit, holes: holes) { x, y, side, _ in
+                let rect = CGRect(x: x, y: y, width: side, height: side)
+                if MediaDust.area(bounds, stationary: stationary).contains(rect) { result.append(rect) }
+            }
             return result
         }
         let all = sample(1, false, nil, [])

@@ -237,6 +237,12 @@ impl Group {
                     let part = Part::Quad(*bounds, *radii, Ink::new(*fill, stops), f32::from(border.top), *color);
                     group.add(item.clip, *bounds, part);
                 }
+                Shape::Specks(specks) => {
+                    for speck in specks {
+                        let (bounds, color) = (speck.bounds(), gpui::rgba(speck.color).into());
+                        group.add(item.clip, bounds, Part::Quad(bounds, Corners::default(), Ink::Solid(color), 0., color));
+                    }
+                }
                 Shape::Path(outline, fill) => {
                     let index = drawn.iter().position(|d| d.item == start + index)?;
                     group.add(item.clip, outline.area, Part::Path(index, outline.bounds, Ink::new(*fill, stops)));

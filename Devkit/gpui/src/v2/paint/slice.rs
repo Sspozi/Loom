@@ -4,6 +4,12 @@ const LONGEST: usize = 64;
 const SHORTEST_CUT: f32 = 16.;
 const KEY_STEPS: f32 = 256.;
 
+/// What a shadow needs to know about the only path that casts it.
+pub(super) struct Outline {
+    pub bounds: Rect,
+    pub slices: Option<Slices>,
+}
+
 /// A path whose straight middle is taken out. Its shadow is the shadow of the
 /// whole path with the columns and rows after `at` repeated `cut` times.
 pub(super) struct Slices {

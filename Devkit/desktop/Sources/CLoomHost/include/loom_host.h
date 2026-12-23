@@ -88,6 +88,12 @@ typedef struct {
 bool loom_conic(float x, float y, float w, float h, LoomConic fill);
 #endif
 void loom_blend(uint32_t mode, bool linear);
+typedef struct { float x, y, w, h; uint32_t color; } LoomSpeck;
+typedef struct { const LoomSpeck *_Nonnull data; size_t length; } LoomSpecks;
+void loom_specks(LoomSpecks specks);
+static inline void loom_specks_paint(const LoomSpeck *_Nonnull specks, size_t count) {
+    loom_specks((LoomSpecks){specks, count});
+}
 void loom_quad(float x, float y, float w, float h, float tl, float tr, float br, float bl, uint32_t color, float border, uint32_t border_color);
 void loom_shadow(float x, float y, float w, float h, float tl, float tr, float br, float bl, float dx, float dy, float blur, float spread, bool inset, uint32_t color);
 void loom_path_begin(void);

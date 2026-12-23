@@ -14,7 +14,7 @@ use super::{
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, CornerCurve, Corners, Edges, FillOptions,
     FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Window,
-    linear_color_stop, linear_gradient, point, px, quad, rgba, size,
+    fill, linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -38,6 +38,23 @@ const SHRUNK_STOPS: usize = 8;
 
 type Stop = (f32, Hsla);
 
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct LoomSpeck {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub color: u32,
+}
+
+impl LoomSpeck {
+    fn bounds(&self) -> Bounds<Pixels> {
+        rect(self.x, self.y, self.w, self.h)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Fill {
     Solid(Hsla),
@@ -55,6 +72,7 @@ enum Step {
 #[derive(PartialEq)]
 enum Shape {
     Quad(Bounds<Pixels>, Corners<Pixels>, Fill, Edges<Pixels>, Hsla),
+    Specks(Box<[LoomSpeck]>),
     Shadow(Bounds<Pixels>, Corners<Pixels>, BoxShadow),
     Path(Outline, Fill),
     Text(u32, u32, f32, f32, f32, f32, Option<Hsla>),
@@ -590,6 +608,12 @@ impl Shape {
                     },
                 );
             }
+            Shape::Specks(specks) => window.paint_layer(|window| {
+                let scale = window.scale_factor();
+                for speck in specks {
+                    window.paint_quad(fill(keep_thin(speck.bounds(), scale), rgba(speck.color)));
+                }
+            }),
             Shape::Shadow(bounds, radii, shadow) => {
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 if shadow.inset {
@@ -747,6 +771,18 @@ pub fn loom_group_end(kind: u32, opacity: f32) {
             s.clips.pop();
         }
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular });
+    });
+}
+
+#[ffi_export]
+pub fn loom_specks(specks: c_slice::Ref<'_, LoomSpeck>) {
+    stage(|s| {
+        let Some(clip) = s.visible_clip(None) else { return };
+        let held: usize = s.frame.items.iter().map(|item| if let Shape::Specks(specks) = &item.shape { specks.len() } else { 0 }).sum();
+        let specks: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(MAX_ITEMS.saturating_sub(held)).copied().collect();
+        if !specks.is_empty() {
+            s.push(None, Shape::Specks(specks));
+        }
     });
 }
 
@@ -1214,6 +1250,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_frame_holds_a_limited_number_of_specks() {
+        let speck = LoomSpeck { x: 10., y: 10., w: 1., h: 1., color: 0xffffffff };
+        let specks = vec![speck; MAX_ITEMS - 10];
+        reset();
+        for _ in 0..2 {
+            begin(rect(0., 0., 100., 100.), 1.);
+            loom_specks(specks.as_slice().into());
+            loom_specks(specks.as_slice().into());
+            loom_specks(specks.as_slice().into());
+            let scene = end();
+            let counts: Vec<_> = scene.items().iter().map(|item| if let Shape::Specks(specks) = &item.shape { specks.len() } else { 0 }).collect();
+            assert_eq!(counts, [MAX_ITEMS - 10, 10]);
+        }
+        reset();
+    }
+
+    #[test]
+    fn specks_outside_the_clip_are_left_out() {
+        let speck = |x| LoomSpeck { x, y: 10., w: 1., h: 1., color: 0xffffffff };
+        reset();
+        begin(rect(0., 0., 100., 100.), 1.);
+        loom_specks([speck(-5.), speck(50.), speck(120.)].as_slice().into());
+        loom_specks([speck(-5.)].as_slice().into());
+        let scene = end();
+        let [item] = scene.items() else { panic!("{}", scene.len()) };
+        let Shape::Specks(kept) = &item.shape else { panic!() };
+        assert_eq!(kept.iter().map(|speck| speck.x).collect::<Vec<_>>(), [50.]);
+    }
+
     fn stage_sample_frame(viewport: Bounds<Pixels>, quads: u32, gradients: u32) -> Scene {
         begin(viewport, 1.);
         for i in 0..quads {
@@ -1446,5 +1512,59 @@ mod tests {
         drop(cx);
         drop(scene);
         reset();
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod speck_tests {
+    use super::*;
+    use gpui::{AppContext, Context, HeadlessAppContext, IntoElement, Render, Styled, canvas};
+    use std::sync::Arc;
+
+    struct Shown(Scene);
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let scene = self.0.clone();
+            canvas(|_, _, _| {}, move |_, _, window: &mut Window, _: &mut gpui::App| scene.paint(window)).size_full()
+        }
+    }
+
+    fn pixels(record: impl FnOnce()) -> Vec<u8> {
+        reset();
+        begin(rect(0., 0., 80., 60.), 1.);
+        loom_quad(0., 0., 80., 60., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
+        record();
+        loom_quad(30., 6., 20., 12., 0., 0., 0., 0., 0x3390ec80, 0., 0);
+        let scene = end();
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let window = cx.open_window(size(px(80.), px(60.)), |_, cx| cx.new(|_| Shown(scene))).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.capture_screenshot(window.into()).unwrap().into_bytes()
+    }
+
+    #[test]
+    fn specks_look_like_single_quads() {
+        let specks: Vec<_> = (0..400u32).map(|i| {
+            let at = |k: u32| (i * k % 977) as f32 / 977.;
+            LoomSpeck { x: at(331) * 90. - 5., y: at(613) * 40., w: 0.4 + at(89), h: 0.4 + at(89), color: 0xffffff00 | (i * 7 % 256) }
+        }).collect();
+        let single = || for s in &specks {
+            loom_quad(s.x, s.y, s.w, s.h, 0., 0., 0., 0., s.color, 0., 0);
+        };
+        let batch = || loom_specks(specks.as_slice().into());
+        let faded = |record: &dyn Fn()| pixels(|| {
+            let fades = layer::loom_fade_begin();
+            record();
+            assert!(!fades || layer::loom_fade_end(0.5));
+        });
+        let shown = pixels(single);
+        assert_eq!(pixels(batch), shown);
+        assert_ne!(pixels(|| {}), shown);
+        assert_eq!(faded(&batch), faded(&single));
     }
 }

@@ -1,6 +1,12 @@
 #include "loom_host.h"
 
 #ifdef __ANDROID__
+void loom_specks(LoomSpecks specks) {
+    for (size_t i = 0; i < specks.length; i++) {
+        LoomSpeck speck = specks.data[i];
+        loom_quad(speck.x, speck.y, speck.w, speck.h, 0, 0, 0, 0, speck.color, 0, 0);
+    }
+}
 void loom_shadow(float x, float y, float w, float h, float tl, float tr, float br, float bl, float dx, float dy, float blur, float spread, bool inset, uint32_t color) { }
 void loom_cursor(uint32_t kind) { }
 void loom_blend(uint32_t mode, bool linear) { }

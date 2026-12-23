@@ -42,6 +42,7 @@ public struct LoomPortableCommandLine {
         return """
         usage:
           \(command) input.loom [-o output.loomb] \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--dump] [--skip-modules]
+          \(command) check [screen|file|dir] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]... [--trust untrusted|user|app] [--json]
           \(command) new <screen|component|plugin> [path]
           \(command) export-profile <dir> \(flags) [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
           \(command) docs [topic|Name|search text|grep text|id] [--repo <dir>] [--profile <dir>] [--prelude <file.loom>] [--library <manifest.json>]...
@@ -222,6 +223,8 @@ public struct LoomPortableCommandLine {
         switch arguments[1] {
         case "help", "--help", "-h":
             return Result(exitCode: 0, stdout: usage(command: command, preludeFlags: preludeFlags))
+        case "check":
+            return runCheck(Array(arguments.dropFirst(2)), host: host, command: command, currentDirectory: currentDirectory)
         case "new":
             guard (3...4).contains(arguments.count) else {
                 return Result(exitCode: 2, stderr: "Usage: \(command) new <screen|component|plugin> [path]\n")
@@ -263,6 +266,86 @@ public struct LoomPortableCommandLine {
             } catch {
                 return Result(exitCode: 1, stderr: "\(error)\n")
             }
+        }
+    }
+
+    private static func runCheck(_ arguments: [String], host: LoomHostProfile, command: String, currentDirectory: URL) -> Result {
+        let wantsJSON = arguments.contains("--json")
+        func failure(_ error: Error) -> Result {
+            let message = String(describing: error)
+            if wantsJSON {
+                let data = (try? JSONSerialization.data(withJSONObject: ["ok": false, "error": message], options: [.sortedKeys])) ?? Data()
+                return Result(exitCode: 1, stdout: String(decoding: data, as: UTF8.self) + "\n")
+            }
+            return Result(exitCode: 1, stderr: message + "\n")
+        }
+        do {
+            let allowed: Set<String> = ["--repo", "--profile", "--prelude", "--library", "--trust"]
+            var positionals: [String] = []
+            var values: [String: String] = [:]
+            var libraryPaths: [String] = []
+            var args = arguments.filter { $0 != "--json" }[...]
+            while let arg = args.popFirst() {
+                if allowed.contains(arg) {
+                    guard (arg == "--library" || values[arg] == nil), let value = args.popFirst(), !value.hasPrefix("--") else {
+                        throw LoomToolError("\(arg) requires one value")
+                    }
+                    if arg == "--library" {
+                        libraryPaths.append(value)
+                    } else {
+                        values[arg] = value
+                    }
+                } else if arg.hasPrefix("-") {
+                    throw LoomToolError("unknown option \(arg) for \(command) check")
+                } else {
+                    positionals.append(arg)
+                }
+            }
+            guard positionals.count <= 1 else {
+                throw LoomToolError("wrong number of arguments for \(command) check. Run \(command) help.")
+            }
+            let trust = try values["--trust"].map { name in
+                guard let parsed = LoomTrust.allCases.first(where: { $0.name == name }) else {
+                    throw LoomToolError("--trust takes untrusted, user or app")
+                }
+                return parsed
+            } ?? .app
+            var profile = try values["--profile"].map {
+                try LoomHostProfileFile.load(resolvePath($0, relativeTo: currentDirectory)).with(tooling: host.tooling)
+            } ?? host
+            if let preludeFile = values["--prelude"] {
+                guard let text = try? String(contentsOf: resolvePath(preludeFile, relativeTo: currentDirectory), encoding: .utf8) else {
+                    throw LoomToolError("\(preludeFile): cannot read the prelude")
+                }
+                let baseProfile = profile
+                profile = LoomHostProfile(
+                    name: baseProfile.name,
+                    prelude: { text },
+                    preludeDocs: { baseProfile.preludeDocs },
+                    docs: baseProfile.docs,
+                    libraries: { baseProfile.libraries() },
+                    tooling: baseProfile.tooling,
+                    iconTable: baseProfile.iconTable
+                )
+            }
+            let libraries = try libraryPaths.map { try LoomLibraryManifest.load(resolvePath($0, relativeTo: currentDirectory)) }
+            let root = values["--repo"].map { resolvePath($0, relativeTo: currentDirectory).standardizedFileURL }
+                ?? profile.tooling.repositoryRoot(from: currentDirectory, levels: 8)
+            let path = try positionals.first.map { try LoomPortableCheck.resolveScreen($0, root: root, currentDirectory: currentDirectory) }
+            let report = try LoomPortableCheck.check(
+                path: path,
+                root: root,
+                currentDirectory: currentDirectory,
+                profile: profile,
+                libraries: libraries,
+                trust: trust
+            )
+            if wantsJSON {
+                return Result(exitCode: report.ok ? 0 : 1, stdout: String(decoding: report.json, as: UTF8.self) + "\n")
+            }
+            return Result(exitCode: report.ok ? 0 : 1, stdout: report.message + "\n")
+        } catch {
+            return failure(error)
         }
     }
 

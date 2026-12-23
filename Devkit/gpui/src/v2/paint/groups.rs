@@ -434,8 +434,8 @@ impl Painter<'_, '_> {
         )
     }
 
-    /// The slices of the only path in a shadow, and its index.
-    fn slices(&self, i: usize, mut m: Transform, reach: f32) -> Option<(slice::Slices, usize)> {
+    /// The index of the only path in a shadow, and its transform.
+    fn only_path(&self, i: usize, mut m: Transform) -> Option<(usize, Transform)> {
         let (mut index, mut end) = (i + 1, self.items[i].end);
         while let Some(item) = self.items[..end].get(index)
             && item.op == 11
@@ -444,10 +444,7 @@ impl Painter<'_, '_> {
             m = m.pre_concat(transform(item.p));
             (index, end) = (index + 1, item.end);
         }
-        if index + 1 != end {
-            return None;
-        }
-        Some((slice::slices(&self.items[index], m, reach)?, index))
+        (index + 1 == end && self.items[index].path.is_some()).then_some((index, m))
     }
 
     fn shadow(&mut self, scene: &mut Scene, state: State, i: usize) -> Result<()> {
@@ -464,7 +461,20 @@ impl Painter<'_, '_> {
         let sigma = shadow_sigma(blur * drawn);
         let reach = (3. * sigma).ceil() + GUTTER as f32;
         let local = Transform::from_scale(drawn, drawn);
-        let bounds = measure(self.items, i + 1..item.end, local);
+        let items = self.items;
+        let alone = (sigma < UNREDUCED_SIGMA)
+            .then(|| self.only_path(i, local))
+            .flatten();
+        let outline = alone.map(|(index, m)| {
+            self.cache.outline(&items[index], m, reach, || slice::Outline {
+                bounds: measure(items, index..index + 1, m),
+                slices: slice::slices(&items[index], m, reach),
+            })
+        });
+        let bounds = match &outline {
+            Some(outline) => outline.bounds,
+            None => measure(items, i + 1..item.end, local),
+        };
         let offset = point(Px(m.tx + dx * scale), Px(m.ty + dy * scale));
         let visible = (state.clip - offset).map(|v| Px(v.0 / stretch));
         let mut source = cover(bounds);
@@ -472,9 +482,9 @@ impl Painter<'_, '_> {
             area.size.width.0 * area.size.height.0 > MAX_SHADOW_PIXELS
                 || area.size.width.0.max(area.size.height.0) > MAX_SHADOW_SIDE
         };
-        let sliced = (sigma < UNREDUCED_SIGMA)
-            .then(|| self.slices(i, local, reach))
-            .flatten()
+        let sliced = outline
+            .as_ref()
+            .and_then(|outline| outline.slices.as_ref().zip(alone))
             .filter(|(slices, _)| !too_large(slices.shrink(source)));
         if sliced.is_none() && too_large(source) {
             source = cover(source.intersect(&visible.dilate(Px(reach))));
@@ -529,8 +539,8 @@ impl Painter<'_, '_> {
                 let commands: Rc<[u8]>;
                 let path;
                 let (items, range, matrix) = match (sliced, &panel_record) {
-                    (Some((slices, index)), _) => {
-                        commands = Rc::from(slices.path);
+                    (Some((slices, (index, _))), _) => {
+                        commands = Rc::from(slices.path.as_slice());
                         path = [Record {
                             path: Some(&commands),
                             ..Record::leaf(6, self.items[index].p)

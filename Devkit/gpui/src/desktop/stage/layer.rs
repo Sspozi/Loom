@@ -1,4 +1,4 @@
-use super::{Fill, Group, Item, Shape, Stage, corners, group::MAX_DEPTH, loom_glass_supported, on_pixels, rect, stage, text};
+use super::{Fill, Group, Item, LoomSpeck, Shape, Stage, corners, group::MAX_DEPTH, loom_glass_supported, on_pixels, rect, stage, text};
 use crate::desktop::{blend::Blend, blur::REACH};
 use gpui::{Bounds, CornerCurve, Corners, Edges, Hsla, Pixels, px};
 use safer_ffi::prelude::*;
@@ -27,6 +27,7 @@ fn reach(item: &Item) -> Option<Reach> {
     let same = |bounds: Bounds<Pixels>| Some(Reach { drawn: bounds, ink: bounds });
     let Reach { drawn, ink } = match &item.shape {
         Shape::Quad(bounds, ..) => same(*bounds)?,
+        Shape::Specks(specks) => same(specks.iter().map(LoomSpeck::bounds).reduce(|whole, speck| whole.union(&speck))?)?,
         Shape::Shadow(bounds, _, shadow) if shadow.inset => same(*bounds)?,
         Shape::Shadow(bounds, _, shadow) => same((*bounds + shadow.offset).dilate(shadow.spread_radius + shadow.blur_radius * REACH))?,
         Shape::Path(outline, _) => same(outline.area)?,
@@ -47,6 +48,11 @@ fn is_bordered(shape: &Shape) -> bool {
 
 fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
     let (mut overlaps, mut whole, mut inks) = (false, None::<Bounds<Pixels>>, Vec::new());
+    let mut meets = |ink: Bounds<Pixels>| {
+        let met = inks.len() == MAX_COMPARED || inks.iter().any(|other: &Bounds<Pixels>| other.intersects(&ink));
+        inks.push(ink);
+        met
+    };
     for item in items {
         if let Shape::Group(group, bounds) = &item.shape {
             if matches!(group, Group::Mix(..)) {
@@ -65,8 +71,10 @@ fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
         }
         whole = Some(whole.map_or(drawn, |whole| whole.union(&drawn)));
         if !overlaps && !ink.is_empty() {
-            overlaps = is_bordered(&item.shape) || inks.len() == MAX_COMPARED || inks.iter().any(|other: &Bounds<Pixels>| other.intersects(&ink));
-            inks.push(ink);
+            overlaps = match &item.shape {
+                Shape::Specks(specks) => specks.iter().any(|speck| meets(speck.bounds().intersect(&item.clip))),
+                shape => is_bordered(shape) || meets(ink),
+            };
         }
     }
     whole.map(|whole| (whole, overlaps))
@@ -82,7 +90,7 @@ fn corner_squares(clip: &Bounds<Pixels>, radii: &Corners<Pixels>) -> impl Iterat
 
 fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>) -> bool {
     match &item.shape {
-        Shape::Quad(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
+        Shape::Quad(..) | Shape::Specks(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
         Shape::Turned(turned) if !turned.clips.is_empty() => return false,
         _ => {}
     }
@@ -185,7 +193,7 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::{STAGE, begin, loom_blend, loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, reset};
+    use super::super::{STAGE, begin, loom_blend, loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_specks, reset};
     use crate::desktop::media::tests::exclusive;
 
     fn start() {
@@ -305,6 +313,26 @@ mod tests {
         let area = rect(100., 100., 100., 80.);
         assert_eq!(groups(), [(3, Group::Keep { clears: false }, area), (5, Group::Keep { clears: true }, area), (7, Group::Mask, area)]);
         STAGE.with_borrow(|s| assert!(s.layering.rounds.is_empty() && s.layering.fades.is_empty()));
+        reset();
+    }
+
+    #[test]
+    fn specks_overlap_like_single_quads() {
+        let _guard = exclusive();
+        let row = |count: usize, step: f32| (0..count).map(|i| LoomSpeck { x: 5. + i as f32 * step, y: 7., w: 1., h: 1., color: 0xffffffff }).collect::<Vec<_>>();
+        for (specks, meet) in [(row(2, 3.), false), (row(2, 0.5), true), (row(MAX_COMPARED, 3.), false), (row(MAX_COMPARED + 1, 3.), true)] {
+            let whole = |record: &dyn Fn()| {
+                reset();
+                start();
+                record();
+                STAGE.with_borrow(|s| overlapping(&s.frame.items))
+            };
+            let single = whole(&|| for s in &specks {
+                loom_quad(s.x, s.y, s.w, s.h, 0., 0., 0., 0., s.color, 0., 0);
+            });
+            assert_eq!(single.is_some(), meet);
+            assert_eq!(whole(&|| loom_specks(specks.as_slice().into())), single);
+        }
         reset();
     }
 

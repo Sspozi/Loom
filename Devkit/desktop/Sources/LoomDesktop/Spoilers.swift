@@ -90,19 +90,20 @@ struct Dust {
     func paint(_ c: Canvas, _ ink: Ink, time: Double) {
         for (index, rect) in rects.enumerated() {
             let births = Double(rect.width * rect.height) * rate
-            let line = rect.insetBy(dx: -2, dy: -2)
             let last = Int((time * births).rounded(.down)), first = Int(((time - 1) * births).rounded(.down)) + 1
             guard first <= last else { continue }
+            let place = Area(rect), line = Area(rect.insetBy(dx: -2, dy: -2))
+            var specks = Specks(c, ink, within: line)
             for number in first...last {
                 var random = Random(index + 1, number)
                 let age = time - Double(number) / births
-                let x = Double(rect.minX) + random.next() * Double(rect.width), y = Double(rect.minY) + random.next() * Double(rect.height)
+                let x = place.left + random.next() * place.width, y = place.top + random.next() * place.height
                 let angle = random.next() * 2 * .pi, travel = (random.next() * 2 - 1) * Self.reach * age
                 let alpha = min(1, random.next() + 0.5 + Self.glow(age))
                 guard alpha > 0 else { continue }
-                let speck = CGRect(x: x + cos(angle) * travel - Self.speck / 2, y: y + sin(angle) * travel - Self.speck / 2, width: Self.speck, height: Self.speck)
-                if line.contains(speck) { c.fill(speck, ink.faded(alpha)) }
+                specks.add(x: x + cos(angle) * travel - Self.speck / 2, y: y + sin(angle) * travel - Self.speck / 2, side: Self.speck, alpha)
             }
+            specks.paint()
         }
     }
 

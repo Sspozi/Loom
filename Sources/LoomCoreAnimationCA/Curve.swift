@@ -287,6 +287,22 @@ package enum LoomFireTimerLayers {
     }
 }
 
+extension LoomRowMotion {
+    package static func installVerticalKeyframes(on object: AnyObject?, values: [CGFloat], progress: [CGFloat], duration: Double, timing: CAMediaTimingFunction, key: @autoclosure () -> String) {
+        guard let layer = object as? CALayer else { return }
+        let animation = verticalKeyframes(values: values.map { NSValue(point: CGPoint(x: 0, y: $0)) },
+                                          keyTimes: progress.map { NSNumber(value: Double($0)) }, duration: duration)
+        animation.timingFunction = timing
+        layer.add(animation, forKey: key())
+    }
+
+    package static func verticalFlight<Result>(on layer: CALayer, key: String, sample: (CGFloat, TimeInterval, (TimeInterval) -> Double) -> Result) -> Result? {
+        guard let animation = layer.animation(forKey: key) as? CABasicAnimation,
+              let from = (animation.fromValue as? NSValue)?.pointValue.y else { return nil }
+        return sample(from, animation.beginTime) { LoomResidualCurve.progress(animation, elapsed: $0) }
+    }
+}
+
 public typealias LoomPluginLayer = CALayer
 public typealias LoomPluginTransform = CATransform3D
 
