@@ -26,7 +26,7 @@ use tlottie::Composition;
 
 const MAX_INPUT: usize = 32 << 20;
 const MAX_INFO: usize = 128 << 10;
-const MAX_JSON: usize = 4 << 20;
+pub const MAX_LOTTIE_JSON_BYTES: usize = 4 << 20;
 const MAX_EDGE: u32 = 8192;
 const MAX_PIXELS: usize = 16 << 20;
 const MAX_OUTPUT: usize = 256 << 20;
@@ -205,13 +205,19 @@ impl Media {
     }
 
     fn sticker(data: &[u8]) -> Option<Self> {
-        let json = read_bounded(GzDecoder::new(data), MAX_JSON)?;
+        Self::lottie(&read_bounded(GzDecoder::new(data), MAX_LOTTIE_JSON_BYTES)?)
+    }
+
+    fn lottie(json: &[u8]) -> Option<Self> {
+        if json.len() > MAX_LOTTIE_JSON_BYTES {
+            return None;
+        }
         let limits = tlottie::Limits {
-            max_input_bytes: MAX_JSON,
+            max_input_bytes: MAX_LOTTIE_JSON_BYTES,
             max_dimension: 1024,
             ..Default::default()
         };
-        let comp = Composition::parse(&json, &limits).ok()?;
+        let comp = Composition::parse(json, &limits).ok()?;
         let size = Size::new(comp.width, comp.height)?;
         let count = comp.frame_count();
         let rate = f64::from(comp.frame_rate);
@@ -306,6 +312,10 @@ pub fn loom_media_open_path(utf8: slice::Ref<'_, u8>) -> u64 {
 
 pub fn loom_media_open_bytes(data: slice::Ref<'_, u8>) -> u64 {
     register(|| Media::open(&data))
+}
+
+pub fn loom_media_open_lottie_json(json: &[u8]) -> u64 {
+    register(|| Media::lottie(json))
 }
 
 #[ffi_export]

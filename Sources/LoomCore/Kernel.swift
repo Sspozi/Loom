@@ -103,7 +103,7 @@ enum KOp: UInt8 {
     case jmp, jmpF, jmpFV, jmpT, jmpTV
     case listLoad, listCount, rangeInit, loopTest, loopNext, rangeItem
     case listReserve, listAppend, listAppendItem, listFinish, sinc, minmax, sumV, sortList
-    case sumSlotFieldS, sumSlotFieldV, sortSlotFieldV
+    case sumSlotFieldS, sumSlotFieldV, sortSlotFieldV, filterSlotFieldDistanceS
     case slotIndexV, slotElemFieldV, slotElemFieldS, stIndex, stField, astep, lhead, listIndexV, listIndexS
     case elemColS, cltF, cleF, cgtF, cgeF
     case mulAddL, mulAddR, mulSubL, mulSubR, subMulL, subMulR, addMulL, addMulR, mulMulL, mulMulR, smov2, smovJ
@@ -463,6 +463,8 @@ final class Kernel {
             case .sumV: ok = V(i.d) && O(i.a)
             case .sumSlotFieldS: ok = S(i.d) && i.a >= 0 && K(i.c) && N(i.e)
             case .sumSlotFieldV, .sortSlotFieldV: ok = V(i.d) && i.a >= 0 && K(i.c) && N(i.e)
+            case .filterSlotFieldDistanceS:
+                ok = V(i.d) && i.a >= 0 && K(i.c) && N(i.e) && OL(i.b, 2) && operands[Int(i.b)] < 0 && operands[Int(i.b) + 1] < 0
             case .slotIndexV: ok = V(i.d) && O(i.b)
             case .slotElemFieldV: ok = V(i.d) && O(i.b) && K(i.c) && N(i.e)
             case .slotElemFieldS: ok = S(i.d) && O(i.b) && K(i.c) && N(i.e)
@@ -719,9 +721,7 @@ final class Kernel {
             case .snot: s[d] = .bool(!s[Int(i.a)].isTruthy)
             case .ssqrt:
                 if let x = s[Int(i.a)].asDouble, x >= 0 { s[d] = .double(x.squareRoot()) } else { s[d] = .null }
-            case .sabs:
-                let a = s[Int(i.a)]
-                if a.tag == KS.tInt, a.i != .min { s[d] = .int(Swift.abs(a.i)) } else { s[d] = a.asDouble.map { .double(Swift.abs($0)) } ?? .null }
+            case .sabs: s[d] = KMath.abs(s[Int(i.a)])
             case .smin:
                 let a = s[Int(i.a)], b = s[Int(i.b)]
                 s[d] = a.tag == KS.tNull || (b.tag != KS.tNull && (KMath.compare(b, a) ?? 0) < 0) ? b : a
@@ -795,6 +795,22 @@ final class Kernel {
                 } else {
                     v[d] = .list([])
                 }
+            case .filterSlotFieldDistanceS:
+                let source = f.slot(Int(i.a))
+                let center = s[Int(-1 - f.operands[Int(i.b)])]
+                let limit = s[Int(-1 - f.operands[Int(i.b) + 1])]
+                var matches: [Value] = []
+                if case let .list(rows) = source {
+                    for row in rows {
+                        guard let value = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e) else { return false }
+                        if KMath.lt(KMath.abs(KMath.sub(value, center)), limit).isTruthy {
+                            matches.append(row)
+                        }
+                        st &+= 8
+                        if st > VM.stepLimit { return false }
+                    }
+                } else if case .record = source { return false }
+                v[d] = .list(matches)
             case .loopTest:
                 let k = s[Int(i.b)], n = s[Int(i.c)]
                 guard KS.pair(k, n) == KS.ii else { return false }
@@ -1525,6 +1541,12 @@ enum KMath {
         }
         if mixed(a, b) { return .double(real(a) - real(b)) }
         return slow(.sub, a, b)
+    }
+
+    @inline(__always)
+    static func abs(_ a: KS) -> KS {
+        if a.tag == KS.tInt, a.i != .min { return .int(Swift.abs(a.i)) }
+        return a.asDouble.map { .double(Swift.abs($0)) } ?? .null
     }
 
     @inline(__always)

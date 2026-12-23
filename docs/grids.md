@@ -49,7 +49,8 @@ The grid keeps the lazy list's model, so everything `List` does applies per cell
 - **Columns.** `Element.gridColumn(i)` is `(i - sectionStart) % columns`. The section start is found by binary search in `sectionRows`, so no per-item column array is stored. `GridGeometry` (columns, cell width, spacings, width) lives in the forEach's scroll state box, which is allocated only for lazy lists.
 - **Layout** (`LayoutEngine.lazyGrid`, `LoomCore/LazyGrid.swift`):
   - It measures only the realised cells whose layout is dirty, or every realised cell when the width or geometry changed.
-  - A cell whose measured height differs from the stored one, or a keyed edit (`reflowFrom`), refills the offsets from the start of the affected grid row to the end. This is O(n − first changed) arithmetic and creates no elements.
+  - When a measured cell changes height in a variable-height grid, the layout checks the other cells in its row. If a sibling is at least as tall as both the old and new heights, the cell keeps its new size without moving later rows. The check stops at section headers.
+  - Changes that can affect row height and keyed edits that request reflow (`reflowFrom`) refill the offsets from the start of the affected grid row to the end. This is O(n − first changed) arithmetic and creates no elements.
   - With `cellHeight` and no sections, the refill is one multiply per item.
   - It places the realised cells at or after the first changed row. Placement is O(realised).
 - **Updates.** An insert or a delete at index `p` shifts every following cell by one slot, so later cells change column and, at row ends, row. The runtime keeps the realised cells by key, the layout refills the offsets from `p`'s row, or from an earlier row when a cell before `p` becomes or stops being a section header, and each kept cell gets its new frame. Unrealised cells exist only as offsets.

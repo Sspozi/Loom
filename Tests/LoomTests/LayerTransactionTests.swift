@@ -24,6 +24,11 @@ final class LayerTransactionTests: XCTestCase {
         XCTAssertEqual(Recorder.log, ["begin", "begin", "actions off", "change", "commit", "commit"])
     }
 
+    func testAnInstantChangeJoinsTheFrameWithoutActionsOrDuration() {
+        Transaction.instantly { Recorder.log.append("change") }
+        XCTAssertEqual(Recorder.log, ["loom.frame true", "begin", "actions off", "animationDuration 0", "change", "commit"])
+    }
+
     func testEveryCallReachesTheHost() {
         Transaction.disableActions()
         XCTAssertTrue(Transaction.actionsDisabled)

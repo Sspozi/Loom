@@ -44,7 +44,24 @@ fn dimensions(w: f32, h: f32) -> Option<[u32; 2]> {
     Some([w, h].map(|side| (side * scale).floor().max(1.) as u32))
 }
 
-#[derive(Eq, Hash, PartialEq)]
+fn hash_conic(size: [u32; 2], geometry: [u32; 15], transformed: bool, stops: &[Stop]) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut h = ((u64::from(size[0]) << 32) | u64::from(size[1])).wrapping_mul(K);
+    h = (h.rotate_left(5) ^ u64::from(transformed)).wrapping_mul(K);
+    for word in geometry {
+        h = (h.rotate_left(5) ^ u64::from(word)).wrapping_mul(K);
+    }
+    let mut previous = 0_f32;
+    for &(at, color) in stops {
+        previous = at.clamp(previous, 1.);
+        let packed = (u64::from(previous.to_bits()) << 32) | u64::from(u32::from(Rgba::from(color)));
+        h = (h.rotate_left(5) ^ packed).wrapping_mul(K);
+    }
+    h = (h.rotate_left(5) ^ stops.len() as u64).wrapping_mul(K);
+    h ^ (h >> 32)
+}
+
+#[derive(Eq, PartialEq)]
 struct Key {
     size: [u32; 2],
     geometry: [u32; 15],
@@ -52,9 +69,22 @@ struct Key {
     stops: Vec<(u32, u32)>,
 }
 
+impl Key {
+    fn matches(&self, size: [u32; 2], geometry: [u32; 15], transformed: bool, stops: &[Stop]) -> bool {
+        if self.size != size || self.geometry != geometry || self.transformed != transformed || self.stops.len() != stops.len() {
+            return false;
+        }
+        let mut previous = 0_f32;
+        self.stops.iter().zip(stops).all(|(&(kat, kcolor), &(at, color))| {
+            previous = at.clamp(previous, 1.);
+            kat == previous.to_bits() && kcolor == u32::from(Rgba::from(color))
+        })
+    }
+}
+
 impl LoomConic {
-    fn key(self, size: [u32; 2], angle: f32, stops: &[Stop]) -> Key {
-        let geometry = [
+    fn geometry(self, angle: f32) -> [u32; 15] {
+        [
             self.cx,
             self.cy,
             angle,
@@ -71,7 +101,11 @@ impl LoomConic {
             self.br,
             self.bl,
         ]
-        .map(f32::to_bits);
+        .map(f32::to_bits)
+    }
+
+    fn key(self, size: [u32; 2], angle: f32, stops: &[Stop]) -> Key {
+        let geometry = self.geometry(angle);
         let mut previous = 0_f32;
         let stops = stops
             .iter()
@@ -175,10 +209,19 @@ impl LoomConic {
     }
 }
 
+struct Entry {
+    hash: u64,
+    next: Option<usize>,
+    key: Key,
+    image: Arc<RenderImage>,
+    painted: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Cache {
-    current: HashMap<Key, Arc<RenderImage>>,
-    previous: HashMap<Key, Arc<RenderImage>>,
+    entries: Vec<Entry>,
+    index: HashMap<u64, usize>,
+    current_len: usize,
     pixels: u32,
 }
 
@@ -190,32 +233,67 @@ impl Cache {
         angle: f32,
         stops: &[Stop],
     ) -> Option<Arc<RenderImage>> {
-        let key = fill.key(size, angle, stops);
-        if let Some(image) = self.current.get(&key) {
-            return Some(image.clone());
+        let geometry = fill.geometry(angle);
+        let hash = hash_conic(size, geometry, fill.transformed, stops);
+        let mut cursor = self.index.get(&hash).copied();
+        while let Some(i) = cursor {
+            let entry = &mut self.entries[i];
+            if entry.key.matches(size, geometry, fill.transformed, stops) {
+                if !entry.painted {
+                    let pixels = size[0] * size[1];
+                    if self.current_len >= FRAME_IMAGES || self.pixels + pixels > FRAME_PIXELS {
+                        return None;
+                    }
+                    entry.painted = true;
+                    self.current_len += 1;
+                    self.pixels += pixels;
+                }
+                return Some(entry.image.clone());
+            }
+            cursor = entry.next;
         }
         let pixels = size[0] * size[1];
-        if self.current.len() >= FRAME_IMAGES || self.pixels + pixels > FRAME_PIXELS {
+        if self.current_len >= FRAME_IMAGES || self.pixels + pixels > FRAME_PIXELS {
             return None;
         }
-        let image = self
-            .previous
-            .remove(&key)
-            .or_else(|| fill.raster(&key, angle))?;
-        self.current.insert(key, image.clone());
+        let key = fill.key(size, angle, stops);
+        let image = fill.raster(&key, angle)?;
+        let slot = self.entries.len();
+        let next = self.index.insert(hash, slot);
+        self.entries.push(Entry {
+            hash,
+            next,
+            key,
+            image: image.clone(),
+            painted: true,
+        });
+        self.current_len += 1;
         self.pixels += pixels;
         Some(image)
     }
 
     pub(super) fn holds(&self, data: &Arc<RenderImage>) -> bool {
-        self.current.values().any(|image| Arc::ptr_eq(image, data))
+        self.entries
+            .iter()
+            .any(|entry| entry.painted && Arc::ptr_eq(&entry.image, data))
     }
 
     pub(super) fn sweep(&mut self, mut retire: impl FnMut(Arc<RenderImage>)) {
-        for (_, image) in self.previous.drain() {
-            retire(image);
+        let mut i = 0;
+        while i < self.entries.len() {
+            if self.entries[i].painted {
+                self.entries[i].painted = false;
+                i += 1;
+            } else {
+                let removed = self.entries.swap_remove(i);
+                retire(removed.image);
+            }
         }
-        std::mem::swap(&mut self.previous, &mut self.current);
+        self.index.clear();
+        for (slot, entry) in self.entries.iter_mut().enumerate() {
+            entry.next = self.index.insert(entry.hash, slot);
+        }
+        self.current_len = 0;
         self.pixels = 0;
     }
 }
@@ -394,8 +472,8 @@ mod tests {
         }
         let scene = end();
         stage(|s| {
-            assert_eq!(s.conics.current.len(), 1);
-            let data = s.conics.current.values().next().unwrap();
+            assert_eq!(s.conics.current_len, 1);
+            let data = &s.conics.entries[0].image;
             assert_eq!(data.as_bytes(0).unwrap()[3], 255);
             let clip = corners(24., 24., 24., 24.);
             assert!(
@@ -429,7 +507,7 @@ mod tests {
         let (first, _) = frame(0., 1.25);
         assert_eq!(first.len(), 1);
         assert_eq!(first.items()[0].clip, rect(0., 0., 20., 10.));
-        stage(|s| assert_eq!(s.conics.previous.keys().next().unwrap().size, [50, 25]));
+        stage(|s| assert_eq!(s.conics.entries[0].key.size, [50, 25]));
         assert!(frame(0., 1.25).0 == first);
         let (second, dropped) = frame(0., 2.);
         assert!(first != second);
@@ -438,7 +516,7 @@ mod tests {
         assert_eq!(none.len(), 0);
         assert_eq!(dropped, 1);
         drop(frame(0., 1.));
-        let image = stage(|s| Arc::downgrade(s.conics.previous.values().next().unwrap()));
+        let image = stage(|s| Arc::downgrade(&s.conics.entries[0].image));
         reset();
         assert!(image.upgrade().is_none());
     }

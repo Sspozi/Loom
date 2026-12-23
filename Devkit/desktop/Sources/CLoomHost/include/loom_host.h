@@ -181,6 +181,15 @@ bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, flo
 
 uint32_t loom_image_open(const char *_Nonnull path);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomImageBytes;
+typedef struct { uint32_t id; uint64_t ticket; } LoomLottieImage;
+size_t loom_image_lottie_limit(void);
+LoomLottieImage loom_image_open_lottie(LoomImageBytes json);
+bool loom_image_lottie_exists(LoomLottieImage image);
+void loom_image_close_lottie(LoomLottieImage image);
+static inline LoomLottieImage loom_image_load_lottie(const uint8_t *_Nonnull data, size_t length) {
+    if (length == 0) return (LoomLottieImage){0, 0};
+    return loom_image_open_lottie((LoomImageBytes){data, length});
+}
 uint32_t loom_image_create(void);
 bool loom_image_push(uint32_t id, uint32_t width, uint32_t height, LoomImageBytes rgba);
 static inline bool loom_image_show(uint32_t id, uint32_t width, uint32_t height, const uint8_t *_Nonnull rgba, size_t length) {
@@ -201,6 +210,10 @@ bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float
 bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomPixels;
 uint32_t loom_image_from(LoomPixels bgra, uint32_t width);
+uint32_t loom_image_lottie_sample(LoomLottieImage image, LoomPixels bgra, uint32_t width);
+static inline uint32_t loom_image_lottie_sample_made(LoomLottieImage image, const uint8_t *_Nonnull data, size_t length, uint32_t width) {
+    return length > 0 ? loom_image_lottie_sample(image, (LoomPixels){data, length}, width) : 0;
+}
 static inline uint32_t loom_image_made(const uint8_t *_Nonnull data, size_t length, uint32_t width) {
     return length > 0 ? loom_image_from((LoomPixels){data, length}, width) : 0;
 }

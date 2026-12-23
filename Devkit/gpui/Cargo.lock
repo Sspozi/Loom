@@ -278,6 +278,7 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "getrandom 0.4.4",
+ "raw-window-handle",
  "serde",
  "serde_repr",
  "wayland-backend",
@@ -3114,6 +3115,7 @@ name = "loom-gpui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ashpd",
  "clipboard-win",
  "cpal",
  "display-info",
@@ -3131,6 +3133,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "png",
+ "raw-window-handle",
  "resvg",
  "safer-ffi",
  "serde",

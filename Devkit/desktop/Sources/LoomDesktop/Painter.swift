@@ -1316,10 +1316,15 @@ final class Painter {
         draw(resolved, c, rect, radii, mode: mode, current: palette.ink(.token("text"), "text"), tint: tint)
     }
 
-    private func mediaPicture(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?) -> (name: String, id: UInt32)? {
+    private func mediaPicture(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, useRegistry: Bool = false) -> (name: String, id: UInt32, registered: (image: LoomLottieImage, revision: Int)?)? {
         if art?(name, c, rect) == true || hosted(name, c, rect, radii, mode: mode, tint: tint) { return nil }
-        if let id = images.picture(name) { return (name, id) }
-        if let identity = mediaPlayers.source(name)?.identity, let id = images.picture(identity) { return (identity, id) }
+        let source = mediaPlayers.source(name)
+        if useRegistry, let source, source.isData, source.kind == "lottie" {
+            if let registered = images.registeredPicture(source) { return (name, registered.image.id, registered) }
+        } else {
+            if let id = images.picture(name) { return (name, id, nil) }
+            if let identity = source?.identity, let id = images.picture(identity) { return (identity, id, nil) }
+        }
         if name.hasPrefix("chat-reaction-emoji:") {
             let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))
             c.text(block, x: Double(rect.midX) - Double(block.size.width) / 2, y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(block.size.width), align: .start)
@@ -1334,12 +1339,13 @@ final class Painter {
         let name = Self.source(e)
         let mode = e.style.contentMode.isEmpty ? "fill" : e.style.contentMode, tint = palette.ink(e.style.tint)
         if embed?(name, e, c, rect, radii) == true { return }
-        guard let id = mediaPicture(name, c, rect, radii, mode: mode, tint: tint)?.id else {
+        guard let resolved = mediaPicture(name, c, rect, radii, mode: mode, tint: tint, useRegistry: true) else {
             return
         }
-        let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id))), played = mediaPlayers.show(e, name, id, at: time)
+        let id = resolved.id, registered = resolved.registered
+        let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id))), played = mediaPlayers.show(e, name, id, revision: registered?.revision, at: time)
         let picture = (LoomImagePlacement(mode) ?? .fill).rect(of: size, in: rect)
-        if !c.image(sampled(id, LoomImageSampling(e.style.sampling), c, picture), rect, picture: picture, radii, time: played?.time ?? time, tint: tint) {
+        if !c.image(sampled(id, LoomImageSampling(e.style.sampling), c, picture, registered: registered?.image), rect, picture: picture, radii, time: played?.time ?? time, tint: tint) {
             placeholder(name, c, rect, radii)
         }
         if played?.moves ?? (loom_image_duration(id) > 0 && loom_image_frame_count(id) > 1) { pace(1.0 / 60) }

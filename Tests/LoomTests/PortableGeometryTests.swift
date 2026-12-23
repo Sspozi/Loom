@@ -24,17 +24,40 @@ final class PortableGeometryTests: XCTestCase {
         XCTAssertEqual(LoomTransform3D(affine: transform).m41, 4)
     }
 
-    #if canImport(CoreGraphics)
-    func testAppleBridge() {
+    func testFoundationValuesPreserveOriginAndSignedDimensions() {
+        let rect = CGRect(x: 4.5, y: -2, width: -9, height: 7.25)
+        let value = LoomRect(rect)
+        XCTAssertEqual(value.origin, LoomPoint(x: 4.5, y: -2))
+        XCTAssertEqual(value.size, LoomSize(width: -9, height: 7.25))
+        XCTAssertEqual(value.cgRect.origin, rect.origin)
+        XCTAssertEqual(value.cgRect.size, rect.size)
+        XCTAssertTrue(LoomRect(CGRect.null).cgRect.isNull)
+    }
+
+    func testFoundationLayerInputs() {
+        let bounds = CGRect(x: 2, y: 3, width: 40, height: 15)
+        let stroke = LoomEllipseStroke(rect: bounds, width: 1)
+        let layer = LoomStrokeLayer(bounds: bounds, stroke: stroke, end: 0.25)
+        let end = CGPoint(x: 12.5, y: -3)
+        let gradient = LoomLinearGradient(start: bounds.origin, end: end, colors: [1, 2])
+        XCTAssertEqual(layer.bounds, LoomRect(bounds))
+        XCTAssertEqual(layer.stroke.rect.cgRect, bounds)
+        XCTAssertEqual(gradient.start.cgPoint, bounds.origin)
+        XCTAssertEqual(gradient.end.cgPoint, end)
+    }
+
+    func testFoundationTransforms() {
         let rect = CGRect(x: 2, y: 3, width: 40, height: 15)
         let transform = CGAffineTransform(a: -2, b: 1, c: 1, d: 3, tx: 4, ty: 5)
+        #if canImport(CoreGraphics)
         let t = LoomTransform(transform)
         XCTAssertEqual(t.cgAffineTransform, transform)
+        #else
+        let t = transform
+        #endif
         XCTAssertEqual(LoomRect(rect).cgRect, rect)
         XCTAssertEqual(LoomPoint(rect.origin).applying(t).cgPoint, rect.origin.applying(transform))
         XCTAssertEqual(LoomSize(rect.size).applying(t).cgSize, rect.size.applying(transform))
         XCTAssertEqual(LoomRect(rect).applying(t).cgRect, rect.applying(transform))
-        XCTAssertEqual(LoomEllipseStroke(rect: rect, width: 1).rect.cgRect, rect)
     }
-    #endif
 }

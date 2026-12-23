@@ -25,7 +25,7 @@ impl Media {
         let Some(pixels) = self.pixels.as_ref().filter(|p| self.reduced.is_none() && p.width.max(p.height) > blur::SOURCE_SIDE) else { return false };
         if !self.reducing {
             self.reducing = true;
-            submit(Job::Reduce(generation, id, self.tick, Arc::clone(&pixels.image), (pixels.width, pixels.height)));
+            submit(Job::Reduce(self.request(generation, id), self.tick, Arc::clone(&pixels.image), (pixels.width, pixels.height)));
         }
         true
     }
@@ -120,7 +120,7 @@ pub fn loom_image_blur(
         let tick = playback_tick(time, media.duration);
         if media.needs(tick) {
             media.wanted = Some(tick);
-            submit(Job::Frame(s.generation, index, media.handle, tick, true));
+            submit(Job::Frame(media.request(s.generation, index), media.handle, tick, true));
         }
         if media.awaits_reduced(s.generation, index) { None } else { media.soften(shape, look) }
     });

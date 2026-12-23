@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class ToggleDragTests: XCTestCase {
@@ -71,6 +72,24 @@ final class ToggleDragTests: XCTestCase {
         XCTAssertEqual(events, [])
         XCTAssertFalse(screen.cancelToggle())
         XCTAssertEqual(drag(try open("Toggle(value: false).disabled(true).onChange { emit(\"on\", newValue) }"), from: 10, by: 12), [])
+    }
+
+    func testASwitchDisabledDuringADragSkipsTapOnRelease() throws {
+        let screen = try open("""
+        state on = false
+        state locked = false
+        on lock() { locked = true }
+        Toggle(isOn: $on).disabled(locked).onTap { emit("tap", on) }
+        """)
+        events = []
+        screen.down(CGPoint(x: 10, y: 12), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 22, y: 12), held: true)
+        _ = screen.runtime.handle("lock", [])
+        screen.frame(size, scale: 1, time: 0)
+        screen.up(CGPoint(x: 22, y: 12), button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(events, [])
+        XCTAssertEqual(screen.runtime.value(of: "on"), .bool(false))
     }
 
     func testAMirroredSwitchTurnsOnTowardsTheLeft() throws {

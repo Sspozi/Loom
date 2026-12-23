@@ -734,6 +734,95 @@ fn skipped_frame_preserves_resource_updates() {
     assert!(s.prepare(&[&second]).is_err());
 }
 
+#[test]
+fn a_skipped_frame_releases_only_the_pictures_it_drops() -> Result<()> {
+    let mut s = surface(32, 32);
+    let mut first = List::new();
+    upload_picture(&mut first, 1024, 4, &[255; 1024 * 4 * 4]);
+    first.image(1, 0., 0.);
+    s.read(&first.finish())?;
+    let old = Rc::downgrade(&s.resources.images[&1].1);
+
+    let mut both = List::new();
+    both.upload(2);
+    both.push(frame::KEEP, &[1, 0, 0, 1]);
+    both.image(2, 16., 16.);
+    s.resize(32, 32, 1.)?;
+    let pixels = s.read(&both.finish())?;
+    check(&pixels, 32, 8, 8, [255; 4]);
+    check(&pixels, 32, 24, 24, [0, 255, 0, 128]);
+    assert!(old.upgrade().is_some());
+
+    let mut skipped = List::new();
+    skipped.push(14, &[1, 0, 2, 0]);
+    skipped.push(frame::KEEP, &[1, 0, 1, 1]);
+    s.stage(&[&skipped.finish()])?;
+    assert!(s.resources.images.is_empty());
+    assert!(old.upgrade().is_none());
+
+    let mut next = List::new();
+    next.push(frame::KEEP, &[1, 0, 0, 1]);
+    s.resize(32, 32, 1.)?;
+    let pixels = s.read(&next.finish())?;
+    check(&pixels, 32, 8, 8, [0; 4]);
+    check(&pixels, 32, 24, 24, [0, 255, 0, 128]);
+    Ok(())
+}
+
+#[test]
+fn a_refused_list_drops_its_unpublished_pictures() -> Result<()> {
+    let mut s = surface(32, 32);
+    let mut first = List::new();
+    first.upload(1);
+    first.image(1, 0., 0.);
+    let first = first.finish();
+    let expected = s.read(&first)?;
+    for op in [0, 8] {
+        let mut refused = List::new();
+        refused.upload(2);
+        refused.image(2, 16., 16.);
+        refused.push(op, &[]);
+        assert!(s.stage(&[&refused.finish()]).is_err());
+        assert!(s.spare.items.is_empty());
+        assert_eq!(s.resources.images[&1].0, 1);
+        s.resize(32, 32, 1.)?;
+        assert_eq!(s.read(&first)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn color_glyphs_keep_paint_order_when_a_picture_page_is_reused() -> Result<()> {
+    let color_glyph = |list: &mut List, id, bgra| {
+        let mut glyph = vec![id, 0, 1, 0, 640, 4];
+        glyph.resize(6 + 640 * 4, bgra);
+        list.push(22, &glyph);
+    };
+    let mut s = surface(16, 4);
+    let mut first = List::new();
+    upload_picture(&mut first, 640, 4, &[255; 640 * 4 * 4]);
+    first.image(1, 0., 0.);
+    color_glyph(&mut first, 1, 0xffff0000);
+    s.read(&first.finish())?;
+    let mut skipped = List::new();
+    skipped.push(14, &[1, 0, 1, 0]);
+    s.stage(&[&skipped.finish()])?;
+
+    let mut next = List::new();
+    color_glyph(&mut next, 2, 0xff0000ff);
+    next.push(17, &[3, 0, 1, 0, 4, 4, WHITE, WHITE, WHITE, WHITE]);
+    let mut text = vec![1, 0, 1, 0, 4];
+    for (id, x, ink) in [(1, 0., WHITE), (2, 0., WHITE), (1, 8., WHITE), (3, 8., GREEN)] {
+        text.extend([id, 0, F(x), 0, ink]);
+    }
+    next.push(19, &text);
+    next.push(21, &[1, 0, 1, 0, 0, 0, F(648.), F(4.), F(648.), F(4.), F(1.)]);
+    let pixels = s.read(&next.finish())?;
+    check(&pixels, 16, 4, 2, [0, 0, 255, 255]);
+    check(&pixels, 16, 10, 2, [255, 0, 0, 255]);
+    Ok(())
+}
+
 #[cfg(all(has_paths, has_effects))]
 #[test]
 fn path_mask_over_radial_gradient() {

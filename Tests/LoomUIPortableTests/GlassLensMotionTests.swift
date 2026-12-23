@@ -71,7 +71,8 @@ final class GlassLensMotionTests: XCTestCase {
         XCTAssertFalse(flex.isSettled(at: 0.2))
         for frame in 12..<150 { flex.follow(140, from: 140, size: big, lifted: frame < 30, at: Double(frame) / 60, period: 1.0 / 60) }
         XCTAssertTrue(flex.isSettled(at: 2.5))
-        XCTAssertEqual(shape(flex, at: 2.5).width, 1, accuracy: 0.001)
+        let rest = CGRect(x: 10, y: 4, width: 66.4, height: 40)
+        XCTAssertEqual(flex.apply(to: rest, at: 2.5), rest)
     }
 
     func testTheBarStretchesAQuarterAsMuchInsideAsBeyondItsEdge() {

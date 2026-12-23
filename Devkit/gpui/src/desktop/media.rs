@@ -1,7 +1,7 @@
 use super::stage::{self, corners, rect};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, Pixels, RenderImage, Window};
-use loom_media::{loom_media_close, loom_media_duration, STICKER_REST, loom_media_frame_at, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_path, loom_media_rest, loom_media_take_still, loom_media_width};
+use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_at, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -62,16 +62,42 @@ struct Decoded {
     reduced: Option<Pixmap>,
 }
 
+#[derive(Clone, Copy)]
+struct Request {
+    generation: u64,
+    id: u32,
+    ticket: u64,
+}
+
+type PendingLottie = Arc<Mutex<Option<Vec<u8>>>>;
+
+enum OpenInput {
+    Path(String),
+    Lottie(PendingLottie),
+}
+
+impl OpenInput {
+    fn open(self) -> Option<u64> {
+        match self {
+            Self::Path(path) => Some(loom_media_open_path(path.as_bytes().into())),
+            Self::Lottie(pending) => {
+                let json = pending.lock().ok()?.take()?;
+                Some(loom_media_open_lottie_json(&json))
+            }
+        }
+    }
+}
+
 enum Job {
-    Open(u64, u32, String),
-    Frame(u64, u32, u64, i64, bool),
-    Reduce(u64, u32, i64, Arc<RenderImage>, (u32, u32)),
+    Open(Request, OpenInput),
+    Frame(Request, u64, i64, bool),
+    Reduce(Request, i64, Arc<RenderImage>, (u32, u32)),
 }
 
 enum Done {
-    Opened(u64, u32, u64),
-    Frame(u64, u32, i64, Option<Decoded>),
-    Reduced(u64, u32, i64, Option<Pixmap>),
+    Opened(Request, u64),
+    Frame(Request, i64, Option<Decoded>),
+    Reduced(Request, i64, Option<Pixmap>),
 }
 
 struct Pool {
@@ -111,12 +137,17 @@ fn next_frame(jobs: &Receiver<Job>) -> Option<Job> {
 fn work(mut next: impl FnMut() -> Option<Job>) {
     while let Some(job) = next() {
         let mut done = match job {
-            Job::Open(generation, id, path) => (generation == GENERATION.load(Ordering::Acquire))
-                .then(|| Done::Opened(generation, id, loom_media_open_path(path.as_bytes().into()))),
-            Job::Frame(generation, id, media, tick, softens) => (generation == GENERATION.load(Ordering::Acquire))
-                .then(|| Done::Frame(generation, id, tick, decoded(media, tick as f64 * TICK, softens))),
-            Job::Reduce(generation, id, tick, image, size) => (generation == GENERATION.load(Ordering::Acquire))
-                .then(|| Done::Reduced(generation, id, tick, reduced(&image, size))),
+            Job::Open(request, input) => {
+                if request.generation == GENERATION.load(Ordering::Acquire) {
+                    input.open().map(|handle| Done::Opened(request, handle))
+                } else {
+                    None
+                }
+            }
+            Job::Frame(request, media, tick, softens) => (request.generation == GENERATION.load(Ordering::Acquire))
+                .then(|| Done::Frame(request, tick, decoded(media, tick as f64 * TICK, softens))),
+            Job::Reduce(request, tick, image, size) => (request.generation == GENERATION.load(Ordering::Acquire))
+                .then(|| Done::Reduced(request, tick, reduced(&image, size))),
         };
         let mut stale_handle = 0;
         if let Ok(mut state) = POOL.done.lock() {
@@ -124,8 +155,8 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
             if let Some(result) = done.take() {
                 let current = GENERATION.load(Ordering::Acquire);
                 match result {
-                    Done::Opened(generation, _, handle) if generation != current => stale_handle = handle,
-                    Done::Frame(generation, ..) | Done::Reduced(generation, ..) if generation != current => {}
+                    Done::Opened(request, handle) if request.generation != current => stale_handle = handle,
+                    Done::Frame(request, ..) | Done::Reduced(request, ..) if request.generation != current => {}
                     result => state.1.push(result),
                 }
             }
@@ -160,7 +191,7 @@ fn submit(job: Job) {
     }
     let jobs = match &job {
         Job::Open(..) => &POOL.opens,
-        Job::Frame(_, id, ..) | Job::Reduce(_, id, ..) => &POOL.frames[*id as usize % WORKERS],
+        Job::Frame(request, ..) | Job::Reduce(request, ..) => &POOL.frames[request.id as usize % WORKERS],
     };
     if jobs.lock().is_ok_and(|jobs| jobs.send(job).is_err()) {
         FAILED.store(true, Ordering::Relaxed);
@@ -188,6 +219,7 @@ pub fn wait() -> bool {
 #[derive(Default)]
 struct Media {
     handle: u64,
+    ticket: u64,
     failed: bool,
     duration: f64,
     frames: u32,
@@ -207,6 +239,10 @@ struct Media {
 }
 
 impl Media {
+    fn request(&self, generation: u64, id: u32) -> Request {
+        Request { generation, id, ticket: self.ticket }
+    }
+
     fn needs(&self, tick: i64) -> bool {
         self.handle != hosted::HANDLE && self.wanted.is_none() && !self.failed && (self.pixels.is_none() || !self.shows(tick))
     }
@@ -220,10 +256,40 @@ impl Media {
 #[derive(Default)]
 struct Store {
     generation: u64,
+    last_ticket: u64,
     vacant: Vec<u32>,
+    samples: HashMap<u32, Vec<u32>>,
+    pending_lottie: HashMap<u32, PendingLottie>,
     items: Vec<Media>,
     paths: HashMap<String, u32>,
     retired: Vec<Arc<RenderImage>>,
+}
+
+impl Store {
+    fn place(&mut self, media: Media) -> u32 {
+        if let Some(id) = self.vacant.pop() {
+            self.items[id as usize] = media;
+            return id;
+        }
+        let id = self.items.len() as u32;
+        self.items.push(media);
+        id
+    }
+
+    fn release(&mut self, index: u32) {
+        if let Some(pending) = self.pending_lottie.remove(&index)
+            && let Ok(mut json) = pending.lock()
+        {
+            json.take();
+        }
+        let mut media = std::mem::take(&mut self.items[index as usize]);
+        if media.handle != 0 {
+            loom_media_close(media.handle);
+        }
+        self.retired.extend(media.prepared.drain().map(|(_, image)| image));
+        media.retire_soft(&mut self.retired);
+        self.vacant.push(index);
+    }
 }
 
 thread_local! {
@@ -297,12 +363,16 @@ pub fn reset() {
             }
         }
         s.vacant.clear();
+        s.samples.clear();
+        for pending in s.pending_lottie.drain().map(|(_, pending)| pending) {
+            if let Ok(mut json) = pending.lock() { json.take(); }
+        }
         s.paths.clear();
         s.retired.clear();
     });
     let stale = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
     for result in stale {
-        if let Done::Opened(_, _, handle) = result
+        if let Done::Opened(_, handle) = result
             && handle != 0
         {
             loom_media_close(handle);
@@ -318,19 +388,20 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
     STORE.with_borrow_mut(|s| {
         for result in done {
             match result {
-                Done::Opened(generation, id, handle) => {
-                    if generation != s.generation {
+                Done::Opened(request, handle) => {
+                    if request.generation != s.generation {
                         if handle != 0 {
                             loom_media_close(handle);
                         }
                         continue;
                     }
-                    let Some(media) = s.items.get_mut(id as usize) else {
+                    let Some(media) = s.items.get_mut(request.id as usize).filter(|media| media.ticket == request.ticket) else {
                         if handle != 0 {
                             loom_media_close(handle);
                         }
                         continue;
                     };
+                    s.pending_lottie.remove(&request.id);
                     if media.handle != 0 && media.handle != handle {
                         loom_media_close(media.handle);
                     }
@@ -340,9 +411,10 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                     media.frames = loom_media_frame_count(handle);
                     media.size = (loom_media_width(handle), loom_media_height(handle));
                 }
-                Done::Reduced(generation, id, tick, reduced) => {
-                    if generation == s.generation
-                        && let Some(media) = s.items.get_mut(id as usize)
+                Done::Reduced(request, tick, reduced) => {
+                    if request.generation == s.generation
+                        && let Some(media) = s.items.get_mut(request.id as usize)
+                        && media.ticket == request.ticket
                         && media.tick == tick
                         && media.reducing
                     {
@@ -350,11 +422,11 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                         media.reducing = false;
                     }
                 }
-                Done::Frame(generation, id, tick, decoded) => {
-                    if generation != s.generation {
+                Done::Frame(request, tick, decoded) => {
+                    if request.generation != s.generation {
                         continue;
                     }
-                    let Some(media) = s.items.get_mut(id as usize) else { continue };
+                    let Some(media) = s.items.get_mut(request.id as usize).filter(|media| media.ticket == request.ticket) else { continue };
                     media.wanted = None;
                     media.tick = tick;
                     if let Some(Decoded { pixels, reduced }) = decoded {
@@ -444,7 +516,7 @@ fn open_path(path: &str) -> u32 {
         let id = s.items.len() as u32;
         s.items.push(Media::default());
         s.paths.insert(path.to_owned(), id);
-        submit(Job::Open(s.generation, id, path.to_owned()));
+        submit(Job::Open(Request { generation: s.generation, id, ticket: 0 }, OpenInput::Path(path.to_owned())));
         id + 1
     })
 }
@@ -452,6 +524,52 @@ fn open_path(path: &str) -> u32 {
 #[ffi_export]
 pub fn loom_image_open(path: char_p::Ref<'_>) -> u32 {
     open_path(path.to_str())
+}
+
+#[ffi_export]
+pub fn loom_image_lottie_limit() -> usize {
+    MAX_LOTTIE_JSON_BYTES
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LottieImage {
+    pub id: u32,
+    pub ticket: u64,
+}
+
+#[ffi_export]
+pub fn loom_image_open_lottie(json: Option<safer_ffi::slice::Ref<'_, u8>>) -> LottieImage {
+    let Some(json) = json.filter(|data| !data.is_empty() && data.len() <= MAX_LOTTIE_JSON_BYTES) else { return LottieImage::default() };
+    STORE.with_borrow_mut(|s| {
+        let Some(ticket) = s.last_ticket.checked_add(1) else { return LottieImage::default() };
+        s.last_ticket = ticket;
+        let id = s.place(Media { ticket, ..Media::default() });
+        let request = Request { generation: s.generation, id, ticket };
+        let pending = Arc::new(Mutex::new(Some(json.to_vec())));
+        s.pending_lottie.insert(id, Arc::clone(&pending));
+        submit(Job::Open(request, OpenInput::Lottie(pending)));
+        LottieImage { id: id + 1, ticket }
+    })
+}
+
+#[ffi_export]
+pub fn loom_image_lottie_exists(image: LottieImage) -> bool {
+    image.ticket != 0 && read(image.id, |media| media.ticket == image.ticket)
+}
+
+#[ffi_export]
+pub fn loom_image_close_lottie(image: LottieImage) {
+    if image.ticket == 0 { return }
+    STORE.with_borrow_mut(|s| {
+        let index = image.id.wrapping_sub(1);
+        if !s.items.get(index as usize).is_some_and(|media| media.ticket == image.ticket) { return }
+        if let Some(samples) = s.samples.remove(&index) {
+            for sample in samples { s.release(sample); }
+        }
+        s.release(index);
+    });
 }
 
 fn read<T: Default>(id: u32, f: impl FnOnce(&Media) -> T) -> T {
@@ -530,7 +648,7 @@ pub fn loom_image_paint(
         let tick = playback_tick(time, media.duration);
         if media.needs(tick) {
             media.wanted = Some(tick);
-            submit(Job::Frame(s.generation, index, media.handle, tick, media.softens));
+            submit(Job::Frame(media.request(s.generation, index), media.handle, tick, media.softens));
         }
         media.painted = true;
         media.idle = 0;
@@ -625,10 +743,10 @@ pub mod tests {
         STORE.with_borrow_mut(|s| {
             s.items.push(Media::default());
         });
-        apply(vec![Done::Opened(generation, 0, active)]);
+        apply(vec![Done::Opened(Request { generation, id: 0, ticket: 0 }, active)]);
         assert_eq!(loom_image_width(1), loom_media_width(active));
         if let Ok(mut done) = POOL.done.lock() {
-            done.1.push(Done::Opened(generation, 1, queued));
+            done.1.push(Done::Opened(Request { generation, id: 1, ticket: 0 }, queued));
         }
         reset();
         assert_eq!(count(), 0);
@@ -652,11 +770,10 @@ pub mod tests {
             s.items.push(media);
         });
         apply(vec![
-            Done::Opened(new_generation, 0, current_handle),
-            Done::Opened(old_generation, 0, stale_handle),
+            Done::Opened(Request { generation: new_generation, id: 0, ticket: 0 }, current_handle),
+            Done::Opened(Request { generation: old_generation, id: 0, ticket: 0 }, stale_handle),
             Done::Frame(
-                old_generation,
-                0,
+                Request { generation: old_generation, id: 0, ticket: 0 },
                 99,
                 Some(Decoded { pixels: Pixmap::from_rgba(1, 1, vec![255; 4]).unwrap(), reduced: None }),
             ),
@@ -672,6 +789,89 @@ pub mod tests {
         });
         reset();
         assert_eq!(loom_media_width(current_handle), 0);
+    }
+
+    #[test]
+    fn released_lottie_ticket_cannot_replace_the_reused_slot() {
+        let _guard = exclusive();
+        reset();
+        let stale_handle = open_sample();
+        let current_handle = open_sample();
+        let generation = STORE.with_borrow_mut(|s| {
+            s.items.push(Media { ticket: 1, ..Media::default() });
+            s.generation
+        });
+        let stale = LottieImage { id: 1, ticket: 1 };
+        loom_image_close_lottie(stale);
+        STORE.with_borrow_mut(|s| {
+            assert_eq!(s.vacant.pop(), Some(0));
+            s.items[0] = Media { ticket: 2, ..Media::default() };
+        });
+        assert!(!loom_image_lottie_exists(stale));
+        loom_image_close_lottie(stale);
+        apply(vec![
+            Done::Opened(Request { generation, id: 0, ticket: 2 }, current_handle),
+            Done::Opened(Request { generation, id: 0, ticket: 1 }, stale_handle),
+            Done::Frame(
+                Request { generation, id: 0, ticket: 1 },
+                99,
+                Some(Decoded { pixels: Pixmap::from_bgra(1, 1, vec![255; 4]).unwrap(), reduced: None }),
+            ),
+        ]);
+        assert_eq!(loom_media_width(stale_handle), 0);
+        assert!(loom_media_width(current_handle) > 0);
+        STORE.with_borrow(|s| {
+            let media = &s.items[0];
+            assert_eq!(media.handle, current_handle);
+            assert!(media.pixels.is_none());
+        });
+        loom_image_close_lottie(LottieImage { id: 1, ticket: 2 });
+        assert_eq!(loom_media_width(current_handle), 0);
+        reset();
+    }
+
+    #[test]
+    fn closing_or_resetting_a_lottie_drops_queued_json_before_it_opens() {
+        let _guard = exclusive();
+        reset();
+        let queued = |ticket| {
+            let pending = Arc::new(Mutex::new(Some(vec![b'{'])));
+            let id = STORE.with_borrow_mut(|s| {
+                let index = s.place(Media { ticket, ..Media::default() });
+                s.pending_lottie.insert(index, Arc::clone(&pending));
+                index + 1
+            });
+            (LottieImage { id, ticket }, OpenInput::Lottie(pending))
+        };
+        let (closed, cancelled) = queued(1);
+        loom_image_close_lottie(closed);
+        let (reopened, pending) = queued(2);
+        assert_eq!(closed.id, reopened.id);
+        assert!(cancelled.open().is_none());
+        assert_eq!(pending.open(), Some(0));
+
+        let (_, cancelled_by_reset) = queued(3);
+        reset();
+        assert!(cancelled_by_reset.open().is_none());
+    }
+
+    #[test]
+    fn closing_a_registered_lottie_releases_its_sampled_images() {
+        let _guard = exclusive();
+        reset();
+        let image = LottieImage { id: 1, ticket: 1 };
+        STORE.with_borrow_mut(|s| {
+            assert_eq!(s.place(Media { ticket: 1, ..Media::default() }), 0);
+        });
+        let pixels = [0, 0, 255, 255];
+        let sample = still::loom_image_lottie_sample(image, pixels.as_slice().into(), 1);
+        assert_ne!(sample, 0);
+        assert_eq!(loom_image_width(sample), 1);
+        loom_image_close_lottie(image);
+        assert_eq!(loom_image_width(sample), 0);
+        assert_eq!(still::loom_image_lottie_sample(image, pixels.as_slice().into(), 1), 0);
+        STORE.with_borrow(|s| assert_eq!(s.vacant, vec![sample - 1, image.id - 1]));
+        reset();
     }
 
     #[test]
@@ -723,7 +923,7 @@ pub mod tests {
         assert_eq!(loom_image_frame_count(id), 1);
         STORE.with_borrow_mut(|s| {
             let media = &s.items[0];
-            submit(Job::Frame(s.generation, 0, media.handle, 0, false));
+            submit(Job::Frame(media.request(s.generation, 0), media.handle, 0, false));
         });
         wait_until(|| STORE.with_borrow(|s| s.items[0].pixels.is_some()));
         let decoded = cpu_bytes();
@@ -799,7 +999,7 @@ pub mod tests {
         let (send, receive) = channel();
         thread::spawn(move || {
             thread::sleep(STICKER_REST * 5 / 2);
-            send.send(Job::Frame(0, 0, handle, 2, false))
+            send.send(Job::Frame(Request { generation: 0, id: 0, ticket: 0 }, handle, 2, false))
         });
         assert!(next_frame(&receive).is_some());
         assert!(!loom_media_rest());

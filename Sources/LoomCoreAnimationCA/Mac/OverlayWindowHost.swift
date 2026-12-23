@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomGeometry
 
 private final class LoomOverlayHostWindow: NSWindow {
     var takesKey = false
@@ -189,5 +190,56 @@ package extension LoomHost {
         guard let view = appKitView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.cacheDisplay(in: view.bounds, to: rep)
         return rep.cgImage
+    }
+}
+
+extension NSView: LoomScaledRoot {}
+extension NSWindow: LoomScaledWindow {
+    package var scaledRoot: LoomScaledRoot? { contentView }
+}
+
+public extension LoomWindowScale {
+    internal static let activation = NSWindow.didBecomeKeyNotification
+    internal static let resizing = NSWindow.didResizeNotification
+    internal static let screenChanges = [NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification]
+
+    func install(on window: NSWindow, percent: Int, display: @escaping (NSWindow) -> CGRect?) {
+        windows.install(on: window, percent: percent) { ($0 as? NSWindow).flatMap(display) }
+    }
+
+    func metrics(for window: NSWindow) -> LoomInterfaceScale { windows.metrics(for: window) }
+
+    func setMinimum(_ size: CGSize, for window: NSWindow) { windows.setMinimum(size, for: window) }
+}
+
+public extension LoomHostWindow {
+    var displayColorSpace: CGColorSpace? {
+        guard let window = self as? NSWindow else { return nil }
+        return window.colorSpace?.cgColorSpace ?? (window.screen ?? NSScreen.main)?.colorSpace?.cgColorSpace
+    }
+}
+
+package extension NSWindow {
+    var loomRasterScale: CGFloat { LoomWindowScale.shared.metrics(for: self).density }
+}
+
+package enum LoomLayerWindow {
+    package static func of(_ layer: CALayer?) -> NSWindow? {
+        var current = layer
+        while let layer = current {
+            if let view = layer.delegate as? NSView { return view.window }
+            current = layer.superlayer
+        }
+        return nil
+    }
+
+    package static func displaySpace(of layer: CALayer?) -> CGColorSpace? {
+        let window = of(layer)
+        return window?.colorSpace?.cgColorSpace ?? (window?.screen ?? NSScreen.main)?.colorSpace?.cgColorSpace
+    }
+
+    package static func isShown(_ layer: CALayer?) -> Bool {
+        guard let window = of(layer) else { return false }
+        return window.isVisible && window.occlusionState.contains(.visible)
     }
 }

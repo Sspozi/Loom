@@ -1,3 +1,4 @@
+use super::parent;
 use location::LoomLocation;
 use safer_ffi::prelude::*;
 use settings::LoomPortalAppearance;
@@ -252,7 +253,7 @@ fn open(member: &str, target: impl serde::Serialize + zbus::zvariant::Type) -> b
     let Some(connection) = portal(|p| p.connection.clone()) else { return false };
     let options = HashMap::<&str, Value>::new();
     connection
-        .call_method(Some(SERVICE), PATH, Some(OPEN), member, &("", target, options))
+        .call_method(Some(SERVICE), PATH, Some(OPEN), member, &(parent::or_window(""), target, options))
         .is_ok_and(|reply| reply.body().deserialize::<OwnedObjectPath>().is_ok())
 }
 
@@ -339,7 +340,7 @@ pub fn loom_portal_send(id: u32, member: char_p::Ref<'_>, parent: char_p::Ref<'_
     if !filters.is_empty() {
         options.insert("filters".into(), Value::from(filters));
     }
-    call(id, CHOOSER, member.to_str(), &(parent.to_str(), title.to_str(), options));
+    call(id, CHOOSER, member.to_str(), &(parent::or_window(parent.to_str()), title.to_str(), options));
 }
 
 #[ffi_export]
@@ -352,13 +353,13 @@ pub fn loom_portal_create_session(id: u32, token: char_p::Ref<'_>, accuracy: u32
 pub fn loom_portal_start_session(id: u32, session: char_p::Ref<'_>, token: char_p::Ref<'_>) {
     let session = ObjectPath::try_from(session.to_str()).unwrap_or_default();
     let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
-    call(id, location::INTERFACE, "Start", &(session, "", options));
+    call(id, location::INTERFACE, "Start", &(session, parent::or_window(""), options));
 }
 
 #[ffi_export]
 pub fn loom_portal_inhibit(id: u32, token: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
     let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("reason", Value::from(reason.to_str()))]);
-    call(id, INHIBIT, "Inhibit", &("", IDLE, options));
+    call(id, INHIBIT, "Inhibit", &(parent::or_window(""), IDLE, options));
 }
 
 #[ffi_export]
@@ -389,7 +390,7 @@ pub fn loom_portal_bind_shortcut(
         details.insert("preferred_trigger", Value::from(trigger.to_str()));
     }
     let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
-    call(id, shortcuts::INTERFACE, "BindShortcuts", &(session, [(shortcut.to_str(), details)].as_slice(), parent.to_str(), options));
+    call(id, shortcuts::INTERFACE, "BindShortcuts", &(session, [(shortcut.to_str(), details)].as_slice(), parent::or_window(parent.to_str()), options));
 }
 
 fn close(handle: &str, interface: &str) {

@@ -101,7 +101,7 @@ impl State {
         scene.insert_primitive(sprite.with_premultiplied_alpha());
     }
 
-    fn image(self, scene: &mut Scene, item: &Record, retained: &mut Vec<Rc<Texture>>) {
+    fn image(self, scene: &mut Scene, item: &Record) {
         let p = item.p;
         let shape = self.shape(item);
         let [x, y, w, h] = floats(p, 48);
@@ -151,7 +151,6 @@ impl State {
         tile.bounds.origin.y.0 += top;
         tile.bounds.size = size(DevicePixels(width), DevicePixels(height));
         state.sprite(scene, tile, shape, opacity);
-        retained.push(image.clone());
     }
 
     fn text(self, scene: &mut Scene, item: &Record, retained: &mut Vec<Rc<[Glyph]>>) {
@@ -167,6 +166,10 @@ impl State {
         let content_mask = self.mask();
         let glyphs = item.text.unwrap();
         let mut opened = false;
+        let mut highest_color_page = 0;
+        let mut color_right = f32::NEG_INFINITY;
+        let mut color_left = f32::INFINITY;
+        let mut separate_colors = false;
         for glyph in glyphs.iter() {
             let tile = glyph.mask.tile;
             let bounds = rect(
@@ -183,12 +186,25 @@ impl State {
                 opened = true;
             }
             if tile.texture_id.kind == AtlasTextureKind::Polychrome {
+                let page = tile.texture_id.index;
+                let start = bounds.origin.x.0;
+                let end = start + bounds.size.width.0;
+                separate_colors |= page < highest_color_page && start < color_right && end > color_left;
+                highest_color_page = highest_color_page.max(page);
+                color_left = color_left.min(start);
+                color_right = color_right.max(end);
                 let shape = Shape {
                     bounds,
                     radii: Default::default(),
                     curve: Default::default(),
                 };
+                if separate_colors {
+                    scene.push_layer();
+                }
                 self.sprite(scene, tile, shape, glyph.color.a * opacity);
+                if separate_colors {
+                    scene.pop_layer();
+                }
             } else {
                 scene.insert_primitive(MonochromeSprite {
                     order: 0,
@@ -338,7 +354,7 @@ impl Painter<'_, '_> {
                         self.gradient(scene, state, item)?
                     }
                 }
-                5 => state.image(scene, item, &mut self.cache.retained),
+                5 => state.image(scene, item),
                 6 => {
                     #[cfg(has_paths)]
                     if let Some(path) = self.cache.path(item, state)? {

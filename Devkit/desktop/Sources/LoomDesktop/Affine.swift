@@ -3,6 +3,7 @@ import LoomGeometry
 
 struct Area {
     static let nowhere = Area(left: .infinity, top: .infinity, right: -.infinity, bottom: -.infinity)
+    static let everywhere = Area(left: -.infinity, top: -.infinity, right: .infinity, bottom: .infinity)
 
     var left: Double, top: Double, right: Double, bottom: Double
 

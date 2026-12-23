@@ -34,6 +34,14 @@ public enum LoomLayerTransactions<Host: LoomTransactionHost> {
         changes()
         commit()
     }
+
+    package static func instantly(_ changes: () -> Void) {
+        joinRunLoopCommit()
+        still {
+            Host.setValue(0, forKey: "animationDuration")
+            changes()
+        }
+    }
 }
 
 public enum LoomImmediateTransaction: LoomTransactionHost {

@@ -114,7 +114,7 @@ struct GlassLensFlex {
     }
 
     func apply(to frame: CGRect, at time: Double) -> CGRect {
-        guard isActive else { return frame }
+        guard !isSettled(at: time) else { return frame }
         let scale = width.value(at: time), w = Double(frame.width) * scale, h = Double(frame.height) * height.value(at: time)
         return CGRect(x: Double(frame.midX) + drift.value(at: time) * scale - w / 2, y: Double(frame.midY) - h / 2, width: w, height: h)
     }

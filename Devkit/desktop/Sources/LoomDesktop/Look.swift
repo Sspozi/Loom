@@ -67,6 +67,7 @@ final class Look {
     let isShaded: Bool
     var checkmark: Checkmark?
     var linear: LinearBar?
+    var reach: Area?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll

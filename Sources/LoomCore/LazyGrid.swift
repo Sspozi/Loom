@@ -134,6 +134,14 @@ struct GridSectionCursor {
     mutating func column(_ index: Int, columns: Int) -> Int? {
         isHeader(index) ? nil : (index - start) % columns
     }
+
+    mutating func hasSibling(atLeast height: CGFloat, for index: Int, columns: Int, heights: [CGFloat]) -> Bool {
+        guard let column = column(index, columns: columns) else { return false }
+        let first = index - column
+        let limit = min(first + columns, end, heights.count)
+        for i in first..<limit where i != index && heights[i] >= height { return true }
+        return false
+    }
 }
 
 struct GridAnchor {
@@ -373,7 +381,10 @@ extension LayoutEngine {
             if !measured || old != h {
                 if measured { rowsResized = true }
                 s.setRowHeight(i, LayoutEngine.stored(h))
-                if measured || h != rowEstimate { changedFrom = min(changedFrom, i) }
+                if i < changedFrom, measured || h != rowEstimate {
+                    if measured && !uniform && !refillAll && sections.hasSibling(atLeast: max(old, h), for: i, columns: g.columns, heights: s.rowHeights) { continue }
+                    changedFrom = i
+                }
             }
         }
         if uniform, let prev, prev.cellHeight != g.cellHeight {

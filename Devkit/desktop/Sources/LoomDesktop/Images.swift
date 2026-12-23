@@ -45,6 +45,8 @@ final class Images {
     private var arts: [String: Art?] = [:]
     private(set) var handles: [String: UInt32] = [:]
     private var paths: [String: LoomVector?] = [:]
+    private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
+    private var registryObserver: NSObjectProtocol?
     private let iconSet: LoomIconCatalog?
     private let grays = GrayImages()
     let samples = SampledImages()
@@ -64,6 +66,37 @@ final class Images {
         }
         mediaFolder = media?.deletingLastPathComponent()
         self.media = try media.map { try JSONDecoder().decode([String: String].self, from: Data(contentsOf: $0)) } ?? [:]
+        registryObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak self] notification in
+            guard let self, let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
+            self.closeRegisteredImage(id)
+            loom_host_redraw()
+        }
+    }
+
+    deinit {
+        if let registryObserver { NotificationCenter.default.removeObserver(registryObserver) }
+        for item in registeredImages.values { loom_image_close_lottie(item.image) }
+    }
+
+    private func closeRegisteredImage(_ id: String) {
+        if let item = registeredImages.removeValue(forKey: id) {
+            samples.discard(item.image.id)
+            loom_image_close_lottie(item.image)
+        }
+    }
+
+    func registeredPicture(_ source: LoomMediaSource) -> (image: LoomLottieImage, revision: Int)? {
+        guard source.kind == "lottie", let id = source.dataID, let payload = source.payload else { return nil }
+        if let known = registeredImages[id], known.revision == payload.revision, loom_image_lottie_exists(known.image) {
+            return known
+        }
+        closeRegisteredImage(id)
+        guard !payload.data.isEmpty, payload.data.count <= loom_image_lottie_limit() else { return nil }
+        let bytes = [UInt8](payload.data)
+        let image = loom_image_load_lottie(bytes, bytes.count)
+        guard image.id != 0 else { return nil }
+        registeredImages[id] = (payload.revision, image)
+        return (image, payload.revision)
     }
 
     private func open(_ url: URL) -> UInt32 {

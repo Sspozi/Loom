@@ -266,7 +266,7 @@ final class GPUIParticleEmitters {
         context.draw(image, in: rect)
         context.setBlendMode(.sourceIn)
         let channel = { (shift: UInt32) in CGFloat(key.tint >> shift & 0xFF) / 255 }
-        context.setFillColor(CGColor(srgbRed: channel(24), green: channel(16), blue: channel(8), alpha: 1))
+        context.setFillColor(CGColor(colorSpace: LoomRasterSpace.sRGB, components: [channel(24), channel(16), channel(8), 1])!)
         context.fill(rect)
         guard let made = context.makeImage() else { return nil }
         tinted[key] = (image, made)

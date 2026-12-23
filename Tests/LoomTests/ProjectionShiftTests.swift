@@ -47,6 +47,29 @@ final class ProjectionShiftTests: XCTestCase {
         }
     }
 
+    func testSortedUpdatesMixShortMovesWithDistantMovesAndRepeatedWrites() throws {
+        let count = 768
+        func rank(_ item: Value) -> Int { item.asInt! / count }
+        func evaluate(_ item: Value) -> (Value, Int)? { (.int(rank(item)), 1) }
+        var source = (0..<count).map { Value.int((count - $0) * count + $0) }
+        var projection = try XCTUnwrap(ListProjection(operation: .sortBy, source: source, overhead: 0, evaluate: evaluate))
+        var rows = projection.items(in: source)
+        for writes in [[(731, 0), (765, 19), (760, 19), (731, 23)],
+                       [(384, 400), (365, 390), (384, 390), (0, 0)],
+                       [(0, 800), (1, 800), (2, 800), (767, 799)],
+                       [(731, 0), (767, 1), (765, 3), (760, 8)]] {
+            let ops = writes.map { index, newRank in
+                source[index] = .int(newRank * count + index)
+                return ResolvedListOp.update(at: index, item: source[index], changedFields: nil)
+            }
+            let batch = PendingListOpBatch(oldCount: count, ops: ops, structural: false, rekeyedLists: [])
+            rows = try XCTUnwrap(projection.apply(batch, to: rows, source: source, evaluate: evaluate))
+            let expected = source.sorted { rank($0) < rank($1) }
+            XCTAssertEqual(rows, expected)
+            XCTAssertEqual(projection.items(in: source), expected)
+        }
+    }
+
     func testSortedRankChangesAcrossBothNeighboursAndTies() throws {
         func evaluate(_ item: Value) -> (Value, Int)? { (.int(item.asInt! / 10), 1) }
         var source: [Value] = [400, 201, 602, 803]

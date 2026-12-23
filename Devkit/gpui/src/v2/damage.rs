@@ -1,4 +1,4 @@
-use super::list::{Area, List, Run, is_group};
+use super::list::{Area, Item, List, Run, is_group};
 use gpui::{Bounds, DevicePixels, Size, point, size};
 use std::ops::Range;
 
@@ -30,43 +30,133 @@ fn limited(rect: Bounds<DevicePixels>, viewport: Size<DevicePixels>) -> Damage {
     }
 }
 
-fn device_rect(r: Area, viewport: Size<DevicePixels>) -> Option<Bounds<DevicePixels>> {
-    let (width, height) = (viewport.width.0, viewport.height.0);
-    let l = (r[0].floor() as i32 - MARGIN_PX).clamp(0, width);
-    let t = (r[1].floor() as i32 - MARGIN_PX).clamp(0, height);
-    let right = ((r[0] + r[2]).ceil() as i32 + MARGIN_PX).clamp(0, width);
-    let bottom = ((r[1] + r[3]).ceil() as i32 + MARGIN_PX).clamp(0, height);
-    (right > l && bottom > t).then(|| Bounds {
-        origin: point(DevicePixels(l), DevicePixels(t)),
-        size: size(DevicePixels(right - l), DevicePixels(bottom - t)),
-    })
-}
-
 struct Dirty {
-    viewport: Size<DevicePixels>,
-    rect: Option<Bounds<DevicePixels>>,
+    width: i32,
+    height: i32,
+    viewport_area: u64,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
 
 impl Dirty {
-    fn add(&mut self, area: Option<Area>) {
-        let Some(next) = area.and_then(|area| device_rect(area, self.viewport)) else {
-            return;
-        };
-        self.rect = Some(self.rect.map_or(next, |rect| rect.union(&next)));
+    #[inline]
+    fn new(viewport: Size<DevicePixels>) -> Self {
+        let (width, height) = (viewport.width.0, viewport.height.0);
+        Self {
+            width,
+            height,
+            viewport_area: width as u64 * height as u64,
+            left: width,
+            top: height,
+            right: 0,
+            bottom: 0,
+        }
     }
 
+    #[inline]
+    fn add_area(&mut self, r: &Area) {
+        let l = (r[0].floor() as i32 - MARGIN_PX).max(0).min(self.width);
+        let t = (r[1].floor() as i32 - MARGIN_PX).max(0).min(self.height);
+        let right = ((r[0] + r[2]).ceil() as i32 + MARGIN_PX)
+            .max(0)
+            .min(self.width);
+        let bottom = ((r[1] + r[3]).ceil() as i32 + MARGIN_PX)
+            .max(0)
+            .min(self.height);
+        if right > l && bottom > t {
+            self.left = self.left.min(l);
+            self.top = self.top.min(t);
+            self.right = self.right.max(right);
+            self.bottom = self.bottom.max(bottom);
+        }
+    }
+
+    #[inline]
+    fn add(&mut self, area: Option<&Area>) {
+        if let Some(r) = area {
+            self.add_area(r);
+        }
+    }
+
+    #[inline]
+    fn is_full_nonempty(&self) -> bool {
+        (self.right - self.left) as u64 * (self.bottom - self.top) as u64 * 2 >= self.viewport_area
+    }
+
+    #[inline]
+    fn is_full(&self) -> bool {
+        self.right > self.left && self.is_full_nonempty()
+    }
+
+    #[inline]
     fn damage(&self) -> Damage {
-        self.rect
-            .map_or(Damage::None, |rect| limited(rect, self.viewport))
+        if self.right <= self.left {
+            Damage::None
+        } else if self.is_full_nonempty() {
+            Damage::Full
+        } else {
+            Damage::Rect(Bounds {
+                origin: point(DevicePixels(self.left), DevicePixels(self.top)),
+                size: size(
+                    DevicePixels(self.right - self.left),
+                    DevicePixels(self.bottom - self.top),
+                ),
+            })
+        }
     }
 }
 
-fn same(old: &List, i: usize, new: &List, j: usize) -> bool {
-    old.raw(i) == new.raw(j) && stays(old, i, new, j)
+enum Ranges {
+    Empty,
+    One(Range<usize>),
+    Many(Vec<Range<usize>>),
 }
 
-fn stays(old: &List, i: usize, new: &List, j: usize) -> bool {
-    is_group(new.items[j].op) || old.items[i].world == new.items[j].world
+impl Ranges {
+    #[inline]
+    fn push(&mut self, range: Range<usize>) {
+        match self {
+            Self::Empty => *self = Self::One(range),
+            Self::One(first) => {
+                if first.end >= range.start {
+                    first.end = first.end.max(range.end);
+                } else {
+                    *self = Self::Many(vec![first.clone(), range]);
+                }
+            }
+            Self::Many(ranges) => {
+                if let Some(last) = ranges.last_mut()
+                    && last.end >= range.start
+                {
+                    last.end = last.end.max(range.end);
+                } else {
+                    ranges.push(range);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[Range<usize>] {
+        match self {
+            Self::Empty => &[],
+            Self::One(range) => std::slice::from_ref(range),
+            Self::Many(ranges) => ranges,
+        }
+    }
+}
+
+#[inline(always)]
+fn stays(old: &Item, new: &Item) -> bool {
+    is_group(new.op) || old.world == new.world
+}
+
+#[inline]
+fn same(old: &List, i: usize, new: &List, j: usize) -> bool {
+    let (old_item, new_item) = (&old.items[i], &new.items[j]);
+    old_item.op == new_item.op && stays(old_item, new_item) && old.raw(i) == new.raw(j)
 }
 
 pub(super) fn between(
@@ -90,12 +180,9 @@ pub(super) fn between_changed(
     if old.reads_below || new.reads_below {
         return Damage::Full;
     }
-    let mut dirty = Dirty {
-        viewport,
-        rect: None,
-    };
-    let mut gone = Vec::<Range<usize>>::new();
-    let mut fresh = Vec::<Range<usize>>::new();
+    let mut dirty = Dirty::new(viewport);
+    let mut gone = Ranges::Empty;
+    let mut fresh = Ranges::Empty;
     let end = Run {
         old: old.items.len(),
         new: new.items.len(),
@@ -114,59 +201,110 @@ pub(super) fn between_changed(
         while i < last && j < until && same(old, last - 1, new, until - 1) {
             (last, until) = (last - 1, until - 1);
         }
-        old.items[i..last].iter().for_each(|item| dirty.add(item.world));
-        new.items[j..until].iter().for_each(|item| dirty.add(item.world));
-        if i < last || j < until {
-            if dirty.damage() == Damage::Full {
-                return Damage::Full;
-            }
-            if old.casts && i < last {
-                gone.push(i..last);
-            }
-            if new.casts && j < until {
-                fresh.push(j..until);
-            }
-        }
-        for k in 0..run.count {
-            let (i, j) = (run.old + k, run.new + k);
-            if !stays(old, i, new, j) {
-                dirty.add(old.items[i].world);
-                dirty.add(new.items[j].world);
-                if dirty.damage() == Damage::Full {
+        for item in &old.items[i..last] {
+            if let Some(world) = &item.world {
+                dirty.add_area(world);
+                if dirty.is_full() {
                     return Damage::Full;
                 }
-                if old.casts {
-                    gone.push(i..i + 1);
+            }
+        }
+        for item in &new.items[j..until] {
+            if let Some(world) = &item.world {
+                dirty.add_area(world);
+                if dirty.is_full() {
+                    return Damage::Full;
                 }
-                if new.casts {
-                    fresh.push(j..j + 1);
+            }
+        }
+        if old.casts && i < last {
+            gone.push(i..last);
+        }
+        if new.casts && j < until {
+            fresh.push(j..until);
+        }
+        if run.count > 0 {
+            let old_run = &old.items[run.old..run.old + run.count];
+            let new_run = &new.items[run.new..run.new + run.count];
+            for (k, (old_item, new_item)) in old_run.iter().zip(new_run).enumerate() {
+                if !stays(old_item, new_item) {
+                    dirty.add(old_item.world.as_ref());
+                    dirty.add(new_item.world.as_ref());
+                    if dirty.is_full() {
+                        return Damage::Full;
+                    }
+                    if old.casts {
+                        gone.push(run.old + k..run.old + k + 1);
+                    }
+                    if new.casts {
+                        fresh.push(run.new + k..run.new + k + 1);
+                    }
                 }
             }
         }
         (a, b) = (run.old + run.count, run.new + run.count);
     }
-    spread_shadows(&mut dirty, old, &gone);
-    spread_shadows(&mut dirty, new, &fresh);
+    if spread_shadows(&mut dirty, old, gone.as_slice())
+        || spread_shadows(&mut dirty, new, fresh.as_slice())
+    {
+        return Damage::Full;
+    }
     dirty.damage()
 }
 
-fn spread_shadows(dirty: &mut Dirty, list: &List, changed: &[Range<usize>]) {
+fn spread_shadows(dirty: &mut Dirty, list: &List, changed: &[Range<usize>]) -> bool {
     if !list.casts {
-        return;
+        return false;
     }
-    for (i, item) in list.items.iter().enumerate().filter(|(_, item)| item.op == 70) {
-        if changed.iter().any(|c| c.start < item.end && c.end > i && !c.is_empty()) {
-            dirty.add(item.world);
+    let Some(last) = changed.last() else {
+        return false;
+    };
+    let limit = last.end.min(list.items.len());
+    let items = &list.items[..limit];
+    let mut i = 0;
+    let mut k = 0;
+    let mut next_start = changed[0].start;
+    while i < items.len() {
+        let item = &items[i];
+        if item.end > i {
+            if changed[k].end <= i {
+                while k < changed.len() && changed[k].end <= i {
+                    k += 1;
+                }
+                if k == changed.len() {
+                    break;
+                }
+                next_start = changed[k].start;
+            }
+            if item.end <= next_start {
+                i = item.end + 1;
+                continue;
+            }
+            if item.op == 70
+                && let Some(world) = &item.world
+            {
+                dirty.add_area(world);
+                if dirty.is_full() {
+                    return true;
+                }
+            }
         }
+        i += 1;
     }
+    false
 }
 
 pub(super) fn include(damage: Damage, areas: &[Area], viewport: Size<DevicePixels>) -> Damage {
-    let mut dirty = Dirty {
-        viewport,
-        rect: None,
-    };
-    areas.iter().for_each(|&area| dirty.add(Some(area)));
+    if areas.is_empty() || damage == Damage::Full {
+        return damage;
+    }
+    let mut dirty = Dirty::new(viewport);
+    for area in areas {
+        dirty.add_area(area);
+        if dirty.is_full() {
+            return Damage::Full;
+        }
+    }
     damage.join(dirty.damage(), viewport)
 }
 
@@ -409,5 +547,114 @@ mod tests {
         assert_eq!(between(&prev, &curr, &[], viewport), Damage::Full);
         assert_eq!(between_changed(&prev, &curr, &[], viewport), Damage::Full);
         assert_eq!(between(&curr, &curr, &[], viewport), Damage::None);
+    }
+
+    #[test]
+    fn nested_shadows_merged_runs_and_damage_boundaries() {
+        let viewport = size(DevicePixels(500), DevicePixels(500));
+        let shadow = |body: &[Vec<u8>]| {
+            concat(&[
+                enc(70, &[0, 0, 4f32.to_bits(), 0x000000ff, 0]),
+                concat(body),
+                enc(71, &[]),
+            ])
+        };
+        let left_shadow = shadow(&[quad(10., 10., 10., 10., 0xff0000ff)]);
+        let right_shadow = shadow(&[quad(400., 400., 10., 10., 0x0000ffff)]);
+        let inner_unchanged = shadow(&[quad(100., 100., 10., 10., 0x00ff00ff)]);
+        let inner_changed = |color: u32| shadow(&[quad(200., 200., 10., 10., color)]);
+        let prev_body = concat(&[
+            left_shadow.clone(),
+            shadow(&[inner_unchanged.clone(), inner_changed(0x112233ff)]),
+            right_shadow.clone(),
+        ]);
+        let curr_body = concat(&[
+            left_shadow,
+            shadow(&[inner_unchanged, inner_changed(0x445566ff)]),
+            right_shadow,
+        ]);
+        let (mut prev, mut curr) = (list(&prev_body), list(&curr_body));
+        prev.link(viewport, 1.).unwrap();
+        curr.link(viewport, 1.).unwrap();
+        assert_eq!(
+            between_changed(&prev, &curr, &[], viewport),
+            Damage::Rect(Bounds {
+                origin: point(DevicePixels(66), DevicePixels(66)),
+                size: size(DevicePixels(178), DevicePixels(178)),
+            })
+        );
+
+        let mut base = List::default();
+        let sh_open = enc(70, &[0, 0, 4f32.to_bits(), 0x000000ff, 0]);
+        let sh_close = enc(71, &[]);
+        let shift_open = enc(
+            11,
+            &[1f32.to_bits(), 0, 0, 1f32.to_bits(), 10f32.to_bits(), 0],
+        );
+        let shift_close = enc(12, &[]);
+        base.push(70, &sh_open, None, None, None, None).unwrap();
+        base.push(
+            3,
+            &quad(40., 40., 10., 10., 0xff0000ff),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        base.push(
+            3,
+            &quad(60., 40., 10., 10., 0x00ff00ff),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        base.push(71, &sh_close, None, None, None, None).unwrap();
+        base.link(viewport, 1.).unwrap();
+
+        let mut shifted = List::default();
+        shifted.push(70, &sh_open, None, None, None, None).unwrap();
+        shifted
+            .push(11, &shift_open, None, None, None, None)
+            .unwrap();
+        let run = shifted.keep(&base, 1, 2).unwrap();
+        shifted
+            .push(12, &shift_close, None, None, None, None)
+            .unwrap();
+        shifted.push(71, &sh_close, None, None, None, None).unwrap();
+        shifted.link(viewport, 1.).unwrap();
+        assert_eq!(
+            between_changed(&base, &shifted, &[run], viewport),
+            Damage::Rect(Bounds {
+                origin: point(DevicePixels(22), DevicePixels(22)),
+                size: size(DevicePixels(76), DevicePixels(46)),
+            })
+        );
+
+        assert_eq!(
+            include(Damage::None, &[[-50., -50., 20., 20.]], viewport),
+            Damage::None
+        );
+        assert_eq!(
+            include(
+                Damage::None,
+                &[[0., 0., 10., 10.]],
+                size(DevicePixels(0), DevicePixels(500))
+            ),
+            Damage::None
+        );
+        assert_eq!(
+            include(Damage::None, &[[2., 2., 246., 496.]], viewport),
+            Damage::Full
+        );
+        assert_eq!(
+            include(Damage::None, &[[2., 2., 245., 496.]], viewport),
+            Damage::Rect(Bounds {
+                origin: point(DevicePixels(0), DevicePixels(0)),
+                size: size(DevicePixels(249), DevicePixels(500)),
+            })
+        );
     }
 }

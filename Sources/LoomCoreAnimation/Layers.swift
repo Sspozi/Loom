@@ -91,7 +91,6 @@ public struct LoomAnimationTransaction: Sendable {
     }
 }
 
-#if canImport(CoreGraphics)
 public extension LoomLinearGradient {
     @_disfavoredOverload
     init(start: CGPoint, end: CGPoint, colors: Palette) {
@@ -112,4 +111,3 @@ public extension LoomStrokeLayer {
         self.init(bounds: LoomRect(bounds), stroke: stroke, end: end, replicas: replicas)
     }
 }
-#endif

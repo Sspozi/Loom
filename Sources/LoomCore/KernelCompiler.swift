@@ -1100,6 +1100,25 @@ struct KCompiler {
                 return .v(result)
             }
         }
+        if op == .filter, speculate, !looping, nest == 0, inPlaceSlot == nil, case let .slot(slot) = source {
+            let body = program[Int(f)].code
+            var field: LoomFieldSite?
+            var start = 0
+            if body.count == 7, case let .local(local) = body[0], local == Int32(base), case let .field(site) = body[1] { field = site; start = 2 }
+            if body.count == 6, case let .localField(local, site) = body[0], local == Int32(base) { field = site; start = 1 }
+            if let field, case let .slot(center) = body[start],
+               case .binary(.sub) = body[start + 1], case .call(.abs, 1) = body[start + 2],
+               case let .push(limit) = body[start + 3], case .binary(.lt) = body[start + 4],
+               KCompiler.isScalar(limit) {
+                let name = site(field), cache = newCache()
+                let centerReg = try toScalar(.slot(center))
+                let args = try operandList([.s(centerReg), .c(limit)])
+                let result = try newV()
+                cost += 2
+                try emit(KI(op: .filterSlotFieldDistanceS, d: result, a: slot, b: args, c: cache, e: name))
+                return .v(result)
+            }
+        }
         // sortBy collects the keys like map, then sorts the loaded source list by them (`sortList`), so it needs that list.
         if op == .sortBy, case .range = source { throw KFail() }
         let i = try newS()

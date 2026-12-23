@@ -728,6 +728,8 @@ pub fn loom_host_run(
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
                 let window = window.await?;
+                #[cfg(target_os = "linux")]
+                cx.spawn(async move |cx| super::parent::name(window.into(), cx).await).detach();
                 while let Some(signalled) = ready.next().await {
                     if signalled {
                         attend();

@@ -163,6 +163,8 @@ impl Shade<'_> {
                     lit(color, |_| grain)
                 })
             }
+            Kind::Wave if content.pixels.len() == 1 => self.wave_pixel(content),
+            Kind::Wave if content.rows >= 2 => self.wave_columns(content),
             Kind::Wave => {
                 let (height, length, speed) = (self.number(0, 4.), self.number(1, 40.), self.number(2, 2.));
                 content.each(|[x, y], _| content.sample([x, y + (x / length * TAU + self.time * speed).sin() * height]))
@@ -182,6 +184,43 @@ impl Shade<'_> {
             return Some(shaded);
         }
         Some(passes::draw(shaded.as_chunks().0, content.columns, content.origin, content.density, self.size, &passes))
+    }
+
+    fn wave_pixel(&self, content: &Content<'_>) -> Vec<u8> {
+        let (height, length, speed) = (self.number(0, 4.), self.number(1, 40.), self.number(2, 2.));
+        let [x, y] = from_fn(|axis| (0.5 - content.origin[axis]) / content.density[axis]);
+        let y = y + (x / length * TAU + self.time * speed).sin() * height;
+        let [r, g, b, a] = content.sample([x, y]).map(|v| (v * 255. + 0.5) as u8);
+        vec![r.min(a), g.min(a), b.min(a), a]
+    }
+
+    fn wave_columns(&self, content: &Content<'_>) -> Vec<u8> {
+        let (height, length, speed) = (self.number(0, 4.), self.number(1, 40.), self.number(2, 2.));
+        let column = |x: usize| {
+            let x = (x as f32 + 0.5 - content.origin[0]) / content.density[0];
+            (x, (x / length * TAU + self.time * speed).sin() * height)
+        };
+        let mut local = [(0., 0.); 64];
+        let heap;
+        let columns = if content.columns <= local.len() {
+            let columns = &mut local[..content.columns];
+            for (x, value) in columns.iter_mut().enumerate() {
+                *value = column(x);
+            }
+            &*columns
+        } else {
+            heap = (0..content.columns).map(column).collect::<Vec<_>>();
+            &heap
+        };
+        let mut out = vec![0; content.pixels.len() * 4];
+        for (y, row) in out.as_chunks_mut::<4>().0.chunks_exact_mut(content.columns).enumerate() {
+            let y = (y as f32 + 0.5 - content.origin[1]) / content.density[1];
+            for (pixel, &(x, dy)) in row.iter_mut().zip(columns) {
+                let [r, g, b, a] = content.sample([x, y + dy]).map(|v| (v * 255. + 0.5) as u8);
+                *pixel = [r.min(a), g.min(a), b.min(a), a];
+            }
+        }
+        out
     }
 
     fn shimmer(&self, content: &Content<'_>) -> Vec<u8> {
@@ -337,6 +376,29 @@ mod tests {
         assert_eq!((shown[6 * 20 + 5], shown[10 * 20 + 5]), (RED, EMPTY));
         let full = draw(Kind::Wave, TAU / 4., &given, &[], 20, |_, _| RED);
         assert_eq!((full[15 * 20 + 5], full[17 * 20 + 5]), (RED, EMPTY));
+    }
+
+    #[test]
+    fn wave_columns_match_per_pixel_sampling() {
+        let mut rng = 43u32;
+        for (columns, rows) in [(1, 1), (1, 2), (3, 5), (8, 8), (12, 17), (63, 2), (64, 3), (65, 2), (1024, 1), (16, 16), (1, 300), (127, 51)] {
+            let pixels: Vec<_> = (0..columns * rows).map(|_| {
+                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                let [r, g, b, a] = rng.to_le_bytes();
+                [r.min(a), g.min(a), b.min(a), a]
+            }).collect();
+            for density in [[0.75, 1.25], [1., 1.], [2., 2.], [0.03125, 9.25]] {
+                for origin in [[0., 0.], [0.3, -1.7], [73.25, -8.5]] {
+                    let content = Content { pixels: &pixels, columns, rows, origin, density };
+                    for (height, length, speed, time) in [(4., 40., 2., 0.3), (13., 19., 1.5, 0.8), (-4., -40., -2., 1.5), (1e-38, 1e-38, 1e-38, 1e-38), (1e6, 1e6, 1e6, 1e6)] {
+                        let given = [[height, 0., 0., 0.], [length, 0., 0., 0.], [speed, 0., 0., 0.]];
+                        let shade = Shade { kind: Kind::Wave, time, size: [columns as f32, rows as f32], arguments: arguments(&given), starts: &[], columns: 0 };
+                        let expected = content.each(|[x, y], _| content.sample([x, y + (x / length * TAU + time * speed).sin() * height]));
+                        assert_eq!(shade.draw(&content).unwrap(), expected);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

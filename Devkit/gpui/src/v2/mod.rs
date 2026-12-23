@@ -154,11 +154,14 @@ impl Surface {
             &self.renderer,
             &self.resources,
             &mut changes,
-        )?;
+        )
+        .inspect_err(|_| self.spare.clear())?;
         if self.spare.bytes() == self.list.bytes() {
             self.list.sequence = self.spare.sequence;
         } else {
-            self.spare.link(self.viewport, self.scale)?;
+            self.spare
+                .link(self.viewport, self.scale)
+                .inspect_err(|_| self.spare.clear())?;
             let damage = damage::between_changed(&self.list, &self.spare, &runs, self.viewport);
             std::mem::swap(&mut self.list, &mut self.spare);
             self.pending = self.pending.join(damage, self.viewport);

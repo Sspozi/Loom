@@ -64,8 +64,8 @@ struct ListProjection {
         VM.precedes(keys[a], keys[b], earlier: a < b)
     }
 
-    private func insertionIndex(_ position: Int, before limit: Int? = nil) -> Int {
-        var low = 0
+    private func insertionIndex(_ position: Int, from start: Int = 0, before limit: Int? = nil) -> Int {
+        var low = start
         var high = limit ?? positions.count
         while low < high {
             let middle = (low + high) / 2
@@ -79,16 +79,49 @@ struct ListProjection {
         return low
     }
 
-    private func nearbyDestination(of position: Int, at index: Int) -> Int? {
+    private func destination(of position: Int, at index: Int) -> Int {
         if index > 0 && Self.precedes(position, Int(positions[index - 1]), keys: sortKeys) {
-            if index > 1 && Self.precedes(position, Int(positions[index - 2]), keys: sortKeys) { return nil }
-            return index - 1
+            if index == 1 || !Self.precedes(position, Int(positions[index - 2]), keys: sortKeys) { return index - 1 }
+            if Self.precedes(position, Int(positions[0]), keys: sortKeys) { return 0 }
+            return insertionIndex(position, before: index - 2)
         }
         if index + 1 < positions.count && Self.precedes(Int(positions[index + 1]), position, keys: sortKeys) {
-            if index + 2 < positions.count && Self.precedes(Int(positions[index + 2]), position, keys: sortKeys) { return nil }
-            return index + 1
+            if index + 2 == positions.count || !Self.precedes(Int(positions[index + 2]), position, keys: sortKeys) { return index + 1 }
+            return insertionIndex(position, from: index + 3) - 1
         }
         return index
+    }
+
+    private static let bulkShiftsPerSwap = 8
+
+    private mutating func relocate(_ position: Int, at index: Int, item: Value, in items: inout [Value]) -> Int {
+        let target = destination(of: position, at: index)
+        guard target != index else {
+            items[index] = item
+            return 0
+        }
+        let distance = abs(target - index)
+        let shifts = (positions.count - 1 - index) + (positions.count - 1 - target)
+        let swapCost = distance * Self.bulkShiftsPerSwap
+        if distance == 1 || swapCost <= shifts {
+            var row = item
+            var sourceIndex = UInt32(position)
+            let step = target < index ? 1 : -1
+            var i = target
+            while i != index {
+                swap(&row, &items[i])
+                swap(&sourceIndex, &positions[i])
+                i += step
+            }
+            positions[index] = sourceIndex
+            items[index] = row
+            return distance == 1 ? 0 : swapCost
+        }
+        positions.remove(at: index)
+        items.remove(at: index)
+        positions.insert(UInt32(position), at: target)
+        items.insert(item, at: target)
+        return shifts
     }
 
     private mutating func take(_ position: Int, from items: inout [Value]) -> Value? {
@@ -98,12 +131,10 @@ struct ListProjection {
         return items.remove(at: index)
     }
 
-    @discardableResult
-    private mutating func insert(_ position: Int, item: Value, into items: inout [Value]) -> Int {
+    private mutating func insert(_ position: Int, item: Value, into items: inout [Value]) {
         let index = insertionIndex(position)
         positions.insert(UInt32(position), at: index)
         items.insert(item, at: index)
-        return index
     }
 
     private mutating func shiftFiltered(from index: Int, by delta: Int) {
@@ -325,18 +356,7 @@ struct ListProjection {
                         continue
                     }
                     sortKeys[position] = key
-                    if let destination = nearbyDestination(of: position, at: index) {
-                        items[index] = item
-                        if index != destination {
-                            positions.swapAt(index, destination)
-                            items.swapAt(index, destination)
-                        }
-                        continue
-                    }
-                    positions.remove(at: index)
-                    items.remove(at: index)
-                    let destination = insert(position, item: item, into: &items)
-                    shiftedRows += (positions.count - 1 - index) + (positions.count - 1 - destination)
+                    shiftedRows += relocate(position, at: index, item: item, in: &items)
                 } else if key.isTruthy && visible {
                     items[index] = item
                 } else if key.isTruthy {

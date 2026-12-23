@@ -19,8 +19,8 @@ const QUEUED: usize = BLOCK * 4;
 const STALLED: Duration = Duration::from_millis(250);
 #[cfg(target_os = "linux")]
 const TAIL: usize = RATE as usize;
-#[cfg(target_os = "linux")]
 const LOST: Duration = Duration::from_secs(2);
+const FOLLOW: Duration = Duration::from_secs(1);
 const LONGEST_RETRY: u64 = 8;
 
 type Fill = extern "C" fn(u32);
@@ -86,14 +86,6 @@ fn retry_delay(failures: u32) -> Duration {
     Duration::from_secs((1 << failures.min(3)).min(LONGEST_RETRY))
 }
 
-fn wait_before_retry(played: bool, failures: &AtomicU32) -> Duration {
-    if played {
-        failures.store(0, Ordering::Relaxed);
-        return Duration::ZERO;
-    }
-    retry_delay(failures.fetch_add(1, Ordering::Relaxed))
-}
-
 pub(super) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -155,7 +147,21 @@ pub(super) fn has_device() -> bool {
     device().is_some()
 }
 
-fn open(output: &Arc<Output>) -> Option<Stream> {
+#[cfg(target_os = "windows")]
+fn moved(device: &cpal::Device) -> bool {
+    use cpal::platform::DeviceInner::Wasapi;
+    cpal::default_host().default_output_device().is_none_or(|now| {
+        let (Wasapi(now), Wasapi(device)) = (now.as_inner(), device.as_inner());
+        now != device
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn moved(_: &cpal::Device) -> bool {
+    false
+}
+
+fn open(output: &Arc<Output>) -> Option<(cpal::Device, Stream)> {
     let (device, supported) = device()?;
     let (format, config) = (supported.sample_format(), supported.config());
     let stream = match format {
@@ -167,13 +173,13 @@ fn open(output: &Arc<Output>) -> Option<Stream> {
         _ => None,
     }?;
     stream.play().ok()?;
-    Some(stream)
+    Some((device, stream))
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn play_until_done(mut fill: impl FnMut(&mut [f32]) -> bool) -> bool {
     let output = Output::running();
-    let Some(stream) = open(&output) else { return false };
+    let Some((_, stream)) = open(&output) else { return false };
     let mut block = [0.; BLOCK * 2];
     let mut left = TAIL;
     while left > 0 {
@@ -195,33 +201,63 @@ pub(super) fn play_until_done(mut fill: impl FnMut(&mut [f32]) -> bool) -> bool 
     true
 }
 
-fn play(output: &Arc<Output>, fill: Fill, lost: Lost) {
-    let stream = open(output);
-    let mut paused = false;
-    while let Some(stream) = &stream {
+fn feed(output: &Output, stream: &impl StreamTrait, fill: Fill, moved: impl Fn() -> bool) {
+    let (mut paused, mut checked) = (false, Instant::now());
+    loop {
         let mut queue = lock(&output.queue);
-        while !queue.failed && (if queue.running { queue.is_full() } else { paused }) {
-            queue = output.changed.wait(queue).unwrap_or_else(PoisonError::into_inner);
+        if !queue.failed && (if queue.running { queue.is_full() } else { paused }) {
+            let patience = if queue.running { LOST } else { Duration::MAX };
+            let (next, wait) = output.changed.wait_timeout(queue, patience).unwrap_or_else(PoisonError::into_inner);
+            queue = next;
+            queue.failed |= wait.timed_out() && queue.consumed.is_some();
         }
-        let (failed, running) = (queue.failed, queue.running);
+        let (failed, running, full) = (queue.failed, queue.running, queue.is_full());
         drop(queue);
         if failed {
-            break;
+            return;
+        }
+        if running && checked.elapsed() >= FOLLOW {
+            if moved() {
+                return;
+            }
+            checked = Instant::now();
         }
         if running == paused {
             let changed = if running { stream.play().is_ok() } else { stream.pause().is_ok() };
             if running && !changed {
-                break;
+                return;
             }
             paused = !running;
         }
-        if running {
+        if running && !full {
             fill(BLOCK as u32);
         }
     }
-    drop(stream);
-    let played = lock(&output.queue).consumed.is_some();
-    thread::sleep(wait_before_retry(played, &FAILURES));
+}
+
+fn follow<S: StreamTrait, M: Fn() -> bool>(output: &Output, fill: Fill, mut open: impl FnMut() -> Option<(S, M)>) {
+    let mut played = false;
+    loop {
+        if let Some((stream, moved)) = open() {
+            feed(output, &stream, fill, moved);
+            drop(stream);
+            let mut queue = lock(&output.queue);
+            queue.failed = false;
+            if queue.consumed.take().is_some() {
+                played = true;
+                FAILURES.store(0, Ordering::Relaxed);
+                continue;
+            }
+        }
+        thread::sleep(retry_delay(FAILURES.fetch_add(1, Ordering::Relaxed)));
+        if !played {
+            return;
+        }
+    }
+}
+
+fn play(output: &Arc<Output>, fill: Fill, lost: Lost) {
+    follow(output, fill, || open(output).map(|(device, stream)| (stream, move || moved(&device))));
     let mut current = lock(&OUTPUT);
     if current.as_ref().is_some_and(|current| Arc::ptr_eq(current, output)) {
         *current = None;
@@ -273,6 +309,7 @@ pub fn loom_audio_playing() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
 
     fn queue(samples: impl IntoIterator<Item = f32>) -> Queue {
         Queue { samples: samples.into_iter().collect(), running: true, ..Default::default() }
@@ -316,11 +353,64 @@ mod tests {
         assert_eq!([0, 1, 2, 3, 40].map(|failures| retry_delay(failures).as_secs()), [1, 2, 4, 8, 8]);
     }
 
+    struct Speaker;
+
+    impl StreamTrait for Speaker {
+        fn play(&self) -> Result<(), cpal::PlayStreamError> {
+            Ok(())
+        }
+
+        fn pause(&self) -> Result<(), cpal::PauseStreamError> {
+            Ok(())
+        }
+    }
+
+    extern "C" fn silence(_: u32) {
+        thread::sleep(Duration::from_millis(10));
+    }
+
     #[test]
-    fn only_a_device_that_played_is_reopened_at_once() {
-        let failures = AtomicU32::new(0);
-        let waits = [false, false, true, false].map(|played| wait_before_retry(played, &failures).as_secs());
-        assert_eq!(waits, [1, 2, 0, 1]);
+    fn a_sound_goes_on_where_it_was_on_another_device() {
+        let (output, (opened, turns)) = (Output::running(), mpsc::channel());
+        output.change(|queue| queue.samples.extend([0.5; 8]));
+        FAILURES.store(3, Ordering::Relaxed);
+        let (player, mut turn) = (output.clone(), 0);
+        thread::spawn(move || {
+            follow(&player, silence, || {
+                turn += 1;
+                player.change(|queue| {
+                    queue.consumed = Some(Instant::now());
+                    queue.failed = turn == 3;
+                });
+                opened.send(turn).unwrap();
+                let moves = turn == 1;
+                (turn != 2).then_some((Speaker, move || moves))
+            })
+        });
+        for turn in 1..=4 {
+            assert_eq!(turns.recv_timeout(Duration::from_secs(5)), Ok(turn));
+        }
+        let queue = lock(&output.queue);
+        assert_eq!((queue.samples.len(), queue.running), (8, true));
+    }
+
+    #[test]
+    fn a_device_that_stops_asking_is_given_up() {
+        let output = Output::running();
+        output.change(|queue| {
+            queue.samples.extend([0.; QUEUED * 2]);
+            queue.consumed = Some(Instant::now());
+        });
+        feed(&output, &Speaker, silence, || false);
+        assert!(lock(&output.queue).failed);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "needs an audio device"]
+    fn only_the_default_device_is_where_sounds_belong() {
+        let outputs = cpal::default_host().output_devices().unwrap();
+        assert_eq!(outputs.filter(|device| !moved(device)).count(), 1);
     }
 
     #[test]

@@ -531,6 +531,30 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(fe.gridCellRect(5), CGRect(x: 82, y: 82, width: 74, height: 50))
     }
 
+    func testShorterCellEditsKeepOffsetsUntilTheRowHeightChanges() throws {
+        var items = [cell(0, head: true), cell(1, h: 80), cell(2), cell(3, head: true), cell(4, h: 120), cell(5)]
+        let (rt, engine) = try runtime(source, items: items)
+        let rows = try forEach(rt)
+        func edit(_ index: Int, _ height: Double, reflows: Bool) throws {
+            let walks = engine.listWalks
+            items[index] = cell(index, h: height)
+            XCTAssertTrue(rt.applyListOps("items", [.patch(key: .int(index), fields: ["h": .double(height)])]))
+            _ = rt.flush()
+            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+            XCTAssertEqual(engine.listWalks > walks, reflows)
+            let (fresh, _) = try runtime(source, items: items)
+            let expected = try forEach(fresh)
+            XCTAssertEqual(rows.rowOffsets, expected.rowOffsets)
+            XCTAssertEqual(rows.totalHeight, expected.totalHeight)
+            XCTAssertEqual(rows.children.flatMap(\.layoutChildren).map(\.frame), expected.children.flatMap(\.layoutChildren).map(\.frame))
+        }
+        try edit(2, 80, reflows: false)
+        try edit(1, 40, reflows: false)
+        try edit(2, 70, reflows: true)
+        try edit(5, 90, reflows: false)
+        try edit(5, 130, reflows: true)
+    }
+
     func testUnmeasuredStickyHeadersUseTheGridHeaderHeight() throws {
         let sticky = source.replacingOccurrences(of: ".section()", with: ".section().sticky()")
         let rt = LoomRuntime(document: try LoomCompiler.compile(sticky))

@@ -383,6 +383,29 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(strip.scrollOffset.x, 700)
     }
 
+    func testAViewThatTurnsInPlaceMarksTheViewsAroundIt() throws {
+        let session = try makeSession("""
+        state turned = false
+        state shown = true
+        ZStack {
+            ZStack { if shown { Rect().frame(width: 50, height: 40).offset(x: 70) } }.layoutDirection(turned ? .leftToRight : .rightToLeft)
+        }
+        """, [:])
+        session.engine.rightToLeft = true
+        let size = CGSize(width: 200, height: 100), root = session.layout(in: size), rect = try first(.rect, root), frame = rect.frame
+        root.touched = false
+        root.forEachDescendant { $0.touched = false }
+        session.runtime.set("turned", .bool(true))
+        _ = session.layout(in: size)
+        XCTAssertEqual(rect.frame, frame)
+        XCTAssertEqual(rect.style.offsetX, 70)
+        var node: Element? = rect
+        while let e = node {
+            XCTAssertTrue(e.touched, "\(e.kind)")
+            node = e.parent
+        }
+    }
+
     func testUntouchedRightToLeftStripsAreReleased() throws {
         let source = """
         ScrollView { List(spacing: 0) { for r in range(600) key r {
