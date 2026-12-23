@@ -24,7 +24,7 @@ Not drawn: `contentLensing` (the children are drawn as they are), and the rounde
 
 ## Wallpaper
 
-`gradient(type: "wallpaper", …)` is drawn from the pixels LoomUI uses, with its phases, `rotation` and `canvas`. Not drawn: the `pattern` image and a wallpaper from the host theme. Without `colors` it is the `card` color.
+`gradient(type: "wallpaper", …)` is drawn from the pixels LoomUI uses, with its phases, `rotation` and `canvas`. A `pattern` is mixed with the colors, or drawn over them in a dark theme, with `invert` and over one color. A vector pattern is not mixed, and on a renderer without effects no pattern is. Not drawn: a wallpaper from the host theme. Without `colors` it is the `card` color.
 
 ## Shimmer
 

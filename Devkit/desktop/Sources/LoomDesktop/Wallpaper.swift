@@ -7,18 +7,19 @@ struct Wallpaper {
     let duration: Double
     let rotation: Double
     let canvas: Value?
+    let pattern: WallpaperPattern?
 
     init?(_ value: Value, _ palette: Palette) {
         guard case let .record(g) = value, g["type"]?.text == "wallpaper" else { return nil }
-        let pattern = g["pattern"]?.text ?? ""
+        let name = g["pattern"]?.text ?? ""
         switch g["colors"] {
         case let .list(items)?:
-            guard !items.isEmpty || !pattern.isEmpty else { return nil }
+            guard !items.isEmpty || !name.isEmpty else { return nil }
             inks = items.map { palette.ink(ColorRef($0), "clear").opaque(1) }
         case nil, .null?: inks = [palette.ink(.token("card"), "background").opaque(1)]
         default: return nil
         }
-        if !pattern.isEmpty { Log.note("no drawing for wallpaper pattern \(pattern)") }
+        pattern = g["colors"]?.asList == nil || name.isEmpty ? nil : WallpaperPattern(name, g, colors: inks.count, dark: palette.isDark)
         phase = g["phase"]?.asInt ?? 0
         duration = g["duration"]?.asDouble ?? 0.5
         rotation = g["rotation"]?.asDouble ?? 0
@@ -26,6 +27,38 @@ struct Wallpaper {
     }
 
     var colors: [[Float]] { inks.map { [Float($0.r), Float($0.g), Float($0.b)] } }
+}
+
+struct WallpaperPattern {
+    static let blend = Blend("softLightBlendMode")
+
+    let name: String
+    let size: CGSize?
+    let blends: Bool
+    let opacity: Double
+    let tiled: Bool
+    let fromBottom: Bool
+
+    init(_ name: String, _ fields: LoomRecord, colors: Int, dark: Bool) {
+        self.name = name
+        if let sides = fields["patternSize"]?.asList, sides.count == 2 {
+            size = CGSize(width: sides[0].asDouble ?? 0, height: sides[1].asDouble ?? 0)
+        } else {
+            size = nil
+        }
+        let inverted = fields["invert"].flatMap { $0 == .null ? nil : $0.isTruthy } ?? dark
+        blends = colors > 1 && !inverted
+        opacity = blends ? min(1, abs(fields["intensity"]?.asDouble ?? 50) / 100) : 1
+        tiled = colors > 1
+        fromBottom = colors > 0
+    }
+
+    func tiles(_ picture: CGSize, in frame: CGRect) -> [CGRect] {
+        LoomWallpaperLayout.tileRects(bounds: frame.size, image: size ?? picture, tiled: tiled).map { tile in
+            let y = fromBottom ? frame.height - tile.maxY : tile.minY
+            return CGRect(x: frame.minX + tile.minX, y: frame.minY + y, width: tile.width, height: tile.height)
+        }
+    }
 }
 
 final class WallpaperMotion {
@@ -94,6 +127,7 @@ extension Painter {
         let frame = CGRect(origin: bounds.origin, size: LoomWallpaperLayout.canvas(wallpaper.canvas, screen: screen) ?? bounds.size)
         let inks = wallpaper.inks
         guard frame.width > 0, frame.height > 0 else { return }
+        defer { if let pattern = wallpaper.pattern { paint(pattern, c, bounds, frame, radii) } }
         switch inks.count {
         case 0: return
         case 1: c.fill(bounds.intersection(frame), radii, inks[0])
@@ -109,5 +143,22 @@ extension Painter {
             c.pixels(picture.bgra, width: picture.width, bounds, picture: picture.frame(over: frame), radii)
             if moving { again(1.0 / 60) }
         }
+    }
+
+    private func paint(_ pattern: WallpaperPattern, _ c: Canvas, _ bounds: CGRect, _ frame: CGRect, _ radii: Radii) {
+        guard let art = images.art(pattern.name), !images.loading(pattern.name), let size = images.size(pattern.name) else { return }
+        let tiles = pattern.tiles(size, in: frame)
+        guard let first = tiles.first else { return }
+        guard pattern.blends else {
+            c.clipping(bounds, radii) { clipped in
+                for tile in tiles { draw(pattern.name, clipped, tile, Radii(), mode: "stretch", current: Ink(0, 0, 0), tint: nil) }
+            }
+            return
+        }
+        guard case let .bitmap(id, _) = art, let blend = WallpaperPattern.blend else {
+            Log.note("no blending for the vector pattern \(pattern.name)")
+            return
+        }
+        c.pattern(id, blend, bounds, tile: first, columns: tiles.count, radii, opacity: pattern.opacity)
     }
 }

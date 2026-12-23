@@ -117,12 +117,11 @@ fn mixed(mode: u32, b: vec3f, s: vec3f, image: bool) -> vec3f {
     }
 }
 
-@fragment fn blend_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+fn blended(pos: vec2f, color: vec4f) -> vec4f {
     let mode = u32(P.look.x);
     let image = P.look.y > 0.5;
-    let color = paint_at(pos.xy);
-    let below = textureLoad(frame, vec2i(pos.xy), 0);
-    let area = cover(pos.xy);
+    let below = textureLoad(frame, vec2i(pos), 0);
+    let area = cover(pos);
     var base = clamp(below.rgb / max(below.a, 1e-6), vec3f(0.0), vec3f(1.0));
     var top = clamp(color.rgb, vec3f(0.0), vec3f(1.0));
     let opaque_base = below.a > 0.999;
@@ -151,4 +150,8 @@ fn mixed(mode: u32, b: vec3f, s: vec3f, image: bool) -> vec3f {
         return vec4f(out, 1.0) * area;
     }
     return vec4f(top * (1.0 - below.a) + out * below.a, 1.0) * (color.a * area);
+}
+
+@fragment fn blend_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    return blended(pos.xy, paint_at(pos.xy));
 }

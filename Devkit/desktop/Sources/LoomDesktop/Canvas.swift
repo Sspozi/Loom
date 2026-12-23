@@ -349,6 +349,15 @@ struct Canvas {
                                 Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha)) || unseen
     }
 
+    func pattern(_ id: UInt32, _ blend: Blend, _ rect: CGRect, tile: CGRect, columns: Int, _ radii: Radii, opacity: Double) {
+        guard t.isStraight else { return }
+        let first = t.area(tile), (r, c) = shaped(rect, radii)
+        guard r.width > 0, r.height > 0 else { return }
+        _ = loom_pattern_paint(id, blend.mode, blend.linear, Float(r.left), Float(r.top), Float(r.width), Float(r.height),
+                               Float(first.left), Float(first.top), Float(first.width), Float(first.height), UInt32(columns),
+                               Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), Float(opacity * alpha))
+    }
+
     func pixels(_ bgra: [UInt8], width: Int, _ rect: CGRect, picture: CGRect, _ radii: Radii) {
         let whole = t.area(picture)
         let (r, c) = shaped(rect, radii)

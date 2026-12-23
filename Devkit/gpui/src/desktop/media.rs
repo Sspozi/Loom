@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 
+mod pattern;
 mod pixels;
 mod soft;
 use soft::{Soft, decoded, reduced};
@@ -188,6 +189,7 @@ struct Media {
     reducing: bool,
     reduced: Option<Pixmap>,
     soft: Vec<Soft>,
+    texture: Option<pattern::Texture>,
 }
 
 #[derive(Default)]
@@ -365,6 +367,7 @@ fn retire_idle(store: &mut Store) {
         media.used.clear();
         media.painted = false;
         media.retire_soft(&mut store.retired);
+        media.retire_texture();
     }
 }
 

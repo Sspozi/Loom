@@ -191,7 +191,7 @@ impl Group {
                         }
                     }
                 }
-                Shape::Shadow(..) | Shape::Image(_) | Shape::Glass(_) | Shape::Blend(..) => return None,
+                Shape::Shadow(..) | Shape::Image(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) => return None,
             }
             if group.parts.len() > MAX_PARTS {
                 return None;

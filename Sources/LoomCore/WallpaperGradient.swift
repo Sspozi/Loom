@@ -165,7 +165,7 @@ public enum LoomWallpaperLayout {
         }
     }
 
-    package static func tileRects(bounds: CGSize, image: CGSize, tiled: Bool) -> [CGRect] {
+    public static func tileRects(bounds: CGSize, image: CGSize, tiled: Bool) -> [CGRect] {
         let frame = CGSize(width: bounds.width, height: max(500, bounds.height))
         guard image.width > 0, image.height > 0, frame.width > 0 else { return [] }
         func fitted() -> CGSize {

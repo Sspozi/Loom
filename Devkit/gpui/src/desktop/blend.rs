@@ -1,12 +1,17 @@
 use gpui::{
-    BackdropEffect, Bounds, Corners, EffectBinding, EffectBlend, EffectShader, EffectStep,
-    EffectTarget, Hsla, Pixels, Rgba, Window,
+    BackdropEffect, Bounds, Corners, EffectBinding, EffectBlend, EffectImage, EffectShader,
+    EffectStep, EffectTarget, Hsla, Pixels, Rgba, ScaledPixels, Window,
 };
 use std::rc::Rc;
 
 const SHADER: EffectShader = EffectShader {
     label: "blend",
     source: include_str!("blend.wgsl"),
+    half_source: None,
+};
+const PATTERN: EffectShader = EffectShader {
+    label: "pattern",
+    source: concat!(include_str!("blend.wgsl"), include_str!("pattern.wgsl")),
     half_source: None,
 };
 const MODES: u32 = 19;
@@ -16,6 +21,90 @@ pub const MAX_STOPS: usize = 16;
 pub struct Blend {
     mode: u32,
     linear: bool,
+}
+
+pub struct Pattern {
+    pub blend: Blend,
+    pub bounds: Bounds<Pixels>,
+    pub radii: Corners<Pixels>,
+    pub tile: Bounds<Pixels>,
+    pub columns: u32,
+    pub opacity: f32,
+    pub picture: Rc<EffectImage>,
+}
+
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.blend == other.blend
+            && self.bounds == other.bounds
+            && self.radii == other.radii
+            && self.tile == other.tile
+            && self.columns == other.columns
+            && self.opacity == other.opacity
+            && Rc::ptr_eq(&self.picture, &other.picture)
+    }
+}
+
+impl Pattern {
+    pub fn paint(&self, window: &mut Window) {
+        let scale = window.scale_factor();
+        let Some(area) = area(self.bounds, scale) else {
+            return;
+        };
+        let radii = self.radii.map(|radius| f32::from(*radius) * scale);
+        let mut params = self.blend.params(area.map(|v| v.as_f32()), radii, 0., &[]);
+        let tile = [
+            self.tile.origin.x,
+            self.tile.origin.y,
+            self.tile.size.width,
+            self.tile.size.height,
+        ];
+        for (slot, side) in params[16..].iter_mut().zip(tile) {
+            *slot = f32::from(side) * scale;
+        }
+        params[20] = self.columns as f32;
+        params[21] = self.opacity;
+        let extra = [
+            EffectBinding::Image(Rc::clone(&self.picture)),
+            EffectBinding::LinearSampler,
+        ];
+        draw(PATTERN, "pattern_frag", area, params, extra, window);
+    }
+}
+
+fn area(bounds: Bounds<Pixels>, scale: f32) -> Option<Bounds<ScaledPixels>> {
+    let edge = |v: Pixels| ScaledPixels::from(super::stage::snapped(v, scale));
+    let area = Bounds::from_corners(
+        gpui::point(edge(bounds.left()), edge(bounds.top())),
+        gpui::point(edge(bounds.right()), edge(bounds.bottom())),
+    );
+    (!area.is_empty()).then_some(area)
+}
+
+fn draw(
+    shader: EffectShader,
+    fragment: &'static str,
+    area: Bounds<ScaledPixels>,
+    params: Vec<f32>,
+    extra: impl IntoIterator<Item = EffectBinding>,
+    window: &mut Window,
+) {
+    let mut bindings = vec![EffectBinding::Frame, EffectBinding::Uniform(params.into())];
+    bindings.extend(extra);
+    window.paint_backdrop_effect(Rc::new(BackdropEffect {
+        bounds: area,
+        textures: Vec::new(),
+        steps: vec![EffectStep::Draw {
+            shader,
+            vertex: "blend_vert",
+            fragment,
+            bindings,
+            target: EffectTarget::Frame,
+            blend: EffectBlend::SourceOver,
+            vertices: 0..3,
+            area: Some(area),
+        }],
+    }));
 }
 
 impl Blend {
@@ -67,34 +156,16 @@ impl Blend {
         window: &mut Window,
     ) {
         let scale = window.scale_factor();
-        let edge = |v: Pixels| gpui::ScaledPixels::from(super::stage::snapped(v, scale));
-        let area = Bounds::from_corners(
-            gpui::point(edge(bounds.left()), edge(bounds.top())),
-            gpui::point(edge(bounds.right()), edge(bounds.bottom())),
-        );
-        if area.is_empty() {
+        let Some(area) = area(bounds, scale) else {
             return;
-        }
+        };
         let params = self.params(
             area.map(|v| v.as_f32()),
             radii.map(|radius| f32::from(*radius) * scale),
             angle,
             &stops[..stops.len().min(MAX_STOPS)],
         );
-        window.paint_backdrop_effect(Rc::new(BackdropEffect {
-            bounds: area,
-            textures: Vec::new(),
-            steps: vec![EffectStep::Draw {
-                shader: SHADER,
-                vertex: "blend_vert",
-                fragment: "blend_frag",
-                bindings: vec![EffectBinding::Frame, EffectBinding::Uniform(params.into())],
-                target: EffectTarget::Frame,
-                blend: EffectBlend::SourceOver,
-                vertices: 0..3,
-                area: Some(area),
-            }],
-        }));
+        draw(SHADER, "blend_frag", area, params, [], window);
     }
 }
 
@@ -256,5 +327,38 @@ mod tests {
         ]
         .map(|(x, y, color)| near(&shot, x, y, color, 2));
         assert_eq!(all, [const { Ok(()) }; 11]);
+    }
+
+    #[test]
+    fn a_tiled_picture_is_mixed_like_a_color_and_keeps_to_its_tiles() {
+        let shot = shot("pattern", 64., || {
+            use super::super::stage::{corners, pattern, rect};
+            use gpui::{EffectContents, EffectFormat, EffectImage, EffectTexture};
+            quad(0., 0., 64., 0x3366ccff);
+            loom_quad(0., 32., 64., 32., 0., 0., 0., 0., 0xe0a040ff, 0., 0);
+            let left = [0x20, 0x60, 0xc0, 0xff];
+            let pixels = (0..64).flat_map(|i| if i % 8 < 4 { left } else { [0; 4] }).collect();
+            let texture = EffectTexture { size: [8, 8], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+            pattern(super::Pattern {
+                blend: super::Blend::new(8, false).unwrap(),
+                bounds: rect(0., 0., 64., 64.),
+                radii: corners(0., 0., 0., 0.),
+                tile: rect(8., 16., 16., 40.),
+                columns: 2,
+                opacity: 1.,
+                picture: std::rc::Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) }),
+            });
+        });
+        let all = [
+            (11., 40., 0xcc9158),
+            (27., 40., 0xcc9158),
+            (20., 40., 0xe0a040),
+            (43., 40., 0xe0a040),
+            (4., 40., 0xe0a040),
+            (11., 60., 0xe0a040),
+            (11., 8., 0x3366cc),
+        ]
+        .map(|(x, y, color)| near(&shot, x, y, color, 3));
+        assert_eq!(all, [const { Ok(()) }; 7]);
     }
 }

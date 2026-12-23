@@ -117,4 +117,55 @@ final class WallpaperTests: XCTestCase {
         for other in [try swirl(", phase: 1"), try swirl(", canvas: \"screen\""), try swirl("", ".cornerRadius(20)"), try swirl("", ".opacity(0.5)")] { XCTAssertNotEqual(plain, other) }
         XCTAssertEqual(try swirl(", canvas: \"screen\""), try swirl(", canvas: [100, 100]"))
     }
+
+    private func pattern(_ fields: [String: Value], colors: Int = 4, dark: Bool = false) -> WallpaperPattern {
+        WallpaperPattern("stars", LoomRecord(fields), colors: colors, dark: dark)
+    }
+
+    func testAPatternIsMixedOnlyOverSeveralLightColors() {
+        XCTAssertTrue(pattern([:]).blends)
+        XCTAssertEqual(pattern([:]).opacity, 0.5)
+        XCTAssertEqual(pattern(["intensity": .int(-30)]).opacity, 0.3)
+        for plain in [pattern([:], colors: 1), pattern([:], colors: 0), pattern([:], dark: true), pattern(["invert": .bool(true)])] {
+            XCTAssertFalse(plain.blends)
+            XCTAssertEqual(plain.opacity, 1)
+        }
+        XCTAssertTrue(pattern(["invert": .bool(false)], dark: true).blends)
+        XCTAssertTrue(pattern(["invert": .null]).blends)
+    }
+
+    func testTilesStartAtTheBottomOfTheWallpaper() {
+        let picture = CGSize(width: 100, height: 200), frame = CGRect(x: 0, y: 0, width: 600, height: 300)
+        XCTAssertEqual(pattern([:]).tiles(picture, in: frame), [0, 250, 500].map { CGRect(x: $0, y: -200, width: 250, height: 500) })
+        XCTAssertEqual(pattern(["patternSize": .list([.int(200), .int(200)])]).tiles(picture, in: frame), [CGRect(x: 0, y: -200, width: 500, height: 500), CGRect(x: 500, y: -200, width: 500, height: 500)])
+        XCTAssertEqual(pattern([:], colors: 0).tiles(picture, in: frame), [CGRect(x: 0, y: -350, width: 600, height: 1200)])
+    }
+
+    private func patterned(_ options: String, _ modifiers: String = "", colors: String = "[\"#6080a0\", \"#6080a0\"]") throws -> Data {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures/sample.jpg").standardizedFileURL
+        try FileManager.default.copyItem(at: sample, to: folder.appendingPathComponent("stars.jpg"))
+        try Data(#"{"stars": "stars.jpg"}"#.utf8).write(to: folder.appendingPathComponent("media.json"))
+        let source = "ZStack { Rect().gradient(colors: \(colors), type: \"wallpaper\"\(options)).frame(width: 120, height: 100)\(modifiers) }.fillWidth().fillHeight()"
+        try Data(source.utf8).write(to: folder.appendingPathComponent("wall.loom"))
+        let picture = folder.appendingPathComponent("out.png")
+        let options = try Options([folder.appendingPathComponent("wall.loom").path, "--media", folder.appendingPathComponent("media.json").path, "--size", "160x120", "--shot", picture.path])
+        XCTAssertTrue(try Desktop.run(Screen(options), options))
+        return try Data(contentsOf: picture)
+    }
+
+    func testThePatternFollowsItsOptions() throws {
+        let plain = try patterned(""), mixed = try patterned(", pattern: \"stars\"")
+        XCTAssertNotEqual(plain, mixed)
+        XCTAssertEqual(plain, try patterned(", pattern: \"stars\", intensity: 0"))
+        XCTAssertEqual(plain, try patterned(", pattern: \"missing\""))
+        for options in [", intensity: 100", ", invert: true", ", patternSize: [300, 100]", ", canvas: [300, 300]"] {
+            XCTAssertNotEqual(mixed, try patterned(", pattern: \"stars\"" + options), options)
+        }
+        XCTAssertNotEqual(mixed, try patterned(", pattern: \"stars\"", ".cornerRadius(30)"))
+        XCTAssertNotEqual(mixed, try patterned(", pattern: \"stars\"", ".opacity(0.5)"))
+        XCTAssertNotEqual(try patterned(", pattern: \"stars\"", colors: "[]"), try patterned("", ".hidden(true)"))
+    }
 }
