@@ -3763,30 +3763,15 @@ final class BarLayer: LoomLayer {
 }
 
 final class SpinnerLayer: LoomLayer {
-    static let step = SpinnerDrawing.stepInterval
-    private static var frameCache: [SpinnerKey: [CGImage]] = [:]
-    private static var phases: [ObjectIdentifier: CFTimeInterval] = [:]
+    private static var frameCache = LoomSpinnerFrames<CGImage>()
+    private static var phases = LoomSpinnerPhases<ObjectIdentifier>()
     private var color: CGColor?
     private var phaseStart: CFTimeInterval = 0
-    private var key: SpinnerKey?
-
-    struct SpinnerKey: Hashable {
-        let color: UInt64
-        let width: CGFloat
-        let height: CGFloat
-        let scale: CGFloat
-    }
+    private var run = LoomSpinnerRun()
 
     override func configure(_ e: Element, theme: LoomTheme) {
         color = theme.color(e.style.foreground ?? e.style.tint, default: "text")
-        let id = ObjectIdentifier(e)
-        if let start = SpinnerLayer.phases[id] {
-            phaseStart = start
-        } else {
-            if SpinnerLayer.phases.count > 64 { SpinnerLayer.phases.removeAll() }
-            phaseStart = convertTime(CACurrentMediaTime(), from: nil)
-            SpinnerLayer.phases[id] = phaseStart
-        }
+        phaseStart = SpinnerLayer.phases.start(of: ObjectIdentifier(e), now: convertTime(CACurrentMediaTime(), from: nil))
         updateFins()
     }
 
@@ -3796,48 +3781,27 @@ final class SpinnerLayer: LoomLayer {
         removeAnimation(forKey: "spin")
         contents = nil
         color = nil
-        key = nil
+        run.stop()
     }
 
     private func updateFins() {
         guard let color = color else { return }
-        let k = SpinnerKey(color: ImageLayer.colorKey(color), width: bounds.width, height: bounds.height, scale: contentsScale)
-        if k == key, let a = animation(forKey: "spin"), a.beginTime == phaseStart { return }
-        key = k
-        guard let frames = SpinnerLayer.frames(k, color: color) else {
+        let key = LoomSpinnerKey(color: ImageLayer.colorKey(color), width: bounds.width, height: bounds.height, scale: contentsScale)
+        guard run.restarts(key, isRunning: animation(forKey: "spin")?.beginTime == phaseStart) else { return }
+        guard let frames = SpinnerLayer.frames(key, color: color) else {
             removeAnimation(forKey: "spin")
             contents = nil
             return
         }
-        contents = frames[0]
-        let a = CAKeyframeAnimation(keyPath: "contents")
-        a.values = frames
-        a.calculationMode = .discrete
-        a.keyTimes = (0...frames.count).map { NSNumber(value: Double($0) / Double(frames.count)) }
-        a.duration = SpinnerLayer.step * Double(frames.count)
-        a.repeatCount = .infinity
-        a.beginTime = phaseStart
-        a.isRemovedOnCompletion = false
-        if #available(macOS 12.0, *) {
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 25, maximum: 25, preferred: 25)
-        }
-        add(a, forKey: "spin")
+        spin(frames, from: phaseStart)
     }
 
     static func purgeFrames() {
         frameCache.removeAll()
     }
 
-    static func frames(_ k: SpinnerKey, color: CGColor) -> [CGImage]? {
-        if let cached = frameCache[k] { return cached }
-        var result: [CGImage] = []
-        for phase in 0..<SpinnerDrawing.finCount {
-            guard let image = drawFins(width: k.width, height: k.height, scale: k.scale, color: color, phase: phase) else { return nil }
-            result.append(image)
-        }
-        if frameCache.count >= 16 { frameCache.removeAll() }
-        frameCache[k] = result
-        return result
+    static func frames(_ key: LoomSpinnerKey, color: CGColor) -> [CGImage]? {
+        frameCache.frames(key) { drawFins(width: key.width, height: key.height, scale: key.scale, color: color, phase: $0) }
     }
 
     static func drawFins(width: CGFloat, height: CGFloat, scale: CGFloat, color: CGColor, phase: Int) -> CGImage? {
@@ -3847,10 +3811,28 @@ final class SpinnerLayer: LoomLayer {
         ctx.translateBy(x: 0, y: height)
         ctx.scaleBy(x: 1, y: -1)
         SpinnerDrawing.draw(in: ctx, size: CGSize(width: width, height: height)) { index in
-            let alpha = max(SpinnerDrawing.alpha(at: SpinnerDrawing.finCount - index, phase: phase), SpinnerDrawing.stoppedAlpha)
-            return color.copy(alpha: alpha) ?? color
+            color.copy(alpha: SpinnerDrawing.frameAlpha(fin: index, phase: phase)) ?? color
         }
         return bitmap.makeImage()
+    }
+}
+
+extension CALayer {
+    func spin(_ frames: [CGImage], from start: CFTimeInterval = 0) {
+        let cycle = LoomSpinnerCycle(frames: frames.count)
+        contents = frames[0]
+        let a = CAKeyframeAnimation(keyPath: "contents")
+        a.values = frames
+        a.calculationMode = .discrete
+        a.keyTimes = cycle.keyTimes.map { NSNumber(value: $0) }
+        a.duration = cycle.duration
+        a.repeatCount = .infinity
+        a.beginTime = start
+        a.isRemovedOnCompletion = false
+        if #available(macOS 12.0, *) {
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: LoomSpinnerCycle.framesPerSecond, maximum: LoomSpinnerCycle.framesPerSecond, preferred: LoomSpinnerCycle.framesPerSecond)
+        }
+        add(a, forKey: "spin")
     }
 }
 

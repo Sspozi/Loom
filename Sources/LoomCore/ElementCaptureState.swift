@@ -86,7 +86,9 @@ public struct LoomCaptureTraversal {
 
 public enum LoomCaptureCanvasGeometry {
     public static func pixelSize(boundsSize: CGSize, scale: CGFloat) -> (width: Int, height: Int) {
-        (Int(ceil(boundsSize.width * scale)), Int(ceil(boundsSize.height * scale)))
+        let width = Int(exactly: ceil(boundsSize.width * scale)) ?? 0
+        let height = Int(exactly: ceil(boundsSize.height * scale)) ?? 0
+        return (width, height)
     }
 
     public static func holderFrame(pixelWidth: Int, pixelHeight: Int, scale: CGFloat) -> CGRect {

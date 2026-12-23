@@ -259,21 +259,6 @@ open class LoomSearchEditor: NSObject, NSTextViewDelegate, LoomSlotField {
         textDidChange(Notification(name: NSText.didChangeNotification))
     }
 
-    package func spin(_ frames: [CGImage], step: Double) {
-        spinner.contents = frames[0]
-        let a = CAKeyframeAnimation(keyPath: "contents")
-        a.values = frames
-        a.calculationMode = .discrete
-        a.keyTimes = (0...frames.count).map { NSNumber(value: Double($0) / Double(frames.count)) }
-        a.duration = step * Double(frames.count)
-        a.repeatCount = .infinity
-        a.isRemovedOnCompletion = false
-        if #available(macOS 12.0, *) {
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 25, maximum: 25, preferred: 25)
-        }
-        spinner.add(a, forKey: "spin")
-    }
-
     package func animateResize(_ resize: () -> Void) {
         let bounds = layer.presentation()?.bounds ?? layer.bounds
         let position = clear.presentation()?.position ?? clear.position
@@ -528,14 +513,10 @@ package final class LoomSingleLineEditor {
     }
 
     package static func normalize(_ input: NSTextView) {
-        guard !input.hasMarkedText(), input.string.utf16.contains(10) else { return }
-        let text = input.string as NSString
-        let selection = input.selectedRange()
-        func flat(_ string: String) -> String { string.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ") }
-        let start = flat(text.substring(to: selection.location)).utf16.count
-        let end = flat(text.substring(to: NSMaxRange(selection))).utf16.count
-        input.string = flat(input.string)
-        input.setSelectedRange(NSRange(location: start, length: end - start))
+        guard !input.hasMarkedText(),
+              let normalized = LoomSingleLineText(input.string, selection: input.selectedRange()) else { return }
+        input.string = normalized.text
+        input.setSelectedRange(normalized.selection)
     }
 
     package static func make() -> NSTextView {

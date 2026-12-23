@@ -19,3 +19,31 @@ public struct LoomSlotFade: Equatable {
 
     public var locations: [Double] { [0, Double(Float(start)), Double(Float(end)), 1] }
 }
+
+public struct LoomSlotSurfacePlan: Equatable {
+    public let corners: LoomCornerGeometry?
+    public let cornerRadius: CGFloat
+    public let masksToBounds: Bool
+    public let continuousCorners: Bool
+    public let fade: LoomSlotFade?
+
+    public init(corners value: Value, cornerRadius fallback: CGFloat, mask: Value) {
+        if case let .record(record) = value, let geometry = LoomCornerGeometry(value, fallback: fallback) {
+            corners = geometry
+            let radius = max(geometry.topLeading, geometry.topTrailing, geometry.bottomLeading, geometry.bottomTrailing)
+            cornerRadius = radius
+            masksToBounds = radius > 0
+            continuousCorners = record["curve"]?.text == "continuous"
+        } else {
+            corners = nil
+            cornerRadius = fallback
+            masksToBounds = fallback > 0
+            continuousCorners = false
+        }
+        fade = LoomSlotFade(mask)
+    }
+
+    public init(_ style: ElementStyle) {
+        self.init(corners: style.corners, cornerRadius: style.cornerRadius, mask: style.mask)
+    }
+}

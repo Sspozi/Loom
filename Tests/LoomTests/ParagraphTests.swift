@@ -19,8 +19,10 @@ final class ParagraphTests: XCTestCase {
 
     #if canImport(AppKit) && canImport(CoreText)
     private let font = LoomFont.systemFont(ofSize: 13)
+    private let small = LoomFont.systemFont(ofSize: 9)
     #else
     private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
+    private let small = LoomFont(name: "Small", size: 9, ascender: 8, descender: -2, capHeight: 6)
     #endif
 
     private func content(_ text: String, kern: CGFloat = 0) -> LoomClusterText {
@@ -169,6 +171,48 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(cut.caret(at: 4).primary, 40)
         XCTAssertEqual(cut.caret(at: 6).primary, 0)
         XCTAssertEqual(cut.caret(at: 8).primary, 0)
+    }
+
+    func testMeasuringGivesTheSameLinesAsDrawing() {
+        let texts = ["", "plain words, 12 apples", "caf\u{E9} \u{2014} 3\u{A0}000 \u{20AC}", "\u{65E5}\u{672C}\u{8A9E} text", "trailing   ", "one\ntwo\n\nthree",
+                     "\u{05D0}\u{05D1} \u{05D2}", "abc \u{05D0}\u{05D1} 12 \u{05D2} xyz", "\u{05D0}\u{05D1} 12 abc", "\u{1F468}\u{200D}\u{1F469} e\u{301}"]
+        #if canImport(CoreGraphics)
+        let ink = LoomColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        #else
+        let ink = LoomColor.black
+        #endif
+        for text in texts {
+            let runs = [LoomClusterText.Run(text, style: LoomClusterStyle(font: font, kern: 1)), .init(" end", style: LoomClusterStyle(font: small))]
+            for content in [content(text), LoomClusterText(runs, shaper: shaper)] {
+                let breaker = content.breaker(), measurer = LoomClusterBreaker.Measurer(breaker), mark = content.mark("\u{2026}", font: font, color: ink)
+                func check(_ line: LoomClusterBreaker.Measurer.Line, _ drawn: LoomClusterLine, _ note: String) {
+                    XCTAssertEqual(line.characterRange, drawn.characterRange, note)
+                    XCTAssertEqual(line.metrics, drawn.metrics, note)
+                    XCTAssertEqual(line.cut, drawn.cut, note)
+                    XCTAssertEqual(line.flowsRightToLeft, drawn.containsRightToLeft, note)
+                }
+                XCTAssertEqual(measurer.length, breaker.length)
+                for width in [5, 35, 72, 1000] as [CGFloat] {
+                    var start = 0
+                    while start < content.length {
+                        let count = breaker.count(at: start, width: width), note = "\(text) \(start) \(width)"
+                        XCTAssertEqual(measurer.count(at: start, width: width), count, note)
+                        XCTAssertEqual(measurer.suggestedCount(at: start, width: width), breaker.suggestedCount(at: start, width: width), note)
+                        guard count > 0 else { break }
+                        check(measurer.line(at: start, count: count), breaker.line(at: start, count: count), note)
+                        check(measurer.rest(at: start), breaker.rest(at: start), note)
+                        for truncation in [.end, .middle, .start] as [LoomTextTruncation] {
+                            let line = measurer.lastLine(at: start, count: count, width: width, truncation: truncation) { mark }
+                            let drawn = breaker.lastLine(at: start, count: count, width: width, truncation: truncation) { mark }
+                            check(line.line, drawn.line, "\(note) \(truncation)")
+                            check(line.source, drawn.source, "\(note) \(truncation)")
+                            XCTAssertEqual(line.isCut, drawn.line !== drawn.source, "\(note) \(truncation)")
+                        }
+                        start += count
+                    }
+                }
+            }
+        }
     }
 
     func testTruncatedLinesKeepTheParagraphDirection() {

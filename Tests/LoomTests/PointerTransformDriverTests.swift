@@ -157,6 +157,25 @@ final class PointerTransformDriverTests: XCTestCase {
         XCTAssertNil(binding.transform)
     }
 
+    func testReplacingThePalettePreservesPoseAndRunningFrames() throws {
+        let face = PoseLayer("face")
+        let binding = try bind(face, ["reference": "tile", "returnSpring": 0], colors: [.fallbackInk])
+        driver.move(to: corner)
+        surface.tick?(1.0 / 60)
+        let state = binding.state
+        let transform = binding.transform
+
+        binding.replacePalette([], generation: 1)
+        driver.update(binding, LoomPointerTransformControls())
+        XCTAssertTrue(driver.binding(of: face) === binding)
+        XCTAssertEqual(binding.state, state)
+        XCTAssertEqual(binding.transform, transform)
+        XCTAssertNil(binding.color)
+        XCTAssertNotNil(surface.tick)
+        surface.tick?(1.0 / 60)
+        XCTAssertGreaterThan(binding.state.pose.x, state.pose.x)
+    }
+
     func testAFrameLastsAsLongAsItsTickThenThePeriodAndNeverOverATenthOfASecond() throws {
         let frames: [(dt: Double, period: Double, x: Double, hover: Double)] = [
             (1.0 / 60, 1.0 / 30, 0.1, 0.1), (0, 1.0 / 30, 0.18, 0.19), (0, 0, 0.1, 0.1), (5, 0, 0.368928, 0.468559)

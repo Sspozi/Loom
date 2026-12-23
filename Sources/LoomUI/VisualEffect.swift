@@ -33,6 +33,115 @@ extension LoomRasterSpace {
     }
 }
 
+extension LoomGlassTemplates {
+    static var available: Bool = {
+        #if arch(x86_64)
+        return false
+        #else
+        return NSClassFromString("NSGlassEffectView") != nil
+        #endif
+    }()
+
+    static func capture(_ key: LoomGlassKey) -> Data? {
+        guard let cls = NSClassFromString("NSGlassEffectView") as? NSView.Type else { return nil }
+        let rect = LoomGlassTemplatePlan.templateBounds
+        let origin = (NSApp?.keyWindow?.screen ?? NSScreen.main)?.frame.origin ?? .zero
+        let window = NSWindow(contentRect: rect.offsetBy(dx: origin.x, dy: origin.y), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.colorSpace = .sRGB
+        let glass = cls.init(frame: rect)
+        glass.setValue(LoomGlassTemplatePlan.templateCornerRadius, forKey: "cornerRadius")
+        if #available(macOS 10.14, *) {
+            glass.appearance = NSAppearance(named: key.dark ? .darkAqua : .aqua)
+        }
+        let adaptive = Selector(("set_adaptiveAppearance:"))
+        if glass.responds(to: adaptive) {
+            glass.setValue(LoomGlassTemplatePlan.adaptiveAppearanceValue(dark: key.dark), forKey: "_adaptiveAppearance")
+        }
+        if key.tint.count == 4 {
+            glass.setValue(NSColor(srgbRed: key.tint[0], green: key.tint[1], blue: key.tint[2], alpha: key.tint[3]), forKey: "tintColor")
+        }
+        window.contentView = glass
+        glass.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        defer { window.contentView = nil }
+        guard let layer = glass.layer, let sdf = find(layer), let parts = sdf.sublayers, !parts.isEmpty else { return nil }
+        strip(sdf)
+        return try? NSKeyedArchiver.archivedData(withRootObject: Array(sdf.sublayers ?? []), requiringSecureCoding: false)
+    }
+
+    private static func find(_ l: CALayer) -> CALayer? {
+        let name = NSStringFromClass(type(of: l))
+        if LoomGlassTemplatePlan.isCustomSDFLayer(className: name) { return l }
+        for s in l.sublayers ?? [] { if let f = find(s) { return f } }
+        return nil
+    }
+
+    private static func strip(_ l: CALayer) {
+        for s in l.sublayers ?? [] {
+            if LoomGlassTemplatePlan.isPortalLayer(className: NSStringFromClass(type(of: s))) { s.removeFromSuperlayer() } else { strip(s) }
+        }
+    }
+}
+
+final class LoomGlassHostView: NSView {
+    override var isFlipped: Bool { true }
+    override func makeBackingLayer() -> CALayer { LoomGlassHostLayer() }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {}
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func menu(for event: NSEvent) -> NSMenu? { nil }
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityChildren() -> [Any]? { nil }
+}
+
+extension NSView: GlassMountView {
+    func prepareGlassLayer() -> CALayer? {
+        if #available(macOS 14.0, *) { clipsToBounds = false }
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layerContentsRedrawPolicy = .never
+        autoresizesSubviews = false
+        return layer
+    }
+}
+
+final class LoomHostedGlassSlot: GlassHostMount<NSView> {
+    let glass: LoomHostedGlass
+    let poolKey: String
+    var spec: LoomGlassSpec?
+    var backdrop = Value.null
+    var cornerRadius: CGFloat = 0
+    var size: CGSize = .zero
+    var generation = -1
+    weak var group: LoomGlassTier?
+    weak var owner: CALayer?
+    var placed: CGRect = .null
+    var placedLayers: [CALayer] = []
+    var pendingPlacement: (work: DispatchWorkItem, heldFrame: CGRect, pressAnchors: [ObjectIdentifier: CGPoint])?
+    var refreshPlacement = false
+    var pressTransform: CATransform3D?
+    var placementPressScale: CGFloat = 1
+    var placementPressAnchor: CGPoint = .zero
+    var heldSize: CGSize?
+    var settleGeneration = 0
+
+    init(_ glass: LoomHostedGlass, poolKey: String) {
+        self.glass = glass
+        self.poolKey = poolKey
+    }
+
+    func mount(in renderer: Renderer, owner: LoomLayer) -> CALayer? {
+        guard let view = renderer.hostView?.appKitView, let root = view.layer as? LoomRootLayer else { return nil }
+        return mount(surface: glass.view, providesHost: glass.providesHost, wrapper: { LoomGlassHostView(frame: .zero) },
+                     in: view, owner: owner) { root.pinned.insert(ObjectIdentifier($0)) }
+    }
+
+    func unmount(from root: LoomRootLayer?) {
+        unmount { root?.pinned.remove(ObjectIdentifier($0)) }
+    }
+}
+
 struct LoomMaterialKey: Hashable {
     let material: Int
     let dark: Bool

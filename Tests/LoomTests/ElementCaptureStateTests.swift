@@ -86,6 +86,36 @@ final class ElementCaptureStateTests: XCTestCase {
         XCTAssertEqual(holder, CGRect(x: 0, y: 0, width: 40, height: 20))
     }
 
+    func testCanvasPixelSizeRejectsNonfiniteAndUnrepresentableSides() {
+        let invalidSides: [CGFloat] = [
+            .nan, .infinity, -.infinity, .greatestFiniteMagnitude, -CGFloat(Int.min), CGFloat(Int.min).nextDown
+        ]
+        for side in invalidSides {
+            let invalidWidth = LoomCaptureCanvasGeometry.pixelSize(boundsSize: CGSize(width: side, height: 12), scale: 1)
+            XCTAssertEqual(invalidWidth.width, 0)
+            XCTAssertEqual(invalidWidth.height, 12)
+
+            let invalidHeight = LoomCaptureCanvasGeometry.pixelSize(boundsSize: CGSize(width: 12, height: side), scale: 1)
+            XCTAssertEqual(invalidHeight.width, 12)
+            XCTAssertEqual(invalidHeight.height, 0)
+        }
+    }
+
+    func testCanvasPixelSizeRejectsOverflowAfterScaling() {
+        let boundsSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: 7.25)
+        let pixels = LoomCaptureCanvasGeometry.pixelSize(boundsSize: boundsSize, scale: 2)
+        XCTAssertEqual(pixels.width, 0)
+        XCTAssertEqual(pixels.height, 15)
+    }
+
+    func testCanvasPixelSizePreservesRepresentableIntegerLimits() {
+        let lower = CGFloat(Int.min)
+        let upper = (-lower).nextDown
+        let pixels = LoomCaptureCanvasGeometry.pixelSize(boundsSize: CGSize(width: lower, height: upper), scale: 1)
+        XCTAssertEqual(pixels.width, Int.min)
+        XCTAssertEqual(pixels.height, Int(exactly: upper))
+    }
+
     func testRendererCacheReusesPerDeviceAndRecreatesAfterClearOrDeviceSwitch() {
         final class FakeRenderer {
             var destinationCount = 0

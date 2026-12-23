@@ -153,7 +153,8 @@ class Suite:
         return self.config["benches"][name]
 
     def screens(self, bench):
-        folders = [f for f in self.root.glob("packages/*/Sources/*/Loom") if "/packages/Loom/" not in str(f)]
+        excluded = self.root / "packages/Loom"
+        folders = [f for f in self.root.glob("packages/*/Sources/*/Loom") if excluded not in f.parents]
         files = {f.name[:-5]: f for folder in folders for f in folder.rglob("*.loom") if not f.name.endswith((".test.loom", ".mock.loom"))}
         names = bench["screens"]
         if isinstance(names, str):

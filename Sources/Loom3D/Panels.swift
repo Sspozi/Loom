@@ -1,4 +1,3 @@
-import AppKit
 import LoomSIMD
 import LoomCore
 import LoomUI
@@ -94,13 +93,11 @@ extension LoomScenePlugin {
 final class ScenePluginHostStorage {
     var fallback: CATextLayer?
     var backdrop: CALayer?
-    var visibilityObservers: [NSObjectProtocol] = []
+    let windowWatch = SceneWindowWatch()
     var panelContentsObserver: NSObjectProtocol?
-    weak var observedWindow: NSWindow?
     var pendingRelease: DispatchWorkItem?
 
     deinit {
-        visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
         if let panelContentsObserver {
             NotificationCenter.default.removeObserver(panelContentsObserver)
             LoomPanelContents.unwatch()
@@ -116,7 +113,7 @@ extension LoomScenePlugin {
     }
 
     private func backingScale(_ view: LoomView) -> CGFloat {
-        ScenePluginPolicy.backingScale(windowScale: view.window.map { Double($0.backingScaleFactor) }, screenScale: NSScreen.main.map { Double($0.backingScaleFactor) })
+        ScenePluginPolicy.backingScale(windowScale: view.window.map { Double($0.backingScaleFactor) }, screenScale: LoomMainScreen.scale.map { Double($0) })
     }
 
     func focusIfNeeded(_ view: LoomView) {
@@ -133,7 +130,7 @@ extension LoomScenePlugin {
     func stopObservingWindow() {
         hostStorage.pendingRelease?.cancel()
         hostStorage.pendingRelease = nil
-        observeVisibility(nil)
+        observeWindow(nil)
     }
 
     func removeLayers() {
@@ -143,38 +140,37 @@ extension LoomScenePlugin {
     }
 
     public func windowChanged(_ view: LoomView) {
-        observeVisibility(view.window)
+        observeWindow(view.window)
         visibilityChanged()
         for extra in extras { extra.windowChanged(view) }
     }
 
-    private func observeVisibility(_ window: NSWindow?) {
-        guard window !== hostStorage.observedWindow || (window == nil && !hostStorage.visibilityObservers.isEmpty) else { return }
-        hostStorage.visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
-        hostStorage.visibilityObservers = []
-        hostStorage.observedWindow = window
-        guard let window else { return }
-        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
-            hostStorage.visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in self?.visibilityChanged() })
+    private func observeWindow(_ window: LoomHostWindow?) {
+        hostStorage.windowWatch.follow(window) { window in
+            LoomPlatformScreens.observeVisibility(of: window) { [weak self] in self?.visibilityChanged() }
         }
     }
 
+    private var isShown: Bool {
+        view?.window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
+    }
+
     func visibilityChanged() {
-        let shown = view?.window.map { $0.occlusionState.contains(.visible) && !$0.isMiniaturized } ?? false
         hostStorage.pendingRelease?.cancel()
         hostStorage.pendingRelease = nil
-        if shown {
-            if renderer?.releasedOffscreen == true {
-                needsDraw = true
-                schedule()
-            }
-        } else if renderer != nil {
+        switch SceneMemoryStep(shown: isShown, isReleased: renderer?.releasedOffscreen, delay: Self.releaseHiddenAfter) {
+        case .keep:
+            break
+        case .redraw:
+            needsDraw = true
+            schedule()
+        case let .release(delay):
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.view?.window.map({ $0.occlusionState.contains(.visible) && !$0.isMiniaturized }) != true else { return }
+                guard let self, !self.isShown else { return }
                 self.renderer?.releaseOffscreenMemory()
             }
             hostStorage.pendingRelease = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseHiddenAfter, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
     }
 
@@ -202,7 +198,7 @@ extension LoomScenePlugin {
                 t.string = "3D needs Metal"
                 t.fontSize = 13
                 t.alignmentMode = .center
-                t.foregroundColor = NSColor.secondaryLabelColor.cgColor
+                t.foregroundColor = CGColor.loomSecondaryLabel
                 t.contentsScale = windowScale(view)
                 hostStorage.fallback = t
             }

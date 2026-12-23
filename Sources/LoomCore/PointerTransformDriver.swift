@@ -9,7 +9,9 @@ public final class LoomPointerTransformBinding<Layer: AnyObject> {
     public fileprivate(set) var state = LoomPointerTransformState()
     public private(set) var transform: LoomTransform3D?
     public private(set) var shiftVisible = false
-    private let colors: [LoomColor]
+    private var colors: [LoomColor]
+    package private(set) var paletteGeneration: Int?
+    package var lastAppliedBackgroundColor: LoomColor?
     fileprivate var rollPending = false
 
     public init(layer: Layer, reference: Element, specification: Value, colors: [LoomColor] = []) {
@@ -24,6 +26,11 @@ public final class LoomPointerTransformBinding<Layer: AnyObject> {
     public var shaderArgument: Int? { spec.shaderArgument }
     public var argument: SIMD4<Float> { state.argument(spec: spec) }
     public var color: LoomColor? { state.colorIndex(spec: spec, count: colors.count).map { colors[$0] } }
+
+    package func replacePalette(_ colors: [LoomColor], generation: Int) {
+        self.colors = colors
+        paletteGeneration = generation
+    }
 
     public func shaderDue(throttled: Bool) -> Bool {
         state.shaderDue(spec: spec, throttled: throttled)

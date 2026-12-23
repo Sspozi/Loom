@@ -54,11 +54,11 @@ final class StepSliderLayer: LoomLayer {
     private var state = LoomStepSliderState()
     private var options: [LoomStepOption] = []
     private var titled = false
+    private var ink = LoomStepSliderInk<CGColor>()
     private var insets = Insets()
     private var box: StepSliderBox?
     private var colors: (accent: CGColor, gray: CGColor, text: CGColor, card: CGColor, border: CGColor)?
     private var images: ((String) -> CGImage?)?
-    private var rendered: (serial: [UInt64], colors: [CGColor], scale: CGFloat, images: [String])?
     private var mirrored = false
     private var textsMirrored = false
     var now: () -> CFTimeInterval = { CACurrentMediaTime() }
@@ -133,7 +133,7 @@ final class StepSliderLayer: LoomLayer {
             sync(&titleLayers, 0)
             sync(&imageLayers, 0)
             sync(&markerLayers, 0)
-            rendered = nil
+            ink = LoomStepSliderInk()
             lens?.reset()
             CATransaction.commit()
             return
@@ -172,42 +172,25 @@ final class StepSliderLayer: LoomLayer {
     private func layoutTexts(_ g: LoomStepSliderGeometry, colors: (accent: CGColor, gray: CGColor, text: CGColor, card: CGColor, border: CGColor)) {
         let markers = box?.markers ?? []
         let titles = box?.titles ?? []
-        let drawsTitles = titles.count == g.count && titles.count > 1
-        let single = titles.count == 1 ? titles.first : nil
-        let titleBoxes = drawsTitles ? titles : (single.map { [$0] } ?? [])
-        let imageNames = drawsTitles ? options.map(\.image) : []
-        let key = (serial: (markers + titleBoxes).map(\.serial), colors: [colors.text, colors.gray], scale: contentsScale, images: imageNames)
-        let repaint = rendered.map { $0.serial != key.serial || $0.colors != key.colors || $0.scale != key.scale || $0.images != key.images } ?? true
+        let labels = LoomStepSliderLabels(titles: titles.count, options: options)
+        let shown = labels.titles == .none ? [] : titles
         sync(&markerLayers, markers.count)
-        sync(&titleLayers, titleBoxes.count)
-        sync(&imageLayers, imageNames.filter { !$0.isEmpty }.count)
-        if repaint {
-            rendered = key
+        sync(&titleLayers, shown.count)
+        sync(&imageLayers, labels.pictures.count)
+        if ink.changes(texts: (markers + shown).map(\.serial), images: labels.images, colors: [colors.text, colors.gray], scale: contentsScale) {
             for (i, b) in markers.enumerated() { paint(markerLayers[i], b, colors.text) }
-            for (i, b) in titleBoxes.enumerated() { paint(titleLayers[i], b, colors.gray) }
+            for (i, b) in shown.enumerated() { paint(titleLayers[i], b, colors.gray) }
         }
         for (i, b) in markers.enumerated() { markerLayers[i].frame = g.markerRect(i, size: b.size) }
-        if let single {
-            titleLayers[0].frame = g.captionRect(size: single.size)
-            return
-        }
-        guard drawsTitles else { return }
-        var imageIndex = 0
-        for (i, b) in titles.enumerated() {
-            guard !options[i].image.isEmpty else {
-                titleLayers[i].frame = g.titleRects(i, title: b.size, image: nil).title
-                continue
-            }
-            let layer = imageLayers[imageIndex]
-            imageIndex += 1
-            let image = images?(options[i].image)
-            let scale = max(1, contentsScale)
-            let size = image.map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) } ?? .zero
-            let rects = g.titleRects(i, title: b.size, image: size)
-            layer.contents = image
+        let scale = max(1, contentsScale)
+        let pictures = labels.pictures.map { images?($0) }
+        let sizes = pictures.map { $0.map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) } }
+        let placed = labels.frames(in: g, titles: shown.map(\.size), pictures: sizes)
+        for (layer, frame) in zip(titleLayers, placed.titles) { layer.frame = frame }
+        for (i, layer) in imageLayers.enumerated() {
+            layer.contents = pictures[i]
             layer.contentsScale = scale
-            layer.frame = rects.image ?? .zero
-            titleLayers[i].frame = rects.title
+            layer.frame = placed.pictures[i]
         }
     }
 
@@ -271,20 +254,20 @@ final class StepSliderLayer: LoomLayer {
             setThumbOpacity(1, animated: false)
             return
         }
-        let rest = g.thumbRect(at: state.target)
-        if lifted, lens == nil, let created = LoomLensLayers.make() {
+        let pose = state.lensPose(in: g, from: previous)
+        if pose.isLifted, lens == nil, let created = LoomLensLayers.make() {
             lens = created
             lensHost.addSublayer(created.root)
             created.layoutHost(lensHost.bounds)
-            created.update(lensFrame: previous ?? rest, progress: 0, backingScale: contentsScale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
+            created.update(lensFrame: pose.start, progress: 0, backingScale: contentsScale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
         }
         guard let lens else {
             setThumbOpacity(1, animated: false)
             return
         }
         lens.layoutHost(lensHost.bounds)
-        lens.update(lensFrame: lifted ? g.liftedRect(around: rest) : rest, progress: lifted ? 1 : 0, backingScale: contentsScale, animation: animation, restingBlurRadius: 0, restingTint: nil, sources: [])
-        setThumbOpacity(lifted && lens.hasSurface ? 0 : 1, animated: true)
+        lens.update(lensFrame: pose.frame, progress: pose.progress, backingScale: contentsScale, animation: animation, restingBlurRadius: 0, restingTint: nil, sources: [])
+        setThumbOpacity(pose.thumbOpacity(covered: lens.hasSurface), animated: true)
     }
 
     private func setThumbOpacity(_ opacity: Float, animated: Bool) {
@@ -358,7 +341,7 @@ final class StepSliderLayer: LoomLayer {
     func reset() {
         cancelPendingSelection()
         state = LoomStepSliderState()
-        rendered = nil
+        ink = LoomStepSliderInk()
         box = nil
         colors = nil
         geometry = nil

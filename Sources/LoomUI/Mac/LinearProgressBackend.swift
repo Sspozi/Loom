@@ -11,7 +11,7 @@ final class LoomLinearBar {
     private let progressLayer = LoomLinearBar.track()
     private var rangeLayers: [LoomLinearLayer] = []
     private let scrubber = LoomLinearBar.plain()
-    private var hasScrubber = false
+    private var picture = LoomLinearPicture()
     private var geometry = LoomLinearGeometry()
     private var optionsSource: Value = .null
     private var progress: CGFloat = 0
@@ -54,11 +54,10 @@ final class LoomLinearBar {
         containerWidth = -1
         optionsSource = .null
         state = LoomLinearLayout()
-        painted = Paint()
-        paintedValid = false
-        widthAnimated = false
-        positionAnimated = false
-        scrubberName = ""
+        paint = nil
+        fetchingColor = nil
+        tracks = LoomLinearTracks()
+        picture.forget()
     }
 
     func fraction(atX x: CGFloat, bounds: CGRect, scale: CGFloat) -> CGFloat {
@@ -69,25 +68,13 @@ final class LoomLinearBar {
         geometry.scrubFraction(atX: x, bounds: bounds, scale: scale)
     }
 
-    private struct Paint: Equatable {
-        var progress: CGColor?
-        var container: CGColor?
-        var fetching: CGColor?
-        var preview: CGColor?
-    }
-    private var painted = Paint()
-    private var paintedValid = false
-    private var paintedTint: ColorRef?
-    private var paintedBackground: ColorRef?
-    private var paintedFetching: Value = .null
-    private var paintedPreview: Value = .null
-    private var widthAnimated = false
-    private var positionAnimated = false
-    private var scrubberName = ""
+    private var paint: LoomLinearPaint?
+    private var fetchingColor: CGColor?
+    private var tracks = LoomLinearTracks()
     private var state = LoomLinearLayout()
     private var laidContainer = CGRect.zero
 
-    func acceptsMotion(linear: Value) -> Bool { paintedValid && linear == optionsSource }
+    func acceptsMotion(linear: Value) -> Bool { paint != nil && linear == optionsSource }
 
     func motion(playback v: Value, fraction: CGFloat, lineWidth: CGFloat, bounds: CGRect, scale: CGFloat, curve: LoomCurve?) {
         state.play(LoomLinearOptions.playback(v))
@@ -108,33 +95,21 @@ final class LoomLinearBar {
         if geometry.insets != s.padding { geometry.insets = s.padding }
         let previous = progress
         progress = fraction.isNaN ? 1 : fraction
-        if paintedValid, paintedTint == s.tint, paintedBackground == s.background, paintedFetching == geometry.options.fetchingColor, paintedPreview == geometry.options.previewColor {
-        } else {
-            paintedValid = true
-            paintedTint = s.tint
-            paintedBackground = s.background
-            paintedFetching = geometry.options.fetchingColor
-            paintedPreview = geometry.options.previewColor
-            let paint = Paint(progress: theme.color(s.tint, default: "accent"), container: theme.colorOrNil(s.background), fetching: theme.color(ColorRef(geometry.options.fetchingColor), default: "disabledTrack"), preview: theme.colorOrNil(ColorRef(geometry.options.previewColor)))
-            painted = paint
-            progressLayer.backgroundColor = paint.progress
-            container.backgroundColor = paint.container
-            fetchingLayer.backgroundColor = paint.fetching
-            for l in rangeLayers { l.backgroundColor = paint.fetching }
-            previewLayer.backgroundColor = paint.preview
+        let next = LoomLinearPaint(tint: s.tint, background: s.background, fetching: geometry.options.fetchingColor, preview: geometry.options.previewColor)
+        if paint != next {
+            paint = next
+            let fetching = theme.color(ColorRef(next.fetching), default: "disabledTrack")
+            fetchingColor = fetching
+            progressLayer.backgroundColor = theme.color(next.tint, default: "accent")
+            container.backgroundColor = theme.colorOrNil(next.background)
+            for l in [fetchingLayer] + rangeLayers { l.backgroundColor = fetching }
+            previewLayer.backgroundColor = theme.colorOrNil(ColorRef(next.preview))
         }
-        if geometry.options.scrubber != scrubberName || (hasScrubber && scrubber.contentsScale != scale) {
-            scrubberName = geometry.options.scrubber
+        if picture.needsUpdate(to: geometry.options.scrubber, scale: scale, shownScale: scrubber.contentsScale) {
             state.invalidate()
-            if !geometry.options.scrubber.isEmpty, let image = images?(geometry.options.scrubber) {
-                hasScrubber = true
-                scrubber.isHidden = false
-                scrubber.show(image, scale: scale)
-            } else {
-                hasScrubber = false
-                scrubber.isHidden = true
-                scrubber.contents = nil
-            }
+            let image = picture.load(images)
+            scrubber.isHidden = image == nil
+            if let image { scrubber.show(image, scale: scale) } else { scrubber.contents = nil }
         }
         layout(bounds: bounds, scale: scale, animateFrom: curve != nil && state.playback == nil && scrubbing == nil ? previous : nil, curve: curve)
     }
@@ -164,7 +139,7 @@ final class LoomLinearBar {
             while rangeLayers.count > visible.count { rangeLayers.removeLast().removeFromSuperlayer() }
             while rangeLayers.count < visible.count {
                 let l = LoomLinearBar.track()
-                l.backgroundColor = painted.fetching
+                l.backgroundColor = fetchingColor
                 container.insertSublayer(l, below: previewLayer)
                 rangeLayers.append(l)
             }
@@ -186,7 +161,7 @@ final class LoomLinearBar {
         if let playback = state.playback, scrubbing == nil {
             laidContainer = c
             progressLayer.place(CGRect(x: 0, y: 0, width: c.width, height: geometry.height))
-            if hasScrubber { scrubber.place(CGRect(origin: CGPoint(x: c.maxX - scrubber.bounds.width / 2, y: scrubberFrame.minY), size: scrubber.bounds.size)) }
+            if picture.isShown { scrubber.place(CGRect(origin: CGPoint(x: c.maxX - scrubber.bounds.width / 2, y: scrubberFrame.minY), size: scrubber.bounds.size)) }
             applyPlayback(playback, container: c)
             return
         }
@@ -195,32 +170,34 @@ final class LoomLinearBar {
             progressLayer.removeAllAnimations()
             scrubber.removeAllAnimations()
         }
-        let animating = widthAnimated && progressLayer.animation(forKey: LoomLinearBar.widthKey) != nil
-        if !animating { widthAnimated = false }
-        let fromWidth = animating ? (progressLayer.presentation()?.bounds.width ?? progressLayer.bounds.width) : progressLayer.bounds.width
+        let animated = animateFrom != nil
+        let growing = tracks.width.resume(attached: progressLayer.animation(forKey: LoomLinearBar.widthKey) != nil)
+        let fromWidth = growing ? (progressLayer.presentation()?.bounds.width ?? progressLayer.bounds.width) : progressLayer.bounds.width
         progressLayer.place(progressFrame)
-        if let curve, animateFrom != nil, abs(fromWidth - width) > CGFloat.ulpOfOne {
-            progressLayer.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(fromWidth)), to: NSNumber(value: Double(width))), forKey: LoomLinearBar.widthKey)
-            widthAnimated = true
-        } else if animateFrom == nil, animating {
-            progressLayer.removeAnimation(forKey: LoomLinearBar.widthKey)
+        switch tracks.width.move(from: fromWidth, to: width, animated: animated, differs: LoomLinearTracks.differs) {
+        case .keep: break
+        case .drop: progressLayer.removeAnimation(forKey: LoomLinearBar.widthKey)
+        case let .run(start):
+            guard let curve else { break }
+            progressLayer.add(curve.animation(keyPath: "bounds.size.width", from: NSNumber(value: Double(start)), to: NSNumber(value: Double(width))), forKey: LoomLinearBar.widthKey)
         }
-        guard hasScrubber else { return }
-        let moving = positionAnimated && scrubber.animation(forKey: LoomLinearBar.positionKey) != nil
-        if !moving { positionAnimated = false }
+        guard picture.isShown else { return }
+        let moving = tracks.position.resume(attached: scrubber.animation(forKey: LoomLinearBar.positionKey) != nil)
         let fromOrigin = moving ? (scrubber.presentation()?.position ?? scrubber.position) : scrubber.position
         scrubber.place(scrubberFrame)
-        if let curve, animateFrom != nil, fromOrigin != scrubber.position {
-            scrubber.slide(from: fromOrigin, curve: curve, key: LoomLinearBar.positionKey)
-            positionAnimated = true
-        } else if animateFrom == nil, moving {
-            scrubber.removeAnimation(forKey: LoomLinearBar.positionKey)
+        switch tracks.position.move(from: fromOrigin, to: scrubber.position, animated: animated) {
+        case .keep: break
+        case .drop: scrubber.removeAnimation(forKey: LoomLinearBar.positionKey)
+        case let .run(start):
+            guard let curve else { break }
+            scrubber.slide(from: start, curve: curve, key: LoomLinearBar.positionKey)
         }
     }
 
     private func runAttached(at t: Double) -> Bool {
-        guard run.isRunning(at: t), widthAnimated, !hasScrubber || positionAnimated else { return false }
-        return progressLayer.animation(forKey: LoomLinearBar.widthKey) != nil && (!hasScrubber || scrubber.animation(forKey: LoomLinearBar.positionKey) != nil)
+        tracks.carry(run, at: t, hasScrubber: picture.isShown,
+                     widthAttached: progressLayer.animation(forKey: LoomLinearBar.widthKey) != nil,
+                     positionAttached: scrubber.animation(forKey: LoomLinearBar.positionKey) != nil)
     }
 
     private func applyPlayback(_ p: LoomLinearOptions.Playback, container c: CGRect) {
@@ -229,20 +206,14 @@ final class LoomLinearBar {
         case .keep:
             return
         case .finish:
-            if widthAnimated {
-                progressLayer.removeAnimation(forKey: LoomLinearBar.widthKey)
-                widthAnimated = false
-            }
-            if positionAnimated {
-                scrubber.removeAnimation(forKey: LoomLinearBar.positionKey)
-                positionAnimated = false
-            }
+            if tracks.width.stop() { progressLayer.removeAnimation(forKey: LoomLinearBar.widthKey) }
+            if tracks.position.stop() { scrubber.removeAnimation(forKey: LoomLinearBar.positionKey) }
         case let .start(p):
             play(p, on: progressLayer, "bounds.size.width", from: NSNumber(value: 0), to: NSNumber(value: Double(c.width)), key: LoomLinearBar.widthKey)
-            widthAnimated = true
-            if hasScrubber {
+            tracks.width.start()
+            if picture.isShown {
                 let y = scrubber.frame.minY
-                positionAnimated = true
+                tracks.position.start()
                 play(p, on: scrubber, "position", from: NSValue(point: CGPoint(x: c.minX - scrubber.bounds.width / 2, y: y)), to: NSValue(point: CGPoint(x: c.maxX - scrubber.bounds.width / 2, y: y)), key: LoomLinearBar.positionKey)
             }
         }

@@ -3,6 +3,45 @@ import LoomGeometry
 @testable import LoomUI
 
 final class LayerSnapshotPlanTests: XCTestCase {
+    func testSiblingsFollowFirstParentThenStableDepthAndTreeOrder() {
+        final class Layer {
+            weak var parent: Layer?
+            var children: [Layer] = []
+            let z: CGFloat
+            init(_ z: CGFloat = 0, in parent: Layer? = nil) {
+                self.z = z
+                self.parent = parent
+                parent?.children.append(self)
+            }
+        }
+        let a = Layer(), b = Layer()
+        defer { withExtendedLifetime((a, b)) {} }
+        let first = Layer(2, in: a), second = Layer(2, in: a), low = Layer(-1, in: a)
+        let other = Layer(1, in: b)
+        _ = Layer(-5, in: a)
+        let selected = [other, second, Layer(), first, other, low]
+        let result = LoomLayerSnapshotPlan.orderedSiblings(selected, parent: \.parent, children: \.children, depth: \.z)
+        XCTAssertEqual(result.map(ObjectIdentifier.init), [other, low, first, second].map(ObjectIdentifier.init))
+    }
+
+    func testOrderedLayersKeepTiesAndOnlyReadEachDepthOnce() {
+        let layers: [CGFloat] = [-3, -1, 0, 2, 2]
+        var reads = 0
+        let result = LoomLayerSnapshotPlan.ordered(layers) { z in
+            reads += 1
+            return z
+        }
+        XCTAssertEqual(result, layers)
+        XCTAssertEqual(reads, layers.count)
+        reads = 0
+        let unsorted = LoomLayerSnapshotPlan.ordered([0, 2, 4, -1]) { value in
+            reads += 1
+            return CGFloat(value)
+        }
+        XCTAssertEqual(unsorted, [-1, 0, 2, 4])
+        XCTAssertEqual(reads, 4)
+    }
+
     func testPixelMetricsRoundingAndStride() {
         XCTAssertNil(LoomLayerSnapshotPlan.pixelMetrics(size: CGSize(width: 0.5, height: 10), scale: 2, usesNativeSpace: false))
         let offscreen = LoomLayerSnapshotPlan.pixelMetrics(size: CGSize(width: 10.2, height: 5.2), scale: 2, usesNativeSpace: false)

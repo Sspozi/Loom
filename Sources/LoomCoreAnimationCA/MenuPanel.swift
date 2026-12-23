@@ -59,11 +59,8 @@ public final class LoomMenuShadowLayer: CALayer {
 public final class LoomMenuPanel: LoomPresentationSlot {
     public static let identifier = NSUserInterfaceItemIdentifier("loom.menu.panel")
 
-    public enum Backdrop: Equatable {
-        case glass
-        case blur
-        case veil
-    }
+    public typealias Backdrop = LoomMenuBackdrop
+    public typealias Shadow = LoomMenuShadow
 
     public static let cornerRadius: CGFloat = 12
     public static let appearScale: CGFloat = LoomMenuBubble.appearScale
@@ -73,21 +70,6 @@ public final class LoomMenuPanel: LoomPresentationSlot {
 
     package static var dismissDuration: Double { motion?.hide ?? fadeDuration }
     package static var dismissTiming: CAMediaTimingFunction? { motion?.hide == nil ? nil : CAMediaTimingFunction(name: .linear) }
-
-    public struct Shadow: Equatable {
-        public var radius: CGFloat
-        public var opacity: Float
-        public var drop: CGFloat
-
-        public init(radius: CGFloat, opacity: Float, drop: CGFloat = 0) {
-            self.radius = radius
-            self.opacity = opacity
-            self.drop = drop
-        }
-
-        public static let menu = Shadow(radius: 8, opacity: 0.2)
-        public static let glassMenu = Shadow(radius: 8, opacity: 0.32, drop: 3)
-    }
 
     public static var supportsGlass: Bool {
         glassClass != nil
@@ -104,8 +86,8 @@ public final class LoomMenuPanel: LoomPresentationSlot {
     }
 
     public let content: NSView
-    public let backdrop: Backdrop
     public let radius: CGFloat
+    private let look: LoomMenuPanelLook
     private let effect: NSView?
     private let glassClip: NSView?
     private let fill = LoomLayerSlot(interactive: true).view
@@ -115,6 +97,7 @@ public final class LoomMenuPanel: LoomPresentationSlot {
     private let hairlineLayer = CALayer()
     private let hasRim: Bool
 
+    public var backdrop: Backdrop { look.backdrop }
     public var materialView: NSView? { effect }
 
     public var clipsContentHitsToReveal = false
@@ -136,16 +119,11 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         self.radius = cornerRadius
         self.hasRim = rim
         self.shadowLayer = shadow.map { LoomMenuShadowLayer(radius: $0.radius, opacity: $0.opacity, drop: $0.drop) }
-        var backdrop = backdrop
-        var glass: NSView?
-        if backdrop == .glass {
-            glass = LoomMenuPanel.makeGlass(cornerRadius: cornerRadius)
-            if glass == nil { backdrop = .blur }
-            if let glassTint { glass?.setValue(glassTint.native, forKey: "tintColor") }
-        }
-        self.backdrop = backdrop
+        let glass = backdrop == .glass ? LoomMenuPanel.makeGlass(cornerRadius: cornerRadius) : nil
+        if let glassTint { glass?.setValue(glassTint.native, forKey: "tintColor") }
+        look = LoomMenuPanelLook(backdrop, hasGlass: glass != nil, dark: dark, scale: scale, glassHostsContent: glassHostsContent, rasterizesVeil: rasterizesVeil)
         let appearance = NSAppearance.loom(dark: dark)
-        switch backdrop {
+        switch look.backdrop {
         case .glass:
             effect = glass
         case .blur:
@@ -160,8 +138,8 @@ public final class LoomMenuPanel: LoomPresentationSlot {
             effect = nil
         }
         effect?.appearance = appearance
-        glassClip = backdrop == .glass ? LoomLayerSlot(interactive: true).view : nil
-        contentHost = backdrop == .glass && glassHostsContent ? LoomLayerSlot(interactive: true).view : nil
+        glassClip = look.backdrop == .glass ? LoomLayerSlot(interactive: true).view : nil
+        contentHost = look.hostsContentInGlass ? LoomLayerSlot(interactive: true).view : nil
         super.init(frame: .zero)
         route = { [weak self] hit, point in
             guard let self else { return hit }
@@ -209,11 +187,9 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         guard let layer else { return }
         if let shadowLayer { layer.insertSublayer(shadowLayer, at: 0) }
         if rim {
-            rimLayer.borderWidth = 1
-            hairlineLayer.borderWidth = 0.5
-            rimLayer.borderColor = CGColor(gray: 1, alpha: dark ? 0.1 : 0.5)
-            hairlineLayer.borderColor = CGColor(gray: 0, alpha: dark ? 0.85 : 0.2)
-            for sub in [rimLayer, hairlineLayer] {
+            for (sub, edge) in [(rimLayer, look.rim), (hairlineLayer, look.hairline)] {
+                sub.borderWidth = edge.width
+                sub.borderColor = CGColor(gray: edge.gray, alpha: edge.alpha)
                 sub.cornerRadius = cornerRadius
                 if #available(macOS 10.15, *) { sub.cornerCurve = .continuous }
                 sub.zPosition = 1
@@ -221,8 +197,8 @@ public final class LoomMenuPanel: LoomPresentationSlot {
             }
         }
         layer.isOpaque = false
-        layer.shouldRasterize = backdrop == .veil && rasterizesVeil
-        if backdrop != .glass { layer.rasterizationScale = scale }
+        layer.shouldRasterize = look.rasterizes
+        if let scale = look.rasterizationScale { layer.rasterizationScale = scale }
         for sub in [layer, effect is NSVisualEffectView ? effect?.layer : nil, fill.layer, content.layer] {
             sub?.cornerRadius = cornerRadius
             if #available(macOS 10.15, *) { sub?.cornerCurve = .continuous }
@@ -230,7 +206,7 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         layer.masksToBounds = false
         if #available(macOS 14.0, *) { view.clipsToBounds = false }
         if effect is NSVisualEffectView { effect?.layer?.masksToBounds = true }
-        if backdrop != .glass || contentHost == nil {
+        if look.clipsParts {
             for sub in [fill.layer, content.layer, rimLayer, hairlineLayer] { sub?.masksToBounds = true }
         }
         layer.backgroundColor = CGColor(gray: 0, alpha: 0.001)
@@ -254,7 +230,7 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         if hasRim {
             rimLayer.frame = shape
             hairlineLayer.frame = layout.hairline
-            hairlineLayer.cornerRadius = radius + 0.5
+            hairlineLayer.cornerRadius = radius + look.hairline.outset
         }
         CATransaction.commit()
     }
@@ -272,51 +248,21 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         guard let selfLayer = layer else { return }
         let duration = LoomMenuBubble.duration
         let restingRadius = selfLayer.cornerRadius
-        let bubble = LoomMenuBubble(fromScale: fromScale, restingRadius: restingRadius, size: frame.size)
-        let count = bubble.frames.count
-        let morphsCorner = bubble.morphsCorner && backdrop != .glass
-        var innerLayers: [CALayer] = []
-        if effect is NSVisualEffectView, let l = effect?.layer { innerLayers.append(l) }
-        if let l = fill.layer { innerLayers.append(l) }
-        if let l = content.layer { innerLayers.append(l) }
-        innerLayers.append(rimLayer)
-        innerLayers.append(hairlineLayer)
+        let pivot = LoomMenuPlacement.appearanceOrigin(anchor: anchor, bounds: bounds, anchorPoint: selfLayer.anchorPoint, flipped: view.superview?.isFlipped ?? selfLayer.isGeometryFlipped)
+        let growth = LoomMenuGrowth(LoomMenuBubble(fromScale: fromScale, restingRadius: restingRadius, size: frame.size), about: pivot, look: look)
+        let keyTimes = growth.fractions.map { NSNumber(value: $0) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        var keyTimes: [NSNumber] = []
-        var transforms: [Any] = []
-        var opacities: [Any] = []
-        var radii: [Any] = []
-        keyTimes.reserveCapacity(count)
-        transforms.reserveCapacity(count)
-        opacities.reserveCapacity(count)
-        radii.reserveCapacity(count)
-        let local = LoomMenuPlacement.appearanceOrigin(anchor: anchor, bounds: bounds, anchorPoint: selfLayer.anchorPoint, flipped: view.superview?.isFlipped ?? selfLayer.isGeometryFlipped)
-        for frame in bubble.frames {
-            var transform = CATransform3DIdentity
-            transform = CATransform3DTranslate(transform, local.x, local.y, 0)
-            transform = CATransform3DScale(transform, frame.scale, frame.scale, 1)
-            transform = CATransform3DTranslate(transform, -local.x, -local.y, 0)
-            keyTimes.append(NSNumber(value: frame.fraction))
-            transforms.append(NSValue(caTransform3D: transform))
-            opacities.append(NSNumber(value: Double(frame.opacity)))
-            radii.append(NSNumber(value: Double(frame.radius)))
+        selfLayer.add(LoomMenuPanel.keyframe("transform", growth.transforms.map { NSValue(caTransform3D: CATransform3D($0)) }, keyTimes, duration), forKey: "bubbleScale")
+        selfLayer.add(LoomMenuPanel.keyframe("opacity", growth.opacities.map { NSNumber(value: $0) }, keyTimes, duration), forKey: "bubbleAlpha")
+        guard let radii = growth.radii(), let hairlineRadii = growth.radii(of: look.hairline) else { return }
+        let animation = LoomMenuPanel.keyframe("cornerRadius", radii.map { NSNumber(value: $0) }, keyTimes, duration)
+        for layer in [effect is NSVisualEffectView ? effect?.layer : nil, fill.layer, content.layer, rimLayer, selfLayer].compactMap({ $0 }) {
+            layer.cornerRadius = restingRadius
+            layer.add(animation, forKey: "bubbleCorner")
         }
-        selfLayer.add(LoomMenuPanel.keyframe("transform", transforms, keyTimes, duration), forKey: "bubbleScale")
-        selfLayer.add(LoomMenuPanel.keyframe("opacity", opacities, keyTimes, duration), forKey: "bubbleAlpha")
-        if morphsCorner {
-            let animation = LoomMenuPanel.keyframe("cornerRadius", radii, keyTimes, duration)
-            let hairline = LoomMenuPanel.keyframe("cornerRadius", radii.map { NSNumber(value: (($0 as? NSNumber)?.doubleValue ?? 0) + 0.5) }, keyTimes, duration)
-            for l in innerLayers + [selfLayer] {
-                if l === hairlineLayer {
-                    l.add(hairline, forKey: "bubbleCorner")
-                } else {
-                    l.cornerRadius = restingRadius
-                    l.add(animation, forKey: "bubbleCorner")
-                }
-            }
-        }
+        hairlineLayer.add(LoomMenuPanel.keyframe("cornerRadius", hairlineRadii.map { NSNumber(value: $0) }, keyTimes, duration), forKey: "bubbleCorner")
     }
 
     public func animateUnfold(anchor: NSPoint, duration: Double) {
@@ -444,7 +390,7 @@ extension LoomMenuSurface {
     package convenience init(content: NSView, style: (backdrop: LoomMenuPanel.Backdrop, dark: Bool, fill: CGColor, radius: CGFloat, rim: Bool), size: CGSize, scale: CGFloat) {
         content.setAccessibilityRole(.menu)
         let panel = LoomMenuPanel(content: content, backdrop: style.backdrop, dark: style.dark, fill: style.fill, scale: scale, cornerRadius: style.radius, rim: style.rim,
-                                  shadow: style.backdrop == .glass && LoomMenuPanel.supportsGlass ? .glassMenu : .menu)
+                                  shadow: .under(style.backdrop, supportsGlass: LoomMenuPanel.supportsGlass))
         self.init(panel: panel)
         frame = CGRect(origin: .zero, size: LoomMenuPlacement.surfaceSize(content: size))
         panel.view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: panel.view, userInfo: nil))
@@ -478,16 +424,10 @@ extension LoomMenuSurface {
         spring.damping = 88
         spring.duration = spring.settlingDuration
         spring.timingFunction = CAMediaTimingFunction(name: .linear)
-        spring.speed = Float(spring.duration / 0.28)
-        let rawAnchor = LoomMenuPlacement.topPanelAnchor(menu: menu, frame: frame, cursor: cursor)
-        let anchor = LoomMenuPlacement.appearanceOrigin(anchor: rawAnchor, bounds: container.bounds, anchorPoint: layer.anchorPoint, flipped: container.superview?.isFlipped ?? false)
-        func scaled(_ scale: CGFloat) -> NSValue {
-            var t = CATransform3DTranslate(CATransform3DIdentity, anchor.x, anchor.y, 0)
-            t = CATransform3DScale(t, scale, scale, 1)
-            return NSValue(caTransform3D: CATransform3DTranslate(t, -anchor.x, -anchor.y, 0))
-        }
-        spring.fromValue = scaled(0.2)
-        spring.toValue = scaled(1)
+        spring.speed = Float(spring.duration / LoomTopPanelGrowth.seconds)
+        let growth = LoomTopPanelGrowth(menu: menu, frame: frame, cursor: cursor, bounds: container.bounds, anchorPoint: layer.anchorPoint, flipped: container.superview?.isFlipped ?? false)
+        spring.fromValue = NSValue(caTransform3D: CATransform3D(growth.from))
+        spring.toValue = NSValue(caTransform3D: CATransform3D(growth.to))
         spring.isRemovedOnCompletion = true
         spring.fillMode = .forwards
         layer.add(spring, forKey: "transform")

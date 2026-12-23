@@ -314,7 +314,17 @@ class Files(unittest.TestCase):
             for name in ("a.one.loom", "a.two.loom", "a.two.test.loom"):
                 (folder / name).touch()
             found = arena.Suite(root).screens({"screens": ["a.one@full state", "a.two", "a.gone"]})
-            self.assertEqual(found, [f"{folder}/a.one.loom@full state", f"{folder}/a.two.loom"])
+            self.assertEqual(found, [f"{folder / 'a.one.loom'}@full state", str(folder / "a.two.loom")])
+
+    def test_screens_skip_the_loom_package(self):
+        with tempfile.TemporaryDirectory() as root:
+            packages = pathlib.Path(root).resolve() / "packages"
+            for package in ("Loom", "LoomChat"):
+                folder = packages / package / "Sources/Shared/Loom"
+                folder.mkdir(parents=True)
+                (folder / f"{package}.loom").touch()
+            found = arena.Suite(root).screens({"screens": ["Loom", "LoomChat"]})
+            self.assertEqual(found, [str(packages / "LoomChat/Sources/Shared/Loom/LoomChat.loom")])
 
     def test_every_recorded_bench_exists(self):
         if (HOME / "records.json").exists():

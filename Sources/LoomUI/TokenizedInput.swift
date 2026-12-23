@@ -134,10 +134,9 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         let image: CGImage?
         let size: NSSize
         let fittingWidth: CGFloat?
-        let scale: CGFloat
     }
 
-    private var titleCache: [String: TitleRaster] = [:]
+    private var titles = LoomTokenTitles<TitleRaster>()
     private var selectedIndex: Int? {
         didSet { if selectedIndex != oldValue { paintTokens() } }
     }
@@ -200,7 +199,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     var scale: CGFloat { window?.loomRasterScale ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
     public func backingPropertiesChanged() {
-        titleCache.removeAll()
+        titles.removeAll()
         applyStyle()
     }
 
@@ -213,7 +212,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     private var inputFrame = NSRect.zero
-    private var selectsForward = false
+    private var caret = LoomTokenCaret()
 
     private func placeInput() {
         let local = inputFrame.offsetBy(dx: 0, dy: -scrollY)
@@ -241,13 +240,12 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     private func revealCaret() {
         guard let manager = input.layoutManager, let container = input.textContainer, let text = input.textStorage else { return }
         let width = input.frame.width, padding = container.lineFragmentPadding
-        let length = max(width, ceil(text.size().width) + 2 * padding)
+        let length = LoomTokenCaret.lineWidth(text: text.size().width, visible: width, padding: padding)
         if container.size.width != length { container.size.width = length }
-        let selection = input.selectedRange()
-        let caret = input.window?.firstResponder !== input ? 0 : selectsForward ? NSMaxRange(selection) : selection.location
-        let character = manager.glyphRange(forCharacterRange: NSRange(location: max(0, caret - 1), length: min(1, text.length)), actualCharacterRange: nil)
-        let edge = manager.boundingRect(forGlyphRange: character, in: container).insetBy(dx: -padding, dy: 0)
-        let offset = min(max(0, min(edge.minX, max(-input.textContainerInset.width, edge.maxX - width))), length - width)
+        let character = caret.character(in: input.selectedRange(), focused: input.window?.firstResponder === input, length: text.length)
+        let glyphs = manager.glyphRange(forCharacterRange: character, actualCharacterRange: nil)
+        let offset = LoomTokenCaret.offset(showing: manager.boundingRect(forGlyphRange: glyphs, in: container), padding: padding,
+                                           from: -input.textContainerInset.width, visible: width, line: length)
         if input.textContainerInset.width != -offset { input.textContainerInset.width = -offset }
     }
 
@@ -278,7 +276,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     private func applyStyle() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        titleCache.removeAll()
+        titles.removeAll()
         layer.backgroundColor = isBare ? nil : style.background
         layer.cornerRadius = isBare ? 0 : 10
         container.backgroundColor = isBare ? nil : style.grayBackground
@@ -337,7 +335,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         let full = padded(NSRect(origin: .zero, size: size)).size
         let pw = Int((full.width * scale).rounded()), ph = Int((full.height * scale).rounded())
         guard pw > 0, ph > 0, let ctx = LoomRasterSpace.context(width: pw, height: ph) else {
-            return TitleRaster(image: nil, size: size, fittingWidth: nil, scale: scale)
+            return TitleRaster(image: nil, size: size, fittingWidth: nil)
         }
         ctx.scaleBy(x: scale, y: scale)
         ctx.setAllowsAntialiasing(true)
@@ -351,7 +349,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         CTLineDraw(line, ctx)
         let image = ctx.makeImage()
         let fittingWidth = image != nil && fullWidth <= maxWidth ? fullWidth : nil
-        return TitleRaster(image: image, size: size, fittingWidth: fittingWidth, scale: scale)
+        return TitleRaster(image: image, size: size, fittingWidth: fittingWidth)
     }
 
     private var maxTokenWidth: CGFloat { bounds.width - 10 - LoomTokenFlow.tokenChrome }
@@ -360,11 +358,11 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         let key = t.token.title
         let scale = self.scale
         let image: TitleRaster
-        if let cached = titleCache[key], cached.scale == scale {
-            image = cached
+        if let drawn = titles.raster(of: key, scale: scale) {
+            image = drawn
         } else {
             image = LoomTokenizedView.lineImage(key, font: style.font, color: style.underSelectColor, maxWidth: maxTokenWidth, scale: scale)
-            titleCache[key] = image
+            titles.store(image, of: key, fittingWidth: image.fittingWidth, scale: scale)
         }
         let placed = LoomTokenFlow.token(title: image.size, clear: clearSize)
         t.bounds = CGRect(origin: .zero, size: placed.size)
@@ -378,15 +376,15 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     private func tokenColor(_ t: TokenLayer) -> CGColor {
-        if t.isSelected {
-            if t.isFailed {
-                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-                (style.redColor.native.usingColorSpace(.sRGB) ?? style.redColor.native).getRed(&r, green: &g, blue: &b, alpha: &a)
-                return NSColor(red: min(r + 0.1, 1), green: min(g + 0.1, 1), blue: min(b + 0.1, 1), alpha: a).cgColor
-            }
-            return style.accentSelectColor
+        switch LoomTokenInk(selected: t.isSelected, failed: t.isFailed) {
+        case .accent: return style.accentColor
+        case .accentSelected: return style.accentSelectColor
+        case .failed: return style.redColor
+        case .failedSelected:
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            (style.redColor.native.usingColorSpace(.sRGB) ?? style.redColor.native).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return NSColor(red: LoomTokenInk.lighter(r), green: LoomTokenInk.lighter(g), blue: LoomTokenInk.lighter(b), alpha: a).cgColor
         }
-        return t.isFailed ? style.redColor : style.accentColor
     }
 
     private func paintTokens() {
@@ -431,19 +429,15 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     }
 
     public func removeTokens(_ ids: [Int64], animated: Bool) {
-        let selected = selectedIndex.map { tokens[$0] }
-        let set = Set(ids)
-        guard tokens.contains(where: { set.contains($0.id) }) else { return }
-        let mayShareTitles = titleCache.count < tokens.count
-        tokens.removeAll { set.contains($0.id) }
-        let retainedTitles = mayShareTitles ? Set(tokens.lazy.map(\.title)) : []
+        guard let removal = LoomTokenRemoval(of: ids, from: tokens, selected: selectedIndex, sharesTitles: titles.count < tokens.count) else { return }
+        tokens = removal.tokens
+        removal.unusedTitles.forEach { titles.forget($0) }
         tokenLayers.removeAll { layer in
-            guard set.contains(layer.token.id) else { return false }
-            if !retainedTitles.contains(layer.token.title) { titleCache[layer.token.title] = nil }
+            guard removal.removed.contains(layer.token.id) else { return false }
             fadeOut(layer, animated: animated)
             return true
         }
-        selectedIndex = selected.flatMap { tokens.firstIndex(of: $0) }
+        selectedIndex = removal.selected
         layoutContainer(animated: animated)
         onTokens?(tokens)
     }
@@ -455,16 +449,16 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         let change = LoomTokenChange(from: tokens, to: list)
         if !change.added.isEmpty { appendLayers(change.added) }
         if change.rearranged {
-            let selected = selectedIndex.map { tokenLayers[$0] }
-            let layers = Dictionary(uniqueKeysWithValues: tokenLayers.map { ($0.token.id, $0) })
-            tokenLayers = list.compactMap { layers[$0.id] }
-            for (layer, token) in zip(tokenLayers, list) where layer.token.title != token.title {
-                titleCache[layer.token.title] = nil
-                layer.token = token
+            let arrangement = LoomTokenArrangement(from: tokens, to: list, selected: selectedIndex)
+            tokenLayers = arrangement.order.map { tokenLayers[$0] }
+            for index in arrangement.renamed {
+                let layer = tokenLayers[index]
+                titles.forget(layer.token.title)
+                layer.token = list[index]
                 renderToken(layer)
             }
             tokens = list
-            selectedIndex = selected.flatMap { tokenLayers.firstIndex(of: $0) }
+            selectedIndex = arrangement.selected
         }
         if !change.added.isEmpty {
             didAddTokens(animated: animated, scrollLimit: previousScrollLimit)
@@ -562,7 +556,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         return min(LoomTokenFlow.layout(widths: widths, width: width, heightOnly: true).contentHeight, LoomTokenFlow.maximumHeight)
     }
 
-    private var appliedHeight: CGFloat?
+    private var appliedHeight = LoomTokenHeight()
 
     private func layoutContainer(animated: Bool) {
         CATransaction.begin()
@@ -591,13 +585,10 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         fade(placeholder, to: tokens.isEmpty ? 1 : 0, animated: animated)
         scrolling.content = laid.contentHeight
         resize(container, to: NSSize(width: mainw, height: contentHeight), animated: animated)
-        let height = min(contentHeight, LoomTokenFlow.maximumHeight)
         CATransaction.commit()
-        if height != appliedHeight {
-            let first = appliedHeight == nil
-            appliedHeight = height
-            resizeSelf(height: height, animated: animated && !first)
-            if !first || height != frame.height { onHeight?(height, animated) }
+        if let (height, isFirst) = appliedHeight.apply(contentHeight) {
+            resizeSelf(height: height, animated: animated && !isFirst)
+            if !isFirst || height != frame.height { onHeight?(height, animated) }
         }
         scroll(to: bounds.minY)
         if !toolTipTags.isEmpty || tokenLayers.contains(where: { $0.toolTip != nil }) { updateToolTips() }
@@ -645,19 +636,12 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         layer.bounds = bounds
         CATransaction.commit()
         if widthChanged {
-            let previous = titleCache
-            titleCache.removeAll()
+            let previous = titles
+            titles.removeAll()
             let width = maxTokenWidth
             let scale = self.scale
-            for layer in tokenLayers {
-                let title = layer.token.title
-                if titleCache[title] == nil, let index = previous.index(forKey: title), let minimum = previous[index].value.fittingWidth,
-                   minimum <= width, previous[index].value.scale == scale, layer.title.contentsScale == scale,
-                   previous[index].key.utf8.elementsEqual(title.utf8) {
-                    titleCache[title] = previous[index].value
-                } else {
-                    renderToken(layer)
-                }
+            for layer in tokenLayers where !titles.keep(layer.token.title, from: previous, width: width, scale: scale, drawnAt: layer.title.contentsScale) {
+                renderToken(layer)
             }
             layoutContainer(animated: false)
         }
@@ -753,7 +737,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
     public func textViewDidChangeSelection(_ notification: Notification) {
         if input.hasMarkedText() { showPlaceholder() }
         let previous = notification.userInfo?["NSOldSelectedCharacterRange"] as? NSRange
-        selectsForward = previous?.location == input.selectedRange().location
+        caret.moved(from: previous, to: input.selectedRange())
         revealCaret()
     }
 

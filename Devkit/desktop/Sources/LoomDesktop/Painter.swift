@@ -1095,8 +1095,10 @@ final class Painter {
             let round = abs(rect.width - rect.height) < 1 && radii.isZero ? Radii(Double(rect.width) / 2) : radii
             c.fill(rect, round, nil, gradient: gradient)
             guard !initials.isEmpty else { return }
-            let block = type.line(initials, Face(family: Palette.rounded, size: (Double(rect.height) * 0.42).rounded(), weight: 600), Ink(1, 1, 1))
-            c.text(block, x: Double(rect.minX), y: Double(rect.midY) - Double(block.size.height) / 2, width: Double(rect.width), align: .center)
+            let face = Face(family: Palette.rounded, size: (Double(rect.height) * 0.42).rounded(), weight: 600)
+            let block = type.line(initials, face, Ink(1, 1, 1))
+            let top = Double(rect.midY) + face.size * Self.capHeight / 2 - (block.baselines.first ?? 0)
+            c.text(block, x: Double(rect.minX), y: top, width: Double(rect.width), align: .center)
         }
     }
 

@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomBenchSupport
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
@@ -31,9 +31,7 @@ extension LoomEditorView {
         case .profile: return profileView.string
         case .bytecode: return disassemblyText() ?? ""
         case .diagnostics:
-            return diagnostics.isEmpty ? "No compiler diagnostics" : diagnostics.enumerated().map { index, failure in
-                "\(index + 1). \(failure)\(quickFix(for: failure) == nil ? "" : "\n   Quick fix available")"
-            }.joined(separator: "\n\n")
+            return DemoToolReport.diagnostics(diagnostics.map { (String(describing: $0), quickFix(for: $0) != nil) })
         case nil: return ""
         default: return toolPane.text
         }
@@ -101,8 +99,7 @@ extension LoomEditorView {
             pane.addButton("Load golden…") { [weak self] in self?.openGolden() }
             pane.addButton("Compare") { [weak self] in self?.compareDemoSnapshot() }
             pane.addButton("Save PNG…") { [weak self] in
-                guard let self, let snapshot = self.snapshot,
-                      let png = NSBitmapImageRep(cgImage: snapshot).representation(using: .png, properties: [:]) else { return }
+                guard let self, let png = self.demoSnapshotPNG else { return }
                 self.export(png, name: "preview.png")
             }
         case .replay:
@@ -116,7 +113,7 @@ extension LoomEditorView {
         case .agent:
             let menu = pane.addMenu(LoomAgentTools.specs.map(\.name), description: "Agent tool") { [weak self] index in
                 guard let self, LoomAgentTools.specs.indices.contains(index) else { return }
-                self.toolPane.text = Self.agentHelp(LoomAgentTools.specs[index])
+                self.toolPane.text = LoomAgentTools.specs[index].consoleHelp
             }
             let arguments = pane.addField("JSON arguments", value: "{}")
             pane.addButton("Use source") { [weak self, weak arguments] in
@@ -127,7 +124,7 @@ extension LoomEditorView {
                 guard let self, let name = menu?.titleOfSelectedItem, let arguments = arguments?.stringValue else { return }
                 self.runDemoAgent(name, arguments: arguments)
             }
-            pane.text = Self.agentHelp(LoomAgentTools.specs[0])
+            pane.text = LoomAgentTools.specs[0].consoleHelp
         default:
             break
         }
@@ -148,106 +145,36 @@ extension LoomEditorView {
         switch tool {
         case .properties:
             if let view, let selected = tree.selected, selected.parent != nil || selected === view.runtime.root {
-                let frame = view.absoluteFrame(selected)
-                let style = selected.style
-                let redactor = view.runtime.redactor()
-                let layout = String(format: "%.1f, %.1f · %.1f × %.1f", frame.minX, frame.minY, frame.width, frame.height)
-                let text = style.secure ? LoomRuntime.redacted : redactor.text(style.text)
-                content = [
-                    tree.label(selected) + "  ·  node #\(selected.node)",
-                    "frame         " + layout,
-                    "text          " + String(text.prefix(300)),
-                    "visibility    " + (style.hidden ? "hidden" : selected.rendered ? "rendered" : "culled"),
-                    "opacity       \(style.opacity)    disabled \(style.disabled)",
-                    "layers        \(EditorTree.layerCount(selected))",
-                    "AX label      " + redactor.text(style.accessibilityLabel),
-                ].joined(separator: "\n")
+                content = DemoToolReport.properties(selected, frame: view.absoluteFrame(selected), layers: EditorTree.layerCount(selected), redactor: view.runtime.redactor())
             } else {
                 content = "No element selected — toggle Inspect or ⌥-click any element in the preview."
             }
         case .presentation:
-            let scale = rasterScale.map { "\(Int($0))×" } ?? "display"
-            content = "Locale  \(context.locale?.identifier ?? "system")   ·   Direction  \(rtl ? "RTL" : "LTR")   ·   Raster  \(scale)\n"
-                + "Localization keys  \(localizationOverlay ? "on" : "off")   ·   Bounds  \(boundsOverlay ? "on" : "off")   ·   Performance  \(performanceOverlay ? "on" : "off")"
+            content = DemoToolReport.presentation(locale: context.locale?.identifier, isRTL: rtl, scale: rasterScale,
+                                                  keys: localizationOverlay, bounds: boundsOverlay, performance: performanceOverlay)
         case .accessibility:
             content = view.map(Self.accessibilityTree) ?? "Preview is compiling"
         case .store:
-            if let store = config.demoTools?.store {
-                let entries = store.read()
-                content = entries.isEmpty ? "No stored keys" : entries.keys.sorted().prefix(200).map { "\($0)  =  \(entries[$0]!.literalPrefix(280))" }.joined(separator: "\n")
-            } else {
-                content = "This host has no Demo store"
-            }
+            content = config.demoTools?.store.map { DemoToolReport.store($0.read()) } ?? "This host has no Demo store"
         case .sources:
             guard let view else { return }
-            let sources = view.runtime.developerSources()
-            content = sources.isEmpty ? "No source subscriptions in this document" : sources.map { source in
-                let signature = config.context.libraries.function(source.name)?.signature ?? source.name
-                let limit = sourceLimit(source.name, arguments: source.arguments)
-                let args = source.arguments.map { $0.literalPrefix(90) }.joined(separator: ", ")
-                let value = source.value.literalPrefix(400)
-                return "\(signature) → \(source.slot)  [\(source.connected ? "connected" : "inactive")]\n  \(limit)\n  args (\(args)) · last \(value)"
-            }.joined(separator: "\n\n")
+            content = DemoToolReport.sources(view.runtime.developerSources(), signature: { config.context.libraries.function($0)?.signature },
+                                             limit: { config.demoTools?.sourceLimits?($0) })
         case .tasks:
             guard let runtime = view?.runtime else { return }
-            let awaits = runtime.developerAwaits
-            let timers = runtime.developerTimers
-            var rows = ["\(timers.count) scheduled timers · \(awaits.count) pending awaits"]
-            for timer in timers {
-                let kind = timer.kind.map { String(describing: $0) } ?? "scheduled"
-                rows.append("timer  \(kind)  \(timer.key ?? "")  \(timer.id)")
-            }
-            for task in awaits {
-                let policy = task.exclusive ? "exclusive" : "shared"
-                let timeout = task.timed ? "with timeout" : ""
-                rows.append("await #\(task.id)  \(policy)  \(timeout)")
-            }
-            content = rows.joined(separator: "\n")
+            content = DemoToolReport.tasks(timers: runtime.developerTimers, awaits: runtime.developerAwaits)
         case .snapshots:
             content = snapshotStatus.isEmpty ? "No snapshot captured" : snapshotStatus
         case .replay:
-            content = (replay.recording ? "Recording  ·  " : "") + "\(replay.steps.count) steps\n" + replay.steps.map(\.code).joined(separator: "\n")
+            content = DemoToolReport.replay(replay.steps, recording: replay.recording)
         default:
             return
         }
         toolPane.text = content
     }
 
-    private func sourceLimit(_ name: String, arguments: [Value]) -> String {
-        if let advertised = config.demoTools?.sourceLimits?(name) { return advertised }
-        if name == "time.tick" || name == "time.now" {
-            let interval = arguments.first?.asDouble ?? 1000
-            return String(format: "Effective interval %.0f ms · 33 ms floor", max(33, interval))
-        }
-        if name == "time.frame" { return "Maximum \(arguments.first?.text ?? "display") fps (0 uses display rate)" }
-        return "Rate limit is defined by the host"
-    }
-
-    private static func accessibilityTree(_ preview: LoomView) -> String {
-        var rows: [String] = []
-        let redactor = preview.runtime.redactor()
-        var seen = Set<ObjectIdentifier>()
-        func visit(_ nodes: [Any], depth: Int) {
-            guard depth < 12 else { return }
-            for case let element as DemoAccessibilityNode in nodes {
-                guard rows.count < 250 else { return }
-                guard seen.insert(ObjectIdentifier(element)).inserted else { continue }
-                let role = element.accessibilityRole()?.rawValue ?? "AXUnknown"
-                let label = redactor.text(element.accessibilityLabel() ?? "")
-                let value = element.accessibilityValue().map { redactor.text(String(describing: $0)) } ?? ""
-                let frame = element.accessibilityFrame()
-                let help = redactor.text(element.accessibilityHelp() ?? "")
-                let description = String(format: "%.0f,%.0f %.0f×%.0f", frame.minX, frame.minY, frame.width, frame.height)
-                rows.append(String(repeating: "  ", count: depth) + "\(role)  \(label)  \(value)  [\(description)]" + (help.isEmpty ? "" : "  " + help))
-                visit(element.accessibilityChildren() ?? [], depth: depth + 1)
-            }
-        }
-        visit(preview.accessibilityChildren() ?? [], depth: 0)
-        return rows.isEmpty ? "No accessible elements" : rows.joined(separator: "\n")
-    }
-
     public func setDemoRasterScale(_ scale: CGFloat?) {
-        rasterScale = scale.flatMap { $0.isFinite ? min(3, max(1, $0)) : nil }
+        rasterScale = DemoToolReport.rasterScale(scale)
         preview?.setDeveloperRasterScale(rasterScale)
         refreshDemoTool()
         syncChromeBars()
@@ -314,7 +241,7 @@ extension LoomEditorView {
         guard performanceOverlay, browserActive, let preview else { return }
         stopPerformanceClock = preview.loomFrames(maxFps: 0) { [weak self] elapsed in
             guard let self, elapsed > 0 else { return }
-            let now = CACurrentMediaTime()
+            let now = ProcessInfo.processInfo.systemUptime
             guard now - self.lastPerformanceRefresh >= 0.25 else { return }
             self.lastPerformanceRefresh = now
             self.displayFrameMs = elapsed * 1000
@@ -332,10 +259,8 @@ extension LoomEditorView {
     func refreshPerformanceOverlay() {
         performanceLabel.isHidden = !performanceOverlay
         guard performanceOverlay, let metrics = preview?.metrics else { return }
-        let instructions = sampledInstructions.map { String(format: "%.2f M", Double($0) / 1_000_000) } ?? "—"
-        let frame = displayFrameMs.map { String(format: "%.1f ms frame · ", $0) } ?? ""
-        performanceLabel.stringValue = String(format: " %@%.2f ms update · %@ insn/sample · %d layers ",
-            frame, metrics.lastFlush + metrics.lastLayout + metrics.lastRender, instructions, metrics.liveLayers)
+        performanceLabel.stringValue = DemoToolReport.performance(frameMs: displayFrameMs, updateMs: metrics.lastFlush + metrics.lastLayout + metrics.lastRender,
+                                                                  instructions: sampledInstructions, layers: metrics.liveLayers)
         canvas.needsLayout = true
     }
 
@@ -384,104 +309,7 @@ extension LoomEditorView {
     }
 
     func quickFix(for failure: LoomCompilation.Failure, in text: NSString, location findLocation: @autoclosure () -> Int) -> (NSRange, String)? {
-        let replacement: (String, String)
-        if failure.message.hasPrefix("padding after a fixed .frame") {
-            replacement = ("padding", "margin")
-        } else if failure.message.hasPrefix("unknown view ") || failure.message.hasPrefix("unknown modifier .") {
-            let isView = failure.message.hasPrefix("unknown view ")
-            let typed = String(failure.message.dropFirst(isView ? "unknown view ".count : "unknown modifier .".count))
-            let choices = isView ? LoomSyntax.views : LoomSyntax.modifiers + Array(PropKey.aliases.keys) + ["margin"]
-            let matches = Set(choices.filter { Self.oneCharacterEdit(typed, $0) })
-            guard matches.count == 1, let match = matches.first else { return nil }
-            replacement = (typed, match)
-        } else {
-            return nil
-        }
-        let location = findLocation()
-        let offset = location < text.length && text.character(at: location) == 46 ? location + 1 : location
-        let range = NSRange(location: offset, length: replacement.0.utf16.count)
-        guard NSMaxRange(range) <= text.length, text.substring(with: range) == replacement.0 else { return nil }
-        return (range, replacement.1)
-    }
-
-    private static func oneCharacterEdit(_ lhs: String, _ rhs: String) -> Bool {
-        let a = Array(lhs), b = Array(rhs)
-        if a.count == b.count { return zip(a, b).filter { $0 != $1 }.count == 1 }
-        guard abs(a.count - b.count) == 1 else { return false }
-        let longer = a.count > b.count ? a : b
-        let shorter = a.count > b.count ? b : a
-        let mismatch = zip(longer, shorter).prefix { $0 == $1 }.count
-        return longer.dropFirst(mismatch + 1).elementsEqual(shorter.dropFirst(mismatch))
-    }
-
-    public func captureDemoSnapshot() {
-        if let view = preview {
-            let scale = rasterScale ?? window?.backingScaleFactor ?? 2
-            snapshot = view.snapshotImage(scale: scale, drawsNativeControls: true)
-        }
-        snapshotStatus = snapshot.map { "Captured \($0.width)×\($0.height) pixels" } ?? "Snapshot failed"
-        refreshDemoTool()
-    }
-
-    public func setDemoGolden() {
-        guard let snapshot else { return }
-        goldenLoad?.cancel()
-        goldenLoad = nil
-        golden = snapshot
-        snapshotStatus = "Current capture is the golden"
-        refreshDemoTool()
-    }
-
-    public func compareDemoSnapshot() {
-        if let snapshot, let golden {
-            do { snapshotStatus = try DemoArtifacts.compare(snapshot, golden: golden).text }
-            catch { snapshotStatus = String(describing: error) }
-        } else {
-            snapshotStatus = "Capture a preview and choose a golden first"
-        }
-        refreshDemoTool()
-    }
-
-    func export(_ data: Data, name: String) {
-        guard let window else { return }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            do { try data.write(to: url, options: .atomic) }
-            catch { self?.toolPane.text = String(describing: error) }
-        }
-    }
-
-    private func openGolden() {
-        guard let window else { return }
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        if #available(macOS 11.0, *) {
-            panel.allowedContentTypes = [.png]
-        } else {
-            panel.allowedFileTypes = ["png"]
-        }
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .OK, let url = panel.url else { return }
-            self.goldenLoad?.cancel()
-            self.goldenLoad = nil
-            let finish: (CGImage?, Bool) -> Void = { [weak self] image, pending in
-                guard let self, !pending else { return }
-                if let image { self.golden = image }
-                self.snapshotStatus = image == nil ? "Unable to decode PNG" : "Loaded golden"
-                self.refreshDemoTool()
-            }
-            if let decode = Self.decodeExternalImage {
-                self.snapshotStatus = "Loading golden"
-                self.refreshDemoTool()
-                self.goldenLoad = decode(url, finish)
-            } else {
-                let data = try? LoomToolJSON.readBytes(url, limit: 64 << 20)
-                let image = data.flatMap { NSBitmapImageRep(data: $0)?.cgImage }
-                finish(image, false)
-            }
-        }
+        DemoQuickFix.replacement(for: failure.message, in: text, location: findLocation)
     }
 
     public func startDemoRecording() {
@@ -512,12 +340,6 @@ extension LoomEditorView {
         }
     }
 
-    private static func agentHelp(_ spec: LoomToolSpec) -> String {
-        spec.description + "\n\n" + spec.parameters.map { name, type, description in
-            "\(name)  \(type)\(spec.required.contains(name) ? " (required)" : "")\n  \(description)"
-        }.joined(separator: "\n")
-    }
-
     public func runDemoAgent(_ name: String, arguments: String) {
         guard let agent = config.demoTools?.agent?() else {
             toolPane.text = "This host has no agent tool connection"
@@ -531,153 +353,6 @@ extension LoomEditorView {
         let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
         toolPane.text = data.map { String(decoding: $0, as: UTF8.self) } ?? "No response"
     }
-}
-
-private protocol DemoAccessibilityNode: AnyObject {
-    func accessibilityRole() -> NSAccessibility.Role?
-    func accessibilityLabel() -> String?
-    func accessibilityValue() -> Any?
-    func accessibilityHelp() -> String?
-    func accessibilityFrame() -> NSRect
-    func accessibilityChildren() -> [Any]?
-}
-
-extension NSView: DemoAccessibilityNode {}
-extension NSAccessibilityElement: DemoAccessibilityNode {}
-
-extension DemoArtifacts {
-    static func compare(_ current: CGImage, golden: CGImage) throws -> PixelDifference {
-        func rgba(_ image: CGImage) -> Data? {
-            let width = image.width, height = image.height
-            guard (1...8192).contains(width), (1...8192).contains(height), width * height <= 16_777_216,
-                  let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                          space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            guard let bytes = context.makeImage()?.dataProvider?.data, CFDataGetLength(bytes) == width * height * 4 else { return nil }
-            return bytes as Data
-        }
-        guard current.width == golden.width, current.height == golden.height else {
-            throw LoomToolError("Different pixel dimensions (\(current.width)×\(current.height) vs \(golden.width)×\(golden.height))")
-        }
-        guard let actual = rgba(current), let expected = rgba(golden) else { throw LoomToolError("Unable to read snapshot pixels") }
-        return try comparePixels(actual, golden: expected)
-    }
-}
-
-final class DemoReplay {
-    typealias Step = DemoReplayLog.Step
-
-    private var monitor: Any?
-    private var generation = 0
-    private var pressedID: String?
-    private weak var view: LoomView?
-    private weak var runtime: LoomRuntime?
-    private var document: Document?
-    private var log = DemoReplayLog()
-    var steps: [Step] { log.steps }
-    var onChange: (() -> Void)?
-    var recording: Bool { log.recording }
-
-    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
-
-    func start(_ view: LoomView) {
-        stop()
-        self.view = view
-        runtime = view.runtime
-        document = view.runtime.document
-        log.start(state: DemoReplayLog.state(view.runtime), scrollStarts: Dictionary(view.elements(where: { $0.kind.isScroll && !$0.style.id.isEmpty }).map { ($0.style.id, $0.scrollOffset) }, uniquingKeysWith: { first, _ in first }))
-        view.onFieldSubmit = { [weak self] element in
-            guard !element.style.id.isEmpty, !element.style.secure else { return }
-            self?.append(.tap(element.style.id))
-        }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .scrollWheel, .keyDown]) { [weak self] event in
-            self?.record(event)
-            return event
-        }
-        onChange?()
-    }
-
-    func stop() {
-        generation += 1
-        guard recording else { return }
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        view?.onFieldSubmit = nil
-        pressedID = nil
-        let runtime = runtime
-        log.stop { runtime.map(DemoReplayLog.state) }
-        onChange?()
-    }
-
-    func append(_ step: Step) {
-        if log.append(step) { onChange?() }
-    }
-
-    func record(_ event: NSEvent) {
-        guard let view, let runtime, view.runtime === runtime, event.window === view.window, !view.isHiddenOrHasHiddenAncestor else { return }
-        let point = view.convert(event.locationInWindow, from: nil)
-        switch event.type {
-        case .leftMouseDown:
-            pressedID = view.bounds.contains(point) ? view.developerTapTarget(at: point)?.style.id : nil
-        case .leftMouseDragged:
-            pressedID = nil
-        case .leftMouseUp:
-            let previous = pressedID
-            pressedID = nil
-            guard view.bounds.contains(point), let id = previous, view.developerTapTarget(at: point)?.style.id == id else { return }
-            append(.tap(id))
-        case .scrollWheel:
-            guard view.bounds.contains(point),
-                  let element = view.deepestRenderedElement(at: point, where: { $0.kind.isScroll && !$0.style.id.isEmpty && ($0.kind != .hscroll || $0.style.pager || $0.contentSize.width > $0.frame.width) }) else { return }
-            let distance = LoomLayerScrolling.wheelDistance(event, strip: element.kind == .hscroll ? element : nil)
-            if distance != 0 { append(.scroll(element.style.id, distance)) }
-        case .keyDown:
-            if let id = view.focusedFieldId, let element = view.element(id: id), !element.style.secure, element.style.secretField.isEmpty,
-               let binding = element.style.binding, runtime.document.state.indices.contains(Int(binding)) {
-                let slot = runtime.document.state[Int(binding)].name
-                guard !runtime.secretSlotNames.contains(slot) else { return }
-                let before = runtime.value(of: slot)
-                let revision = generation
-                let recorded = steps.count
-                let isReturn = event.keyCode == 36 || event.keyCode == 76
-                DispatchQueue.main.async { [weak self, weak runtime] in
-                    guard let self, self.generation == revision, let value = runtime?.value(of: slot), value != before, !(isReturn && self.steps.count != recorded) else { return }
-                    self.append(.set(slot, value))
-                }
-            } else if view.window?.firstResponder === view {
-                let keys: [UInt16: String] = [48: "tab", 49: "space", 36: "return", 76: "enter", 53: "escape", 123: "left", 124: "right", 125: "down", 126: "up", 51: "delete"]
-                guard let key = keys[event.keyCode] else { return }
-                let flags: [(NSEvent.ModifierFlags, String)] = [(.shift, "shift"), (.command, "cmd"), (.control, "ctrl"), (.option, "option")]
-                append(.key((flags.filter { event.modifierFlags.contains($0.0) }.map(\.1) + [key]).joined(separator: "+")))
-            }
-        default:
-            break
-        }
-    }
-
-    func play(_ view: LoomView) throws {
-        stop()
-        guard !steps.isEmpty else { throw LoomToolError("Record at least one interaction first") }
-        let runtime = view.runtime
-        guard runtime.document == document else { throw LoomToolError("The preview source changed since recording") }
-        runtime.cancelScheduledActions()
-        runtime.cancelPendingAwaits()
-        view.focus(nil)
-        for (key, value) in log.startingState { runtime.set(key, value) }
-        view.updateNow()
-        for (id, offset) in log.scrollStarts {
-            guard let element = view.element(id: id) else { continue }
-            if element.kind == .hscroll { view.scroll(element, byX: offset.x - element.scrollOffset.x) }
-            else { view.scroll(element, by: offset.y - element.scrollOffset.y) }
-        }
-        for (index, step) in steps.enumerated() {
-            guard step.apply(view, runtime: runtime) else { throw LoomToolError("Step \(index + 1) could not run: \(step.code)") }
-            view.updateNow()
-        }
-    }
-
-    var test: String? { log.test }
 }
 
 extension DemoReplayLog.Step {
@@ -695,4 +370,8 @@ extension DemoReplayLog.Step {
         }
         return true
     }
+}
+
+extension LoomToolSpec {
+    fileprivate var consoleHelp: String { DemoToolReport.agentTool(description, parameters: parameters, required: required) }
 }

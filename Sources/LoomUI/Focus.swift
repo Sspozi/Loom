@@ -29,11 +29,11 @@ extension LoomView {
     }
 
     public func focus(_ e: Element?) {
-        if e != nil, isPassivePreview { return }
-        if let e, e.style.disabled, e.kind == .textField || e.kind.isFieldInput { return }
+        let request = FocusPlan.request(e, isPassive: isPassivePreview)
+        if request == .ignore { return }
         focused = e
         defer { publishFocusedField() }
-        guard let e = e else {
+        guard let e else {
             focusRing.isHidden = true
             return
         }
@@ -46,20 +46,17 @@ extension LoomView {
     }
 
     func holdsFirstResponder(for e: Element) -> Bool {
-        e.kind == .textField || e.kind.isFieldInput ? focusedInputElement === e : window?.firstResponder === self
+        FocusPlan.holdsResponder(e, input: focusedInputElement, viewResponds: window?.firstResponder === self)
     }
 
     func takeFirstResponder(for e: Element) -> Bool {
-        if e.kind == .textField || e.kind.isFieldInput, let responder = keyFieldResponder(e) ?? materializedInput(e)?.responder {
-            window?.makeFirstResponder(responder)
-            return false
+        let target = FocusPlan.responder(for: e, control: { keyFieldResponder($0) ?? materializedInput($0)?.responder }, field: textField(for:))
+        switch target {
+        case let .control(responder): window?.makeFirstResponder(responder)
+        case let .field(field): window?.makeFirstResponder(field)
+        case .view: window?.makeFirstResponder(self)
         }
-        if e.kind == .textField, let field = textField(for: e) {
-            window?.makeFirstResponder(field)
-        } else {
-            window?.makeFirstResponder(self)
-        }
-        return true
+        return target.keepsRing
     }
 
     func revealFocused() {

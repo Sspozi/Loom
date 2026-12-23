@@ -45,6 +45,51 @@ public struct LoomStageGeometry: Equatable {
     }
 }
 
+struct LoomTransitionStaging: Equatable {
+    enum Page { case incoming, outgoing }
+
+    struct Fade: Equatable {
+        let page: Page
+        let opacity: Float
+        let duration: TimeInterval
+    }
+
+    let incomingBackdrop: Float?
+    let outgoingBackdrop: Float?
+    let fade: Fade
+    private let isPush: Bool
+
+    init(isPush: Bool, interactive: Bool, duration: TimeInterval) {
+        self.isPush = isPush
+        incomingBackdrop = interactive ? nil : isPush ? 0 : 1
+        outgoingBackdrop = interactive ? nil : 1
+        fade = Fade(page: isPush ? .incoming : .outgoing, opacity: isPush ? 1 : 0, duration: duration / 3)
+    }
+
+    func parksBeforeAttach(isAttached: Bool) -> Bool { isPush && !isAttached }
+}
+
+struct LoomPageFrameChange: Equatable {
+    enum Step: Equatable {
+        case keep
+        case place
+        case animate
+    }
+
+    let slidesFrom: CGFloat?
+    let growsFrom: CGRect?
+
+    static func step(from current: CGRect, to target: CGRect, animated: Bool, hasLayer: Bool) -> Step {
+        guard current != target else { return .keep }
+        return animated && hasLayer ? .animate : .place
+    }
+
+    init(shownY: CGFloat, shownBounds: CGRect, placedY: CGFloat, placedBounds: CGRect) {
+        slidesFrom = shownY == placedY ? nil : shownY
+        growsFrom = shownBounds.size == placedBounds.size ? nil : shownBounds
+    }
+}
+
 public struct LoomTransitionPlan: Equatable {
     public var incomingFrom: CGFloat
     public var incomingTo: CGFloat

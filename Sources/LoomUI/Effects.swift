@@ -51,8 +51,7 @@ final class LoomSlicedImageMask: CALayer {
             copy.delegate = nil
             return copy
         }
-        guard let path = (animation as? CAPropertyAnimation)?.keyPath,
-              path == "bounds" || path == "bounds.size" || path.hasPrefix("bounds.size.") else { return nil }
+        guard LoomEffectGeometry.isBoundsKeyPath((animation as? CAPropertyAnimation)?.keyPath) else { return nil }
         let copy = animation.copy() as! CAAnimation
         copy.delegate = nil
         return copy
@@ -73,9 +72,7 @@ struct LoomDrawnBox: Hashable {
     var space: CGColorSpace
 
     var contentsRect: CGRect {
-        guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
-        let w = CGFloat(pw + 2), h = CGFloat(ph + 2)
-        return CGRect(x: 1 / w, y: 1 / h, width: CGFloat(pw) / w, height: CGFloat(ph) / h)
+        LoomEffectGeometry.drawnBoxContentsRect(size: size, scale: scale)
     }
 
     func image() -> CGImage? {
@@ -120,54 +117,42 @@ public enum LoomEffects {
 
     public static func vectorPath(_ data: StaticString) -> CGPath? { LoomPathData.path(data.description) }
 
-    static func number(_ v: Value?) -> CGFloat? { v?.asDouble.map { CGFloat($0) } }
+    static func number(_ v: Value?) -> CGFloat? { LoomGradientPlan.number(v) }
 
-    static func field(_ v: Value, _ name: String) -> Value? {
-        if case let .record(r) = v { return r[name] }
-        return nil
-    }
+    static func field(_ v: Value, _ name: String) -> Value? { LoomSurfaceValues.field(v, name) }
 
     static func rotation3D(_ v: Value) -> CATransform3D? {
         LoomRotation3D(v).map { CATransform3D($0.transform) }
     }
 
-    static func unitPoint(_ v: Value?) -> CGPoint? {
-        guard case let .list(xy)? = v, xy.count == 2, let x = xy[0].asDouble, let y = xy[1].asDouble, x.isFinite, y.isFinite else { return nil }
-        return CGPoint(x: x, y: y)
-    }
+    static func unitPoint(_ v: Value?) -> CGPoint? { LoomGradientPlan.unitPoint(v) }
 
-    static func radialPoints(_ g: LoomRecord) -> (CGPoint, CGPoint) {
-        (unitPoint(g["start"]) ?? CGPoint(x: 0.5, y: 0.5), unitPoint(g["end"]) ?? CGPoint(x: 1, y: 1))
-    }
+    static func radialPoints(_ g: LoomRecord) -> (CGPoint, CGPoint) { LoomGradientPlan.radialPoints(g) }
 
-    static func conicEnd(_ center: CGPoint, angle: CGFloat) -> CGPoint {
-        CGPoint(x: center.x + cos(angle) / 2, y: center.y + sin(angle) / 2)
-    }
+    static func conicEnd(_ center: CGPoint, angle: CGFloat) -> CGPoint { LoomGradientPlan.conicEnd(center, angle: angle) }
 
     static func pathTransform(_ path: CGPath, in bounds: CGRect, style: ElementStyle) -> CGAffineTransform {
-        style.contentMode == "original" ? .identity : fit(path.boundingBoxOfPath, in: bounds)
+        LoomEffectGeometry.pathTransform(boundingBox: path.boundingBoxOfPath, in: bounds, contentMode: style.contentMode)
     }
 
     static func fit(_ box: CGRect, in bounds: CGRect) -> CGAffineTransform {
-        guard box.width > 0 || box.height > 0, bounds.width > 0, bounds.height > 0 else { return .identity }
-        let k = min(box.width > 0 ? bounds.width / box.width : .infinity, box.height > 0 ? bounds.height / box.height : .infinity)
-        return CGAffineTransform(translationX: (bounds.width - box.width * k) / 2, y: (bounds.height - box.height * k) / 2).scaledBy(x: k, y: k).translatedBy(x: -box.minX, y: -box.minY)
+        LoomEffectGeometry.fit(box, in: bounds)
     }
 
     static func gradientPoints(angle: CGFloat) -> (CGPoint, CGPoint) {
-        let r = angle * .pi / 180
-        let dx = cos(r) / 2, dy = sin(r) / 2
-        return (CGPoint(x: 0.5 - dx, y: 0.5 - dy), CGPoint(x: 0.5 + dx, y: 0.5 + dy))
+        LoomGradientPlan.gradientPoints(angle: angle)
+    }
+
+    static func outline(_ spec: LoomPathOutlineSpec) -> LoomPathOutline {
+        LoomPathOutline(
+            widths: spec.widths,
+            cap: spec.cap == .round ? .round : spec.cap == .square ? .square : .butt,
+            join: spec.join == .round ? .round : spec.join == .bevel ? .bevel : .miter
+        )
     }
 
     static func outline(_ r: LoomRecord) -> LoomPathOutline? {
-        guard let value = r["outline"], value != .null else { return nil }
-        var widths: [CGFloat] = []
-        if case let .list(items) = value { widths = items.compactMap { LoomEffects.number($0) } } else if let width = LoomEffects.number(value) { widths = [width] }
-        widths = widths.filter { $0.isFinite && $0 > 0 }
-        guard !widths.isEmpty else { return nil }
-        let cap = LoomSurfaceValues.lineCap(r["cap"]?.asString ?? ""), join = LoomSurfaceValues.lineJoin(r["join"]?.asString ?? "")
-        return LoomPathOutline(widths: Array(widths.prefix(8)), cap: cap == .round ? .round : cap == .square ? .square : .butt, join: join == .round ? .round : join == .bevel ? .bevel : .miter)
+        LoomPathOutlineSpec(r).map { outline($0) }
     }
 }
 
@@ -220,14 +205,12 @@ extension Renderer {
         var fx = LoomEffectSublayers(l)
         applyGradient(l, e, s, &fx)
         applyPath(l, s, fx.path, animated: l.animating && l.curve != nil && !l.geometryOnly ? l.curve : nil)
-        if case .record = s.shadowStyle {
-            let v = s.shadowStyle
-            let radius = LoomEffects.number(LoomEffects.field(v, "radius")) ?? 6
-            l.shadowColor = theme.color(ColorRef(LoomEffects.field(v, "color") ?? .null), default: "black")
-            l.shadowOpacity = Float(LoomEffects.number(LoomEffects.field(v, "opacity")) ?? 0.18)
-            l.shadowRadius = radius
-            l.shadowOffset = CGSize(width: LoomEffects.number(LoomEffects.field(v, "x")) ?? 0, height: LoomEffects.number(LoomEffects.field(v, "y")) ?? radius / 3)
-            setShadowPath(l, s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? shadowPath(l, e, s) : nil)
+        if let shadow = LoomShadowPlan(s.shadowStyle, pathDataEmpty: s.pathData.isEmpty) {
+            l.shadowColor = theme.color(shadow.color, default: "black")
+            l.shadowOpacity = shadow.opacity
+            l.shadowRadius = shadow.radius
+            l.shadowOffset = shadow.offset
+            setShadowPath(l, shadow.usesPath ? shadowPath(l, e, s) : nil)
             l.masksToBounds = false
         }
         applyBlur(l, s)
@@ -497,14 +480,10 @@ extension Renderer {
             b.lineDashPattern = dashed
             b.lineDashPhase = LoomSurfaceValues.number(s.dash, "phase", default: 0)
         } else {
-            let w = l.bounds.width, h = l.bounds.height
-            func side(_ name: String) -> CGFloat { max(0, LoomEffects.number(LoomEffects.field(sides, name)) ?? 0) }
-            let top = side("top"), bottom = side("bottom"), leading = side("leading"), trailing = side("trailing")
             let p = CGMutablePath()
-            if top > 0 { p.addRect(CGRect(x: 0, y: 0, width: w, height: top)) }
-            if bottom > 0 { p.addRect(CGRect(x: 0, y: h - bottom, width: w, height: bottom)) }
-            if leading > 0 { p.addRect(CGRect(x: 0, y: top, width: leading, height: max(0, h - top - bottom))) }
-            if trailing > 0 { p.addRect(CGRect(x: w - trailing, y: top, width: trailing, height: max(0, h - top - bottom))) }
+            for rect in LoomEffectGeometry.borderSideRects(sides, in: l.bounds.size) {
+                p.addRect(rect)
+            }
             setPath(b, p)
             b.strokeColor = nil
             b.lineDashPattern = nil
@@ -635,20 +614,14 @@ extension Renderer {
         } else {
             layer.pattern.drop()
         }
-        var explicitSize: CGSize?
-        if case let .list(wh)? = g["patternSize"], wh.count == 2 {
-            let size = CGSize(width: wh[0].asDouble ?? 0, height: wh[1].asDouble ?? 0)
-            explicitSize = size
-            patternSize = size
+        let patternStyle = LoomWallpaperPatternStyle(g, colorCount: count, intensityValue: intensityValue, isDark: theme.isDark)
+        if let explicitSize = patternStyle.explicitSize {
+            patternSize = explicitSize
         }
-        let invertValue = g["invert"] ?? .null
-        let invert = (invertValue == .null ? theme.isDark : invertValue.isTruthy) || count == 1
-        let blend = count > 0 && !invert
-        let intensity = Float(abs(intensityValue) / 100)
         if !layer.pattern.name.isEmpty {
-            layer.pattern.args = LoomWallpaperPatternArgs(size: explicitSize, tiled: count > 1, blend: blend, opacity: blend ? intensity : 1, fromBottom: count > 0)
+            layer.pattern.args = LoomWallpaperPatternArgs(size: patternStyle.explicitSize, tiled: patternStyle.tiled, blend: patternStyle.blend, opacity: patternStyle.opacity, fromBottom: patternStyle.fromBottom)
         }
-        LoomWallpaperBackground.applyPattern(layer, image: image, size: patternSize, tiled: count > 1, blend: blend, opacity: blend ? intensity : 1, fromBottom: count > 0, curve: curve)
+        LoomWallpaperBackground.applyPattern(layer, image: image, size: patternSize, tiled: patternStyle.tiled, blend: patternStyle.blend, opacity: patternStyle.opacity, fromBottom: patternStyle.fromBottom, curve: curve)
         l.backgroundColor = nil
         return true
     }
@@ -718,20 +691,22 @@ extension Renderer {
         let cutout = g["outside"].map { $0 != .null } ?? false
         let outside = cutout ? theme.colorOrNil(ColorRef(g["outside"] ?? .null)).flatMap { $0.alpha > 0 ? $0 : nil } : nil
         let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius)
-        let corner = min(radii?.uniform ?? s.cornerRadius, min(bounds.width, bounds.height) / 2)
-        let radius = cutout ? 0 : corner
         let continuous = radii?.continuous == true
         let masked = radii.map { $0.uniform != nil ? $0.maskedCorners : LoomCornerRadii.all } ?? LoomCornerRadii.all
-        let drawn = radius > 0 && !continuous && masked == LoomCornerRadii.all
-        band.drawnRadius = drawn ? radius : 0
+        let cornerPlan = LoomShimmerCornerPlan(
+            uniformRadius: radii?.uniform ?? s.cornerRadius,
+            size: bounds.size,
+            cutout: cutout,
+            continuous: continuous,
+            allCornersMasked: masked == LoomCornerRadii.all,
+            leaf: leaf
+        )
+        band.drawnRadius = cornerPlan.drawnRadius
         if !leaf {
-            let layerRadius = drawn ? 0 : radius
-            if host.cornerRadius != layerRadius { host.cornerRadius = layerRadius }
+            if host.cornerRadius != cornerPlan.layerRadius { host.cornerRadius = cornerPlan.layerRadius }
             if host.loomContinuousCorners != continuous { host.loomContinuousCorners = continuous }
             if host.maskedCorners != masked { host.maskedCorners = masked }
             LoomShimmer.applyCorner(host, band, radius: band.drawnRadius, scale: l.contentsScale)
-        } else if cutout, radius == 0, corner > 0 {
-            band.drawnRadius = -1
         }
         let sweep = LoomShimmerSweep(g, size: bounds.size)
         let key = LoomShimmerImageKey(fill: fill, shine: shine, band: sweep.band, vertical: sweep.vertical, space: space)
@@ -741,7 +716,7 @@ extension Renderer {
             band.contents = LoomShimmer.image(key)
         }
         LoomShimmer.layout(band, sweep)
-        LoomShimmer.applyOutside(host, band, color: outside, radius: corner, scale: l.contentsScale, space: space)
+        LoomShimmer.applyOutside(host, band, color: outside, radius: cornerPlan.corner, scale: l.contentsScale, space: space)
         return true
     }
 
@@ -812,34 +787,18 @@ extension Renderer {
             gradientColors = (items, colors)
         }
         layer.colors = colors.count == 1 ? [colors[0], colors[0]] : colors
-        if case let .list(stops)? = g["stops"] ?? g["locations"], stops.count == items.count {
-            layer.locations = stops.map { NSNumber(value: $0.asDouble ?? 0) }
-        } else {
-            layer.locations = nil
-        }
-        if g["type"]?.text == "radial" {
+        let plan = LoomGradientPlan(g, colorCount: items.count)
+        layer.locations = plan.locations?.map { NSNumber(value: $0) }
+        switch plan.kind {
+        case .radial:
             layer.type = .radial
-            (layer.startPoint, layer.endPoint) = LoomEffects.radialPoints(g)
-        } else if g["type"]?.text == "conic" {
+        case .conic:
             if #available(macOS 10.14, *) { layer.type = .conic }
-            let center = LoomEffects.unitPoint(g["center"]) ?? LoomEffects.unitPoint(g["start"]) ?? CGPoint(x: 0.5, y: 0.5)
-            layer.startPoint = center
-            if g["startAngle"] == nil, let end = LoomEffects.unitPoint(g["end"]) {
-                layer.endPoint = end
-            } else {
-                layer.endPoint = LoomEffects.conicEnd(center, angle: LoomEffects.number(g["startAngle"]) ?? 0)
-            }
-        } else {
+        case .axial:
             layer.type = .axial
-            if let a = LoomEffects.unitPoint(g["start"]), let b = LoomEffects.unitPoint(g["end"]) {
-                layer.startPoint = a
-                layer.endPoint = b
-            } else {
-                let (a, b) = LoomEffects.gradientPoints(angle: LoomEffects.number(g["angle"]) ?? 90)
-                layer.startPoint = a
-                layer.endPoint = b
-            }
         }
+        layer.startPoint = plan.startPoint
+        layer.endPoint = plan.endPoint
     }
 
     private func applyPath(_ l: LoomLayer, _ s: ElementStyle, _ existing: LoomPathLayer?, animated curve: LoomCurve?) {
@@ -867,8 +826,9 @@ extension Renderer {
             if layer.lineWidth != s.borderWidth, l.shader == nil { layer.add(curve.animation(keyPath: "lineWidth", from: p.lineWidth), forKey: "lineWidth") }
         }
         layer.path = newPath
-        layer.strokeStart = max(0, min(1, strokeStart))
-        layer.strokeEnd = max(0, min(1, strokeEnd))
+        let clampedStroke = LoomEffectGeometry.clampedStrokeRange(start: strokeStart, end: strokeEnd)
+        layer.strokeStart = clampedStroke.start
+        layer.strokeEnd = clampedStroke.end
         let fill = theme.colorOrNil(s.background ?? s.foreground), stroke = s.borderWidth > 0 ? theme.color(s.borderColor, default: "separator") : nil
         if existing != nil {
             animateTint(layer, "fillColor", from: \.fillColor, to: fill, of: l)
@@ -900,10 +860,9 @@ extension Renderer {
         let bounds = l is TextLayer ? l.bounds.insetBy(dx: -TextLayer.outset.width, dy: -TextLayer.outset.height) : l.bounds
         if s.preventsCapture {
             if let capture = l.mask as? LoomCaptureMask {
-                let frame = l.animating ? bounds.union(l.presentation()?.bounds ?? bounds) : bounds
-                if capture.frame != frame { capture.frame = frame }
-                let local = CGRect(origin: CGPoint(x: bounds.minX - frame.minX, y: bounds.minY - frame.minY), size: bounds.size)
-                applyMask(capture, bounds: local, shimmerBounds: local, s)
+                let placed = LoomEffectGeometry.captureMaskBounds(bounds: bounds, presentedBounds: l.animating ? l.presentation()?.bounds : nil, animating: l.animating)
+                if capture.frame != placed.frame { capture.frame = placed.frame }
+                applyMask(capture, bounds: placed.local, shimmerBounds: placed.local, s)
                 return
             }
             let direct = l.slicedImageMask
@@ -947,66 +906,57 @@ extension Renderer {
 
     private func applyMask(_ l: CALayer, bounds: CGRect, shimmerBounds: CGRect, _ s: ElementStyle) {
         let mask = s.mask
-        if mask == .null {
+        var resolvedImage: CGImage?
+        let style = LoomMaskStyle.resolve(mask, width: bounds.width) { name in
+            resolvedImage = theme.images?(name)
+            return resolvedImage != nil
+        }
+        switch style {
+        case .none:
             if l.mask != nil { l.mask = nil }
             return
-        }
-        let shape: String
-        var image: CGImage?
-        if mask == .string("content") || mask == LoomRasterSpace.group || mask == LoomRasterSpace.thumb {
+        case .passthrough:
             if l.mask is LoomSlicedImageMask { l.mask = nil }
             return
-        }
-        switch mask {
-        case let .string(name): shape = name
-        case let .record(r):
-            shape = r["value"]?.text ?? ""
-            if let name = r["image"]?.text { image = theme.images?(name) }
-        default: shape = ""
-        }
-        if let sweep = LoomPendingSweep(mask, width: bounds.width) {
+        case let .pending(sweep):
             let m = (l.mask as? LoomPendingMask) ?? LoomPendingMask()
             if l.mask !== m { l.mask = m }
             m.update(bounds, sweep: sweep)
             return
-        }
-        if shape == "shimmer" {
+        case .shimmer:
             let m = (l.mask as? LoomShimmerMask) ?? LoomShimmerMask()
             if m.frame != shimmerBounds { m.frame = shimmerBounds }
             if l.mask !== m { l.mask = m }
             m.startIfNeeded()
             return
-        }
-        if case let .record(r) = mask, let data = r["path"]?.asString {
+        case let .path(data, outlineSpec, width, cap, join, evenOdd):
             let m = (l.mask as? LoomPathMask) ?? LoomPathMask()
             if l.mask !== m, let owner = l as? LoomLayer, let k = owner.keyframes, k.lists["path"] != nil || k.values.keys.contains(where: LoomKeyframes.shapeTracks.contains) { owner.keyframes = nil }
             if m.frame != bounds { m.frame = bounds }
             if m.contentsScale != l.contentsScale { m.contentsScale = l.contentsScale }
-            let outline = LoomEffects.outline(r)
+            let outline = outlineSpec.map { LoomEffects.outline($0) }
             if m.data != data || m.outline != outline {
                 m.data = data
                 m.outline = outline
                 m.path = LoomPathData.path(data).map { outline?.path(around: $0) ?? $0 }
             }
-            let width = outline == nil ? max(0, LoomEffects.number(r["stroke"]) ?? 0) : 0
             m.fillColor = width > 0 ? nil : LoomTheme.rgb(0)
             m.strokeColor = width > 0 ? LoomTheme.rgb(0) : nil
             m.lineWidth = width
-            m.lineCap = LoomSurfaceValues.lineCap(r["cap"]?.asString ?? "")
-            m.lineJoin = LoomSurfaceValues.lineJoin(r["join"]?.asString ?? "")
-            m.fillRule = r["fillRule"]?.asString == "evenOdd" ? .evenOdd : .nonZero
+            m.lineCap = cap.layerCap
+            m.lineJoin = join.layerJoin
+            m.fillRule = evenOdd ? .evenOdd : .nonZero
             if l.mask !== m { l.mask = m }
             return
-        }
-        guard image != nil || shape == "circle" || shape == "capsule" else {
-            if l.mask != nil { l.mask = nil }
-            return
-        }
-        if image != nil, LoomSurfaceValues.field(s.backdrop, "material") != nil, !LoomMaterialEdge.masksLayer(s.backdrop) {
-            if l.mask != nil { l.mask = nil }
-            return
-        }
-        if let image = image {
+        case .image:
+            guard let image = resolvedImage else {
+                if l.mask != nil { l.mask = nil }
+                return
+            }
+            if LoomSurfaceValues.field(s.backdrop, "material") != nil, !LoomMaterialEdge.masksLayer(s.backdrop) {
+                if l.mask != nil { l.mask = nil }
+                return
+            }
             if case let .record(record) = mask, let sliced = LoomSlicedMaskGeometry(record, width: image.width, height: image.height) {
                 let m = (l.mask as? LoomSlicedImageMask) ?? slicedMasks.popLast() ?? LoomSlicedImageMask()
                 if m.anchorPoint != .zero { m.anchorPoint = .zero }
@@ -1027,14 +977,15 @@ extension Renderer {
             m.contentsGravity = .resizeAspect
             l.mask = m
             return
+        case .circle, .capsule:
+            let m = (l.mask as? LoomPathLayer) ?? LoomPathLayer()
+            m.frame = bounds
+            let outline = LoomShapeMaskGeometry(circle: style == .circle, in: bounds.size)
+            let path = CGPath(roundedRect: outline.frame, cornerWidth: outline.radius, cornerHeight: outline.radius, transform: nil)
+            if l is LoomCaptureMask { m.path = path } else { setPath(m, path) }
+            m.fillColor = LoomTheme.rgb(0)
+            l.mask = m
         }
-        let m = (l.mask as? LoomPathLayer) ?? LoomPathLayer()
-        m.frame = bounds
-        let outline = LoomShapeMaskGeometry(circle: shape == "circle", in: bounds.size)
-        let path = CGPath(roundedRect: outline.frame, cornerWidth: outline.radius, cornerHeight: outline.radius, transform: nil)
-        if l is LoomCaptureMask { m.path = path } else { setPath(m, path) }
-        m.fillColor = LoomTheme.rgb(0)
-        l.mask = m
     }
 
     func recycleCaptureMask(_ l: CALayer) {

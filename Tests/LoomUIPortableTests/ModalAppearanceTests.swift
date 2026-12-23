@@ -53,6 +53,26 @@ final class ModalAppearanceTests: XCTestCase {
         XCTAssertEqual(ModalLayerAnimation.curve(duration: 0.2, springs: false), LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0))
     }
 
+    func testEveryChangeAnimatesItsOwnLayerValue() {
+        let fade = ModalEntrance.backdrop.change.track
+        XCTAssertEqual(fade, ModalLayerTrack(keyPath: "opacity", from: .number(0), to: .number(1)))
+        XCTAssertEqual(ModalExit.flight(from: frame, to: source).map(\.change.track), [
+            ModalLayerTrack(keyPath: "position", from: .point(CGPoint(x: 10, y: 20)), to: .point(CGPoint(x: 4, y: 6))),
+            ModalLayerTrack(keyPath: "transform.scale.x", from: .number(1), to: .number(0.2)),
+            ModalLayerTrack(keyPath: "transform.scale.y", from: .number(1), to: .number(0.5))
+        ])
+    }
+
+    func testASheetGrowsFromHalfItsSizeAroundAWholePixel() {
+        let growth = ModalGrowth(size: CGSize(width: 301, height: 181), scale: 1)
+        XCTAssertEqual([growth.from.m11, growth.from.m22, growth.to.m11, growth.to.m22], [0.5, 0.5, 1, 1])
+        XCTAssertEqual([growth.from.m41, growth.from.m42], [75, 45])
+        XCTAssertTrue(growth.to.isIdentity)
+        let sharp = ModalGrowth(size: CGSize(width: 301, height: 181), scale: 2)
+        XCTAssertEqual([sharp.from.m41, sharp.from.m42], [75.25, 45.25])
+        XCTAssertEqual(ModalGrowth.duration, 0.35)
+    }
+
     func testDocumentModalsEnterTheSameWay() throws {
         func number(_ record: LoomRecord, _ field: String) throws -> CGFloat { CGFloat(try XCTUnwrap(record[field]?.asDouble)) }
         for appear in [LoomModalAppear.bottomToCenter, .scaleCenter, .scaleFrom(source), .alpha, .none, .animateBackground] {

@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 import LoomGeometry
@@ -98,7 +98,7 @@ extension LoomSurfaceValues {
     static func blendFilter(_ name: String) -> Any? {
         switch LoomSurfaceStyle.blendFilter(name) {
         case let .named(key): return key
-        case let .filter(key): return CIFilter(name: key)
+        case let .filter(key): return LoomBackdropFilter.blend(named: key)
         case nil: return nil
         }
     }
@@ -156,16 +156,15 @@ extension Renderer {
     }
 
     private func applyBackdrop(_ l: LoomLayer, _ s: ElementStyle) {
-        guard s.backdrop != .null, LoomSurfaceValues.field(s.backdrop, "material") == nil else {
+        guard let plan = LoomBackdropPlan(s.backdrop, limit: limits.blur) else {
             if l.modelHasBackgroundFilters { l.backgroundFilters = nil }
             return
         }
         var filters: [Any] = []
-        let blur = min(limits.blur, LoomSurfaceValues.number(s.backdrop, "blur", "value", default: s.backdrop.asDouble.map { CGFloat($0) } ?? 20))
-        if blur > 0, let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: blur]) { filters.append(f) }
-        let saturation = LoomSurfaceValues.number(s.backdrop, "saturation", default: 1)
-        let brightness = LoomSurfaceValues.number(s.backdrop, "brightness", default: 0)
-        if saturation != 1 || brightness != 0, let f = CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness]) { filters.append(f) }
+        if plan.blur > 0, let blur = LoomAlphaFilter.blur(plan.blur) { filters.append(blur) }
+        if plan.adjustsColor, let color = LoomBackdropFilter.colorControls(saturation: plan.saturation, brightness: plan.brightness) {
+            filters.append(color)
+        }
         l.backgroundFilters = filters
         l.masksToBounds = true
     }
@@ -805,20 +804,11 @@ public enum LoomLayerSnapshot {
     }
 
     private static func orderedSiblingLayers(_ layers: [CALayer]) -> [CALayer] {
-        let included = Set(layers.map { ObjectIdentifier($0) })
-        var visited = Set<ObjectIdentifier>()
-        var result: [CALayer] = []
-        for layer in layers {
-            guard let parent = layer.superlayer, visited.insert(ObjectIdentifier(parent)).inserted else { continue }
-            let siblings = (parent.sublayers ?? []).filter { included.contains(ObjectIdentifier($0)) }
-            result.append(contentsOf: ordered(siblings))
-        }
-        return result
+        LoomLayerSnapshotPlan.orderedSiblings(layers, parent: \.superlayer, children: { $0.sublayers ?? [] }, depth: \.zPosition)
     }
 
     private static func ordered(_ layers: [CALayer]) -> [CALayer] {
-        let indices = LoomLayerSnapshotPlan.orderedIndices(zPositions: layers.map { Double($0.zPosition) })
-        return indices.map { layers[$0] }
+        LoomLayerSnapshotPlan.ordered(layers, depth: \.zPosition)
     }
 
     private static func place(_ layer: CALayer, in context: CGContext, scale: CGFloat, documentOrigin: CGPoint? = nil) {
