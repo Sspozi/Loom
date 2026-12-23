@@ -1,5 +1,5 @@
 import XCTest
-@testable import LoomUI
+import LoomCore
 
 final class MediaDustPlaybackTests: XCTestCase {
     private struct Steps: RandomNumberGenerator {

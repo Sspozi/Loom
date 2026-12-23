@@ -1,8 +1,10 @@
 import XCTest
-import Compression
+import Foundation
 import LoomTiledImport
-import simd
+import LoomSIMD
+#if canImport(LoomBenchSupport)
 import LoomBenchSupport
+#endif
 @testable import LoomGame
 
 final class TilemapTests: XCTestCase {
@@ -270,7 +272,7 @@ final class TilemapTests: XCTestCase {
         let block = try map(["##.", "###", "##."], legend: ["#": 1], tiles: solid)
         XCTAssertEqual(block.colliders().solids, [LoomTileRect(x: 0, y: 0, width: 2, height: 3), LoomTileRect(x: 2, y: 1, width: 1, height: 1)])
 
-        let rows = (0..<8).map { y in String((0..<8).map { x in (x + y) % 2 == 0 ? "#" : "." }) }
+        let rows = (0..<8).map { y in String((0..<8).map { x -> Character in (x + y) % 2 == 0 ? "#" : "." }) }
         let checker = try map(rows, legend: ["#": 1], tiles: solid).colliders()
         XCTAssertEqual(checker.solids.count, 32)
         XCTAssertTrue(checker.solids.allSatisfy { $0.width == 1 && $0.height == 1 })
@@ -438,6 +440,7 @@ final class TilemapTests: XCTestCase {
         XCTAssertEqual(rebuilt.triggers.map(\.name), ["step"])
     }
 
+    #if canImport(LoomBenchSupport)
     func testCollidersPerformance() throws {
         try XCTSkipIf(LoomBenchCounters.counters() == nil, "thread instruction counters are unavailable")
         func instructions(_ work: () -> Void) -> UInt64 {
@@ -470,6 +473,7 @@ final class TilemapTests: XCTestCase {
         XCTAssertLessThan(colliders.solids.count, colliders.tileCount)
         XCTAssertLessThan(best, UInt64(side * side) * 2_000, "colliders for a random 512x512 map stay under 2000 instructions per tile")
     }
+    #endif
 
     func testTiledSample() throws {
         let map = try LoomTiled.parse(Self.sampleJSON)
@@ -562,8 +566,35 @@ final class TilemapTests: XCTestCase {
 
     func zlib(_ data: Data) -> Data {
         let input = [UInt8](data)
-        var output = [UInt8](repeating: 0, count: input.count + 1024)
-        let written = compression_encode_buffer(&output, output.count, input, input.count, nil, COMPRESSION_ZLIB)
+        var output: [UInt8] = [0x78, 0x9C]
+        var pending = 0
+        var pendingCount = 0
+        func put(_ code: Int, _ count: Int) {
+            for bit in (0..<count).reversed() {
+                pending |= (code >> bit & 1) << pendingCount
+                pendingCount += 1
+                if pendingCount == 8 {
+                    output.append(UInt8(pending))
+                    pending = 0
+                    pendingCount = 0
+                }
+            }
+        }
+        put(0b110, 3)
+        var index = 0
+        while index < input.count {
+            if index > 0, input.count - index >= 258, input[index..<(index + 258)].allSatisfy({ $0 == input[index - 1] }) {
+                put(0b11000101, 8)
+                put(0, 5)
+                index += 258
+            } else {
+                let byte = Int(input[index])
+                if byte < 144 { put(0x30 + byte, 8) } else { put(0x190 + byte - 144, 9) }
+                index += 1
+            }
+        }
+        put(0, 7)
+        while pendingCount > 0 { put(0, 1) }
         var a: UInt32 = 1
         var b: UInt32 = 0
         for byte in input {
@@ -571,8 +602,7 @@ final class TilemapTests: XCTestCase {
             b = (b + a) % 65521
         }
         let adler = (b << 16) | a
-        var result = Data([0x78, 0x9C])
-        result.append(contentsOf: output[0..<written])
+        var result = Data(output)
         result.append(contentsOf: [UInt8(adler >> 24), UInt8((adler >> 16) & 0xFF), UInt8((adler >> 8) & 0xFF), UInt8(adler & 0xFF)])
         return result
     }

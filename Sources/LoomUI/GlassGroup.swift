@@ -91,7 +91,7 @@ extension Renderer {
     }
 
     private func mountGlassTier(_ tier: LoomGlassTier, at index: Int, in l: LoomLayer) {
-        guard let view = hostView, let root = view.layer as? LoomRootLayer, let hl = tier.host.layer else { return }
+        guard let view = hostView?.appKitView, let root = view.layer as? LoomRootLayer, let hl = tier.host.layer else { return }
         root.pinned.insert(ObjectIdentifier(hl))
         if tier.host.superview !== view { view.addSubview(tier.host) }
         let subs = l.sublayers ?? []
@@ -161,7 +161,7 @@ extension Renderer {
                 }
             }, unmount: {
                 if let hl = tier.host.layer {
-                    (hostView?.layer as? LoomRootLayer)?.pinned.remove(ObjectIdentifier(hl))
+                    (hostView?.hostLayer as? LoomRootLayer)?.pinned.remove(ObjectIdentifier(hl))
                 }
                 tier.host.removeFromSuperview()
                 tier.host.layer?.removeFromSuperlayer()
@@ -280,7 +280,7 @@ extension Renderer {
         if let old = slot.group {
             leaveGlassGroup(slot, from: old)
         } else {
-            slot.unmount(from: hostView?.layer as? LoomRootLayer)
+            slot.unmount(from: hostView?.hostLayer as? LoomRootLayer)
         }
         tier.group.add(slot.glass)
         tier.members.append(slot)

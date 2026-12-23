@@ -410,6 +410,165 @@ extension LoomAnimationTransaction {
     }
 }
 
+public extension LoomStrokeCap {
+    var layerCap: CAShapeLayerLineCap {
+        switch self {
+        case .butt: return .butt
+        case .round: return .round
+        case .square: return .square
+        }
+    }
+}
+
+public extension LoomStrokeJoin {
+    var layerJoin: CAShapeLayerLineJoin {
+        switch self {
+        case .miter: return .miter
+        case .round: return .round
+        case .bevel: return .bevel
+        }
+    }
+}
+
+public final class LoomVectorLayer: CALayer {
+    public var drawnKey: LoomVectorLayerKey?
+    public var drawnStrokeStyle = ""
+    public var builtLayers = false
+    public var strokeLayers: [CAShapeLayer] = []
+    public var layerCount = 0
+
+    public override func action(forKey event: String) -> CAAction? { NSNull() }
+
+    public func clear() {
+        sublayers?.forEach { $0.removeFromSuperlayer() }
+        strokeLayers = []
+        layerCount = 0
+        builtLayers = false
+    }
+}
+
+public final class VectorShapeLayer: CAShapeLayer {
+    public override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+public final class VectorPlainLayer: CALayer {
+    public override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+public final class VectorGradientLayer: CAGradientLayer {
+    public override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+public enum LoomVectorLayerTools {
+    public static func setEdges(_ layer: CALayer, hard: Bool) {
+        let edges: CAEdgeAntialiasingMask = hard ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
+        if layer.edgeAntialiasingMask != edges { layer.edgeAntialiasingMask = edges }
+    }
+
+    public static func makePlain(bounds: CGRect) -> VectorPlainLayer {
+        let layer = VectorPlainLayer()
+        layer.frame = bounds
+        layer.allowsGroupOpacity = true
+        return layer
+    }
+
+    public static func makeShape(bounds: CGRect, path: CGPath?, fillColor: CGColor?, evenOdd: Bool) -> VectorShapeLayer {
+        let layer = VectorShapeLayer()
+        layer.frame = bounds
+        layer.path = path
+        layer.fillRule = evenOdd ? .evenOdd : .nonZero
+        layer.fillColor = fillColor
+        return layer
+    }
+
+    public static func makeStroke(
+        bounds: CGRect,
+        path: CGPath,
+        width: CGFloat,
+        cap: Int,
+        join: Int,
+        overrideCap: String,
+        overrideJoin: String,
+        miterLimit: CGFloat,
+        dash: [NSNumber]?,
+        dashPhase: CGFloat
+    ) -> (layer: VectorShapeLayer, isMiterJoin: Bool) {
+        let layer = VectorShapeLayer()
+        layer.frame = bounds
+        layer.path = path
+        layer.fillColor = nil
+        layer.lineWidth = width
+        layer.lineCap = LoomStrokeCap(stored: cap, override: overrideCap).layerCap
+        layer.lineJoin = LoomStrokeJoin(stored: join, override: overrideJoin).layerJoin
+        layer.miterLimit = miterLimit
+        if let dash {
+            layer.lineDashPattern = dash
+            layer.lineDashPhase = dashPhase
+        }
+        return (layer, layer.lineJoin == .miter)
+    }
+
+    public static func strokeExtent(path: CGPath, layer: VectorShapeLayer) -> CGRect {
+        let cap: CGLineCap = layer.lineCap == .round ? .round : layer.lineCap == .square ? .square : .butt
+        let join: CGLineJoin = layer.lineJoin == .round ? .round : layer.lineJoin == .bevel ? .bevel : .miter
+        return path.copy(strokingWithWidth: layer.lineWidth, lineCap: cap, lineJoin: join, miterLimit: layer.miterLimit).boundingBoxOfPath
+    }
+
+    public static func makeGradient(
+        bounds: CGRect,
+        transform: CGAffineTransform,
+        colors: [CGColor],
+        offsets: [Float],
+        radial: Bool,
+        start: CGPoint,
+        end: CGPoint
+    ) -> VectorGradientLayer {
+        let layer = VectorGradientLayer()
+        layer.anchorPoint = .zero
+        layer.bounds = bounds
+        layer.position = .zero
+        layer.setAffineTransform(transform)
+        layer.colors = colors
+        layer.locations = offsets.map { NSNumber(value: $0) }
+        layer.type = radial ? .radial : .axial
+        layer.startPoint = start
+        layer.endPoint = end
+        return layer
+    }
+
+    public static func addSublayer(_ child: LoomHostLayer, to parent: LoomHostLayer) {
+        guard let c = child.appKitLayer, let p = parent.appKitLayer else { return }
+        p.addSublayer(c)
+    }
+
+    public static func setMask(_ mask: LoomHostLayer?, on layer: LoomHostLayer) {
+        layer.appKitLayer?.mask = mask?.appKitLayer
+    }
+
+    public static func setBitmap(_ host: LoomVectorLayer, image: CGImage?, scale: CGFloat) {
+        host.contentsScale = scale
+        host.contentsGravity = .resize
+        host.contents = image
+    }
+
+    public static func hasTrimmedStroke(_ host: LoomVectorLayer) -> Bool {
+        guard let first = host.strokeLayers.first else { return false }
+        return first.strokeStart != 0 || first.strokeEnd != 1
+    }
+
+    public static func applyStrokeTrim(on layers: [CAShapeLayer], start: CGFloat, end: CGFloat, curve: LoomCurve?) {
+        for layer in layers {
+            if let curve {
+                let p = layer.presentation() ?? layer
+                if p.strokeStart != start { layer.add(curve.animation(keyPath: "strokeStart", from: p.strokeStart), forKey: "strokeStart") }
+                if p.strokeEnd != end { layer.add(curve.animation(keyPath: "strokeEnd", from: p.strokeEnd), forKey: "strokeEnd") }
+            }
+            layer.strokeStart = start
+            layer.strokeEnd = end
+        }
+    }
+}
+
 public struct LoomSnapshotLayer {
     public let frame: CGRect
     private let layer: CALayer
@@ -622,4 +781,11 @@ public final class LoomCounterGlyph: CALayer {
         a.timingFunction = curve
         return a
     }
+}
+
+public class LoomEmitterLayer: CAEmitterLayer {
+    package var signature: Value = .null
+    package var playing = true
+    package var burstSeconds: Double?
+    public override func action(forKey event: String) -> CAAction? { NSNull() }
 }

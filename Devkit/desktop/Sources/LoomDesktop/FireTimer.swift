@@ -62,12 +62,12 @@ extension Painter {
         let timer = FireTimer.of(e), s = e.style, now = wall()
         timer.update(e, palette, type.generation, wall: now)
         fireTimers.append(e)
-        let ink = timer.ink(at: now), disc = s.inset.isFinite ? max(0, min(s.inset, 4096)) : 0, lineWidth = min(s.lineWidth ?? 2, 64)
+        let ink = timer.ink(at: now), disc = FireTimerRingLayout.normalizeDisc(s.inset), lineWidth = FireTimerRingLayout.normalizeLineWidth(s.lineWidth)
         if disc > 0 {
-            c.fill(CGRect(x: ((bounds.width - disc) / 2).rounded(), y: ((bounds.height - disc) / 2).rounded(), width: disc, height: disc), Radii(disc / 2), ink)
+            c.fill(FireTimerRingLayout.discFrame(in: bounds.size, disc: disc), Radii(disc / 2), ink)
         }
-        let geometry = FireTimerGeometry.make(bounds.size, lineWidth: lineWidth)
-        guard timer.state.timed, lineWidth.isFinite, lineWidth > 0, geometry.side > lineWidth else { return timer.stopOverlay() }
+        guard let layout = FireTimerRingBox(size: bounds.size, lineWidth: lineWidth, stateTimed: timer.state.timed) else { return timer.stopOverlay() }
+        let geometry = layout.geometry
         let left = timer.state.remaining(at: now), share = FireTimerTiming.share(left, timeout: timer.state.timeout)
         let ring = c.moved(Double(geometry.origin.x), Double(geometry.origin.y), opacity: 1)
         if share > 0 { ring.arc(geometry.center, Double(geometry.radius), Double(FireTimerTiming.angle(share)), 1.5 * .pi, width: Double(lineWidth), ink) }

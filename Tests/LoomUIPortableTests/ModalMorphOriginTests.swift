@@ -81,4 +81,25 @@ final class ModalMorphOriginTests: XCTestCase {
         XCTAssertNil(landing(layer: nil))
         XCTAssertEqual(asked, 1)
     }
+
+    func testTheRegionTakesOverOnlyWithoutAUsableSource() {
+        func control(_ shape: Origin.Shape) -> Origin.Control { .init(isHeld: false, landsLive: false, live: { nil }, shape: { shape }) }
+        func landed(source: Bool, region: Bool, found: Bool) -> (rect: CGRect?, asked: [String]) {
+            var asked: [String] = []
+            let target = origin().control(usesSource: source, usesRegion: region, source: {
+                asked.append("source")
+                return found ? control(start) : nil
+            }, region: {
+                asked.append("region")
+                return control(current)
+            })
+            return (target?.shape().rect, asked)
+        }
+        XCTAssertEqual(landed(source: true, region: true, found: true).rect, start.rect)
+        XCTAssertEqual(landed(source: true, region: true, found: true).asked, ["source"])
+        XCTAssertEqual(landed(source: true, region: true, found: false).rect, current.rect)
+        XCTAssertEqual(landed(source: false, region: true, found: true).asked, ["region"])
+        XCTAssertNil(landed(source: true, region: false, found: false).rect)
+        XCTAssertEqual(landed(source: false, region: false, found: true).asked, [])
+    }
 }

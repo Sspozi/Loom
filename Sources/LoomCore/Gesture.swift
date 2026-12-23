@@ -35,7 +35,7 @@ package extension LoomGestureHost {
     }
 
     func armDragAfterLongPress(_ pressed: Element) {
-        guard pressed.style.longPressDelay != nil, var g = gestures.drag, let e = g.target.element, !g.active, pressed === e || isDescendant(pressed, of: e) else { return }
+        guard pressed.style.longPressDelay != nil, var g = gestures.drag, let e = g.target.element, !g.active, pressed === e || pressed.isDescendant(of: e) else { return }
         g.active = true
         gestures.drag = g
     }
@@ -49,29 +49,13 @@ package extension LoomGestureHost {
         return dragThreshold(for: e)
     }
 
-    func isDescendant(_ x: Element, of e: Element) -> Bool {
-        var current = x.parent
-        while let c = current {
-            if c === e { return true }
-            current = c.parent
-        }
-        return false
-    }
-
-    func isControl(_ x: Element, scrollOnly: Bool) -> Bool {
-        if x.kind.isScroll || x.kind == .list || x.kind == .hlist { return true }
-        if scrollOnly { return false }
-        return isInteractive(x) || x.style.onPress != nil || x.kind == .textField || x.kind.isFieldInput
-    }
-
     func controlAbove(_ e: Element, at p: CGPoint, scrollOnly: Bool) -> Bool {
-        guard let top = hit(runtime.root, p, { $0 === e || self.isDescendant($0, of: e) || self.isControl($0, scrollOnly: scrollOnly) })?.0 else { return false }
-        return top !== e && !isDescendant(top, of: e)
+        e.isBelowControl(scrollOnly: scrollOnly, isInteractive: { self.isInteractive($0) }, hit: { self.hit(self.runtime.root, p, $0)?.0 })
     }
 
     func pointerDeclinesFocus(at p: CGPoint) -> Bool {
         guard runtime.declinesFocus else { return false }
-        guard let top = hit(runtime.root, p, { $0.style.declinesFocus || self.isControl($0, scrollOnly: false) })?.0 else { return false }
+        guard let top = hit(runtime.root, p, { $0.style.declinesFocus || $0.isPointerControl { self.isInteractive($0) } })?.0 else { return false }
         return top.style.declinesFocus
     }
 
@@ -81,8 +65,7 @@ package extension LoomGestureHost {
         gestures.drag = g
         let dx = p.x - g.start.x, dy = p.y - g.start.y
         if !g.active {
-            let threshold = dragThreshold(for: e)
-            guard dx != 0 || dy != 0, dx * dx + dy * dy >= threshold * threshold else { return false }
+            guard LoomPressTravel.reaches(p, from: g.start, threshold: dragThreshold(for: e)) else { return false }
             g.active = true
             gestures.drag = g
         }
@@ -104,10 +87,9 @@ package extension LoomGestureHost {
     func gestureMouseUp(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         defer { endDrag() }
         guard var g = gestures.drag, let e = g.target.current(in: runtime), let action = e.style.onDrag else { return false }
-        let dx = p.x - g.start.x, dy = p.y - g.start.y
-        guard g.active || (dragThreshold(for: e) == 0 && (dx != 0 || dy != 0)) else { return false }
+        guard g.active || (dragThreshold(for: e) == 0 && LoomPressTravel.reaches(p, from: g.start, threshold: 0)) else { return false }
         if g.samples.last != p { g.samples.add(p, at: time) }
-        runtime.perform(action: action, on: e, arguments: dragArguments(e, &g, dx: dx, dy: dy, ended: true, time: time))
+        runtime.perform(action: action, on: e, arguments: dragArguments(e, &g, dx: p.x - g.start.x, dy: p.y - g.start.y, ended: true, time: time))
         return true
     }
 

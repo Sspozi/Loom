@@ -27,3 +27,7 @@ public protocol LoomHostLayer: AnyObject {
     var isHidden: Bool { get set }
     func removeFromSuperlayer()
 }
+
+package protocol LoomSecretTextHost: LoomHost, LoomFocusTarget {
+    var stringValue: String { get set }
+}

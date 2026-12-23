@@ -53,7 +53,7 @@ extension LoomView {
 final class KeyEntryLayer: LoomLayer {
     weak var view: LoomView?
     let responder = LoomKeyEntryResponder()
-    private(set) lazy var accessibilityEntry = LoomKeyEntryAccessibility(entry: self)
+    private(set) lazy var accessibilityEntry = LoomKeyEntryAccessibility(self)
     private(set) var state = LoomKeyEntryState()
 
     override init() {
@@ -78,7 +78,7 @@ final class KeyEntryLayer: LoomLayer {
 
     override func configure(_ e: Element, theme: LoomTheme) {
         let change = state.show(e.style)
-        if isFocused { accessibilityEntry.post(change) }
+        if isFocused { accessibilityEntry.post(text: change.text, selection: change.selection) }
     }
 
     func send(_ record: Value?) {

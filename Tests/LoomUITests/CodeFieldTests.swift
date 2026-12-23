@@ -307,7 +307,7 @@ final class CodeFieldTests: XCTestCase {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("验证码 12345，一分钟内有效", forType: .string)
         f.focus(0)
-        f.paste()
+        NSApp.sendAction(#selector(NSText.paste(_:)), to: f.responder, from: nil)
         XCTAssertEqual(f.code, "12345")
         w.close()
     }

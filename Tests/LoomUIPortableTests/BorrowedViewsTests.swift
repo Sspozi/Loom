@@ -1,4 +1,4 @@
-@testable import LoomUI
+import LoomCore
 import XCTest
 
 final class BorrowedViewsTests: XCTestCase {

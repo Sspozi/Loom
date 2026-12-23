@@ -1,5 +1,6 @@
-import AppKit
+import Foundation
 import LoomCore
+import LoomCoreAnimationCA
 
 private extension LoomCornerRadii {
     var equal: Bool { topLeading == topTrailing && topLeading == bottomLeading && topLeading == bottomTrailing }
@@ -124,7 +125,7 @@ public final class LoomContextInk {
         case cutout(Shape, Bool, CGFloat)
         case vector(Vector)
         case text(LoomCoreTextBackend.Label, CGRect)
-        case line(CTLine, CGPoint, CGRect, Bool)
+        case line(LoomInkTextLine, CGRect, Bool)
         case clip(Shape, [Paint])
         case gradient(Gradient)
         case picture(Picture)
@@ -135,7 +136,7 @@ public final class LoomContextInk {
         var bounds: CGRect {
             switch self {
             case let .fill(shape, _), let .clip(shape, _), let .cutout(shape, _, _): return shape.bounds
-            case let .stroke(bounds, _, _, _, _), let .text(_, bounds), let .line(_, _, bounds, _), let .masked(bounds, _, _), let .transformed(_, bounds, _), let .shadow(_, bounds, _): return bounds
+            case let .stroke(bounds, _, _, _, _), let .text(_, bounds), let .line(_, bounds, _), let .masked(bounds, _, _), let .transformed(_, bounds, _), let .shadow(_, bounds, _): return bounds
             case let .vector(vector): return vector.bounds
             case let .gradient(gradient): return gradient.shape.bounds
             case let .picture(picture): return picture.clip?.bounds ?? picture.bounds
@@ -156,7 +157,7 @@ public final class LoomContextInk {
                 shape.fill(in: context)
             case let .stroke(_, path, color, width, drawn):
                 context.saveGState()
-                if !drawn { context.setFlatness(NSBezierPath.defaultFlatness) }
+                if !drawn { context.setFlatness(LoomHostInk.defaultFlatness) }
                 context.setLineWidth(width)
                 context.setLineJoin(.miter)
                 context.setLineCap(.butt)
@@ -171,7 +172,7 @@ public final class LoomContextInk {
                 vector.draw(in: context)
             case let .text(text, rect):
                 text.draw(at: rect.origin)
-            case let .line(line, origin, _, smooth):
+            case let .line(line, _, smooth):
                 context.saveGState()
                 let matrix = context.textMatrix
                 let position = context.textPosition
@@ -182,11 +183,11 @@ public final class LoomContextInk {
                 context.setShouldAntialias(true)
                 context.setAllowsFontSmoothing(smoothing)
                 context.setShouldSmoothFonts(smoothing)
-                context.translateBy(x: origin.x, y: origin.y)
+                context.translateBy(x: line.origin.x, y: line.origin.y)
                 context.scaleBy(x: 1, y: -1)
                 context.textMatrix = .identity
                 context.textPosition = .zero
-                CTLineDraw(line, context)
+                line.draw(in: context)
                 context.textMatrix = matrix
                 context.textPosition = position
                 context.restoreGState()
@@ -284,7 +285,7 @@ public final class LoomContextInk {
 
     private struct Shape {
         let bounds: CGRect
-        let path: NSBezierPath?
+        let path: LoomHostInk.BezierShape?
         let outline: CGPath?
         let drawn: Bool
         let circular: Bool
@@ -299,13 +300,13 @@ public final class LoomContextInk {
                 let r = corners.topLeading
                 outline = CGPath(roundedRect: frame, cornerWidth: r, cornerHeight: r, transform: nil)
             } else if ellipse {
-                path = NSBezierPath(ovalIn: frame)
+                path = .oval(in: frame)
                 outline = nil
             } else if let radii = corners, drawn || (!radii.continuous && !radii.masked && !radii.equal) {
                 path = nil
                 outline = radii.path(frame)
             } else {
-                path = radius > 0 ? NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius) : nil
+                path = radius > 0 ? .roundedRect(frame, radius: radius) : nil
                 outline = nil
             }
         }
@@ -313,7 +314,7 @@ public final class LoomContextInk {
         func fill(in context: CGContext) {
             if let outline {
                 context.saveGState()
-                if !drawn && !circular { context.setFlatness(NSBezierPath.defaultFlatness) }
+                if !drawn && !circular { context.setFlatness(LoomHostInk.defaultFlatness) }
                 context.beginPath()
                 context.addPath(outline)
                 if drawn {
@@ -334,7 +335,7 @@ public final class LoomContextInk {
 
         func addClip(in context: CGContext) {
             if let outline {
-                if !drawn && !circular { context.setFlatness(NSBezierPath.defaultFlatness) }
+                if !drawn && !circular { context.setFlatness(LoomHostInk.defaultFlatness) }
                 context.beginPath()
                 context.addPath(outline)
                 context.clip()
@@ -396,16 +397,7 @@ public final class LoomContextInk {
     }
 
     static func drawing(in context: CGContext, flipped: Bool?, _ body: () -> Void) -> Bool {
-        if NSGraphicsContext.current?.cgContext === context {
-            body()
-            return true
-        }
-        guard let flipped else { return false }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: flipped)
-        body()
-        return true
+        LoomHostInk.drawing(in: context, flipped: flipped, body)
     }
 
     private static func label(_ style: ElementStyle, font: LoomFont, color: CGColor? = nil) -> LoomCoreTextBackend.Label {
@@ -485,10 +477,9 @@ public final class LoomContextInk {
     public func attachmentImage() -> LoomImage? {
         guard let operations = displayList.snapshot(), size.width > 0, size.height > 0,
               size.width.isFinite, size.height.isFinite else { return nil }
-        return LoomImage(NSImage(size: size, flipped: true) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            return operations.draw(in: context, dirtyRect: rect)
-        })
+        return LoomHostInk.flippedImage(size: size) { context, rect in
+            operations.draw(in: context, dirtyRect: rect)
+        }
     }
 
     public struct Geometry {
@@ -679,10 +670,9 @@ public final class LoomContextInk {
             guard style.spans.isNull, !style.strikethrough, !style.underline, !readsMarkdown(style) else { return nil }
             let text = label(style, font: font, color: color)
             if style.lineLimit == 1 {
-                guard let layout = text.singleLine(maxWidth: frame.width), let line = layout.lines.first else { return [] }
                 let flush: CGFloat = style.textAlign == .end ? 1 : style.textAlign == .center ? 0.5 : 0
-                let x = CGFloat(CTLineGetPenOffsetForFlush(line, flush, Double(frame.width)))
-                return [.line(line, CGPoint(x: frame.minX + x, y: frame.minY + layout.origins[0].y), frame, style.smoothFonts)]
+                guard let inkLine = LoomInkTextLine(label: text, frame: frame, flush: flush) else { return [] }
+                return [.line(inkLine, frame, style.smoothFonts)]
             }
             let size = text.size
             guard size.width <= frame.width + 1 || frame.height < size.height * 1.5 else { return nil }
@@ -838,178 +828,5 @@ extension LoomView {
         mask.contents = image
         mask.frame = frame
         return mask
-    }
-}
-
-public struct LoomContextText {
-    private enum Storage {
-        case point(LoomCoreTextBackend.Label, CGPoint)
-        case rect(LoomCoreTextBackend.Label, CGRect)
-        case layout(AnyObject, CGPoint)
-        case glyphs(NSLayoutManager, NSTextContainer, CGPoint)
-    }
-
-    private let storage: Storage
-    private var calibrated = false
-
-    public init(_ text: LoomCoreTextBackend.Label, at point: CGPoint) {
-        storage = .point(text, point)
-    }
-
-    public init(_ text: LoomCoreTextBackend.Label, in rect: CGRect) {
-        storage = .rect(text, rect)
-    }
-
-    @available(macOS 12, *)
-    public init(_ manager: NSTextLayoutManager, at point: CGPoint) {
-        storage = .layout(manager, point)
-    }
-
-    public init(_ layoutManager: NSLayoutManager, container: NSTextContainer, at point: CGPoint) {
-        storage = .glyphs(layoutManager, container, point)
-    }
-
-    public func calibrated(_ enabled: Bool = true) -> LoomContextText {
-        var copy = self
-        copy.calibrated = enabled
-        return copy
-    }
-
-    func draw(in context: CGContext, dirtyRect: CGRect) {
-        guard calibrated else { return drawText(in: context, dirtyRect: dirtyRect) }
-        let smooths = LoomContextTextPlan.shouldSmoothFonts(ctmA: context.ctm.a, ctmB: context.ctm.b)
-        context.saveGState()
-        context.setAllowsFontSubpixelPositioning(true)
-        context.setShouldSubpixelPositionFonts(true)
-        context.setAllowsAntialiasing(true)
-        context.setShouldAntialias(true)
-        context.setAllowsFontSmoothing(smooths)
-        context.setShouldSmoothFonts(smooths)
-        drawText(in: context, dirtyRect: dirtyRect)
-        context.restoreGState()
-    }
-
-    private func drawText(in context: CGContext, dirtyRect: CGRect) {
-        switch storage {
-        case let .point(text, point):
-            text.draw(at: point)
-        case let .rect(text, rect):
-            text.draw(in: rect)
-        case let .layout(storage, origin):
-            guard #available(macOS 12, *), let manager = storage as? NSTextLayoutManager else { return }
-            context.saveGState()
-            context.translateBy(x: origin.x, y: origin.y)
-            manager.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
-                fragment.draw(at: fragment.layoutFragmentFrame.origin, in: context)
-                return true
-            }
-            context.restoreGState()
-        case let .glyphs(manager, container, origin):
-            let visible = LoomContextTextPlan.visibleGlyphRect(dirtyRect: dirtyRect, origin: origin)
-            let glyphs = manager.glyphRange(forBoundingRect: visible, in: container)
-            guard LoomContextTextPlan.shouldDrawGlyphs(length: glyphs.length) else { return }
-            manager.drawBackground(forGlyphRange: glyphs, at: origin)
-            manager.drawGlyphs(forGlyphRange: glyphs, at: origin)
-        }
-    }
-}
-
-public typealias LoomContextPaint = LoomPaintPlan<LoomContextCanvas>
-
-public struct LoomContextCanvas: LoomPaintCanvas {
-    public enum Shape {
-        case rect(CGRect)
-        case ellipse(CGRect)
-        case path(CGPath)
-        case bezier(NSBezierPath)
-
-        fileprivate func addClip(in context: CGContext) {
-            switch self {
-            case let .rect(rect): context.clip(to: rect)
-            case let .ellipse(rect):
-                context.addEllipse(in: rect)
-                context.clip()
-            case let .path(path):
-                context.addPath(path)
-                context.clip()
-            case let .bezier(path): path.addClip()
-            }
-        }
-
-        fileprivate func fill(in context: CGContext) {
-            switch self {
-            case let .rect(rect): context.fill(rect)
-            case let .ellipse(rect): context.fillEllipse(in: rect)
-            case let .path(path):
-                context.addPath(path)
-                context.fillPath()
-            case let .bezier(path): path.fill()
-            }
-        }
-
-        fileprivate func stroke(in context: CGContext, width: CGFloat) {
-            switch self {
-            case let .rect(rect): context.stroke(rect)
-            case let .ellipse(rect): context.strokeEllipse(in: rect)
-            case let .path(path):
-                context.addPath(path)
-                context.strokePath()
-            case let .bezier(path):
-                path.lineWidth = width
-                path.stroke()
-            }
-        }
-    }
-
-    public enum Color {
-        case appKit(NSColor)
-        case coreGraphics(CGColor)
-
-        fileprivate func setFill(in context: CGContext) {
-            switch self {
-            case let .appKit(color): color.setFill()
-            case let .coreGraphics(color): context.setFillColor(color)
-            }
-        }
-
-        fileprivate func setStroke(in context: CGContext) {
-            switch self {
-            case let .appKit(color): color.setStroke()
-            case let .coreGraphics(color): context.setStrokeColor(color)
-            }
-        }
-    }
-
-    let context: CGContext
-
-    public func save() { context.saveGState() }
-    public func restore() { context.restoreGState() }
-    public func translate(x: CGFloat, y: CGFloat) { context.translateBy(x: x, y: y) }
-    public func scale(x: CGFloat, y: CGFloat) { context.scaleBy(x: x, y: y) }
-    public func concatenate(_ transform: CGAffineTransform) { context.concatenate(transform) }
-    public func clip(to shape: Shape) { shape.addClip(in: context) }
-    public func clip(to rect: CGRect, mask: CGImage) { context.clip(to: rect, mask: mask) }
-    public func setFill(_ color: Color) { color.setFill(in: context) }
-    public func setStroke(_ color: Color) { color.setStroke(in: context) }
-    public func setLine(width: CGFloat) { context.setLineWidth(width) }
-    public func setLine(cap: CGLineCap) { context.setLineCap(cap) }
-    public func setLine(join: CGLineJoin) { context.setLineJoin(join) }
-    public func setLine(dash: [CGFloat]) { context.setLineDash(phase: 0, lengths: dash) }
-    public func fill(_ shape: Shape) { shape.fill(in: context) }
-    public func fill(rect: CGRect) { context.fill(rect) }
-    public func stroke(_ shape: Shape, width: CGFloat) { shape.stroke(in: context, width: width) }
-    public func draw(text: LoomContextText, dirtyRect: CGRect) { text.draw(in: context, dirtyRect: dirtyRect) }
-    public func draw(ink: LoomContextInk, dirtyRect: CGRect) { ink.draw(in: context, dirtyRect: dirtyRect) }
-}
-
-extension LoomPaintPlan where Canvas == LoomContextCanvas {
-    @discardableResult
-    public func draw(in context: CGContext, dirtyRect: CGRect) -> Bool {
-        LoomContextInk.drawing(in: context, flipped: nil) { replay(on: LoomContextCanvas(context: context), dirtyRect: dirtyRect) }
-    }
-
-    @discardableResult
-    public func draw(in context: CGContext, dirtyRect: CGRect, flipped: Bool) -> Bool {
-        LoomContextInk.drawing(in: context, flipped: flipped) { replay(on: LoomContextCanvas(context: context), dirtyRect: dirtyRect) }
     }
 }

@@ -181,34 +181,24 @@ final class FlatLayer: LoomLayer {
 }
 
 extension Flattener {
-    private enum Scope {
-        case row
-        case drawnRoot
-        case child
-    }
-
     static func isFlattenable(_ e: Element) -> Bool {
-        hasFlatStyles(e, scope: .row)
+        hasFlatStyles(e, scope: .row, drawsItself: drawsItself)
     }
 
     static func isDrawnTextBox(_ e: Element) -> Bool {
         let s = e.style
         guard isTextBox(e), s.pressColor == nil, !e.defaultHoverFeedback, let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius), radii.drawn, radii.uniform != nil else { return false }
-        return hasFlatStyles(e, scope: .drawnRoot)
+        return hasFlatStyles(e, scope: .drawnRoot, drawsItself: drawsItself)
     }
 
-    private static func hasFlatStyles(_ e: Element, scope: Scope) -> Bool {
+    private static func drawsItself(_ e: Element) -> Bool {
         let s = e.style
-        if needsOwnLayer(s, isDrawnShape: scope == .drawnRoot) { return false }
-        if s.flipsForRightToLeft { return false }
-        if e.kind == .text && (!s.secretText.isEmpty || s.selectable || TextSystem.hasSpoilers(s) || TextSystem.hasEmoji(s) || !s.counter.isEmpty || s.roll != .null || (e.textLayout as? TextBox).map({ $0.rastersOnMain || !$0.spoilers.isEmpty || !$0.emojis.isEmpty }) == true) { return false }
-        if s.hasStateContent || s.crossfade > 0 || s.hardEdges || s.aboveNatives || s.belowNatives { return false }
-        if e.kind == .image && (!s.checkmark.isEmpty || LoomImageNames.isWatched(LoomSymbolStyle.fallback(e, name: s.image) ?? s.image) || Renderer.viewportRect(s.contentMode) != nil) { return false }
-        if scope != .child && !hasFlatKinds(e) { return false }
-        for c in e.children {
-            if blendsAsGroup(c) || !hasFlatStyles(c, scope: .child) { return false }
+        guard e.kind == .text else {
+            return LoomImageNames.isWatched(LoomSymbolStyle.fallback(e, name: s.image) ?? s.image) || Renderer.viewportRect(s.contentMode) != nil
         }
-        return true
+        if TextSystem.hasSpoilers(s) || TextSystem.hasEmoji(s) { return true }
+        guard let box = e.textLayout as? TextBox else { return false }
+        return box.rastersOnMain || !box.spoilers.isEmpty || !box.emojis.isEmpty
     }
 
     static func ops(_ e: Element, theme: LoomTheme, scale: CGFloat, text: TextSystem? = nil) -> [DrawOp] {

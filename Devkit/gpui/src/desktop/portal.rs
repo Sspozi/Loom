@@ -1,6 +1,7 @@
 use location::LoomLocation;
 use safer_ffi::prelude::*;
 use settings::LoomPortalAppearance;
+use shortcuts::{Shortcut, Signal};
 use std::{
     collections::HashMap,
     num::NonZeroU32,
@@ -15,6 +16,7 @@ use zbus::{
 
 mod location;
 mod settings;
+mod shortcuts;
 
 const BUS: &str = "org.freedesktop.DBus";
 const SERVICE: &str = "org.freedesktop.portal.Desktop";
@@ -107,6 +109,15 @@ fn is_genuine(kind: Type, sender: &str, owner: &str) -> bool {
     !sender.is_empty() && (sender == owner || kind == Type::Error && sender == BUS)
 }
 
+fn list(event: Event, shortcuts: &[Shortcut]) {
+    for shortcut in shortcuts {
+        emit(event, 8, 0, 0, &shortcut.id);
+        if let Some(trigger) = &shortcut.trigger {
+            emit(event, 9, 0, 0, trigger);
+        }
+    }
+}
+
 fn receive(event: Event, located: Located, message: &Message) {
     let header = message.header();
     let sender = header.sender().map(|name| name.as_str()).unwrap_or_default();
@@ -124,6 +135,12 @@ fn receive(event: Event, located: Located, message: &Message) {
                 let parsed = (body.data().len() <= BODY_LIMIT)
                     .then(|| body.deserialize::<(u32, HashMap<String, OwnedValue>)>().ok())
                     .flatten();
+                if let Some((0, results)) = &parsed
+                    && let Some(answer) = shortcuts::answer(results)
+                {
+                    list(event, answer.shortcuts.as_deref().unwrap_or_default());
+                    emit(event, 10, 0, answer.shortcuts.is_some() as u32, answer.session.as_deref().unwrap_or_default());
+                }
                 emit(event, 5, 0, parsed.as_ref().map_or(u32::MAX, |(code, _)| *code), path);
                 let (code, uris) = parsed.map_or((u32::MAX, Vec::new()), |(code, results)| outcome(code, results));
                 for uri in &uris {
@@ -139,6 +156,21 @@ fn receive(event: Event, located: Located, message: &Message) {
                     located(session.as_ref().into(), place);
                 }
             }
+            (Some(shortcuts::INTERFACE), Some(member)) if genuine && path == PATH => match shortcuts::signal(member, message) {
+                Some(Signal::Activated(session, id)) => {
+                    emit(event, 8, 0, 0, &id);
+                    emit(event, 11, 0, 1, &session);
+                }
+                Some(Signal::Deactivated(session, id)) => {
+                    emit(event, 8, 0, 0, &id);
+                    emit(event, 11, 0, 0, &session);
+                }
+                Some(Signal::Changed(session, shortcuts)) => {
+                    list(event, &shortcuts);
+                    emit(event, 12, 0, 0, &session);
+                }
+                None => {}
+            },
             (Some(settings::INTERFACE), Some("SettingChanged")) if genuine && path == PATH => {
                 if settings::changed(message) {
                     emit(event, 7, 0, 0, "");
@@ -177,6 +209,7 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
             settings::INTERFACE,
             settings::NAMESPACE
         ),
+        format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{}'", shortcuts::INTERFACE),
         format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
     ];
     for rule in &rules {
@@ -325,6 +358,31 @@ pub fn loom_portal_inhibit(id: u32, token: char_p::Ref<'_>, reason: char_p::Ref<
 pub fn loom_portal_access_camera(id: u32, token: char_p::Ref<'_>) {
     let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
     call(id, CAMERA, "AccessCamera", &(options,));
+}
+
+#[ffi_export]
+pub fn loom_portal_create_shortcuts(id: u32, token: char_p::Ref<'_>, session: char_p::Ref<'_>) {
+    let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("session_handle_token", Value::from(session.to_str()))]);
+    call(id, shortcuts::INTERFACE, "CreateSession", &(options,));
+}
+
+#[ffi_export]
+pub fn loom_portal_bind_shortcut(
+    id: u32,
+    session: char_p::Ref<'_>,
+    shortcut: char_p::Ref<'_>,
+    description: char_p::Ref<'_>,
+    trigger: char_p::Ref<'_>,
+    parent: char_p::Ref<'_>,
+    token: char_p::Ref<'_>,
+) {
+    let session = ObjectPath::try_from(session.to_str()).unwrap_or_default();
+    let mut details = HashMap::from([("description", Value::from(description.to_str()))]);
+    if !trigger.to_str().is_empty() {
+        details.insert("preferred_trigger", Value::from(trigger.to_str()));
+    }
+    let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
+    call(id, shortcuts::INTERFACE, "BindShortcuts", &(session, [(shortcut.to_str(), details)].as_slice(), parent.to_str(), options));
 }
 
 fn close(handle: &str, interface: &str) {

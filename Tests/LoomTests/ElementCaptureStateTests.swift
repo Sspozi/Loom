@@ -113,4 +113,20 @@ final class ElementCaptureStateTests: XCTestCase {
         XCTAssertFalse(afterClear === switched)
         XCTAssertEqual(cache.renderersMade, 3)
     }
+
+    func testOnlyTheLatestReleaseRequestGivesTheRendererBack() {
+        let device = Token()
+        var cache = LoomCaptureRendererCache<Token>()
+        func acquire() -> Token { cache.acquire(device: ObjectIdentifier(device), reuse: { _ in }, make: { Token() }) }
+
+        let first = acquire()
+        let early = cache.requestRelease()
+        XCTAssertTrue(acquire() === first)
+        let late = cache.requestRelease()
+        XCTAssertFalse(cache.release(early))
+        XCTAssertTrue(acquire() === first)
+        XCTAssertTrue(cache.release(late))
+        XCTAssertFalse(acquire() === first)
+        XCTAssertEqual(cache.renderersMade, 2)
+    }
 }

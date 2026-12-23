@@ -99,9 +99,10 @@ extension Painter {
         return shift
     }
 
-    private func icon(_ icon: LoomSearchFieldIcon, _ c: Canvas, _ frame: CGRect, _ ink: Ink) {
+    func icon(_ icon: LoomSearchFieldIcon, _ c: Canvas, _ frame: CGRect, _ ink: Ink) {
         var c = c
-        c.t = Affine.translation(Double(frame.minX), Double(frame.minY)).then(c.t)
+        let fit = Double(frame.width / icon.side)
+        c.t = Affine.scale(fit, fit).then(.translation(Double(frame.minX), Double(frame.minY))).then(c.t)
         let center = CGPoint(x: icon.circle.midX, y: icon.circle.midY), radius = Double(icon.circle.width) / 2, width = Double(LoomSearchFieldIcon.lineWidth)
         guard icon.isSolid else {
             c.arc(center, radius, 0, 2 * .pi, width: width, ink)

@@ -46,8 +46,8 @@ public enum LoomDocs {
     }
 
     public static func page(_ topic: String) -> String? {
-        guard pages.contains(topic), let url = LoomCompilerResources.bundle.url(forResource: topic, withExtension: "md", subdirectory: "Docs") else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
+        guard pages.contains(topic), let root = LoomCompilerResources.bundle.resourceURL else { return nil }
+        return try? String(contentsOf: root.appendingPathComponent("Docs/\(topic).md"), encoding: .utf8)
     }
 
     public static func librariesReference(_ libraries: LoomLibraries) -> String {

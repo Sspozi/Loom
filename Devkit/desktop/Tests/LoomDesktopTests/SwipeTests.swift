@@ -292,7 +292,7 @@ final class SwipeTests: XCTestCase {
         screen.up(CGPoint(x: 200, y: 25), button: 0, clicks: 1, modifiers: 0)
         pass(screen, 0)
         XCTAssertEqual(left(screen), 0)
-        XCTAssertEqual(events, ["tap 0"])
+        XCTAssertEqual(events, [])
     }
 
     func testAClickAScrollEscapeAndAnotherRowCloseTheOpenOne() throws {

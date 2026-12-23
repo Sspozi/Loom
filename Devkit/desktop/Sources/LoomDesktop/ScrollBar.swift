@@ -14,7 +14,7 @@ final class ScrollBar {
         let knobHeight: CGFloat
 
         init?(_ e: Element) {
-            guard e.kind == .scroll, e.style.scrollIndicators, e.maxScrollOffset > 0 else { return nil }
+            guard ScrollBar.scrolls(e), e.style.scrollIndicators, e.maxScrollOffset > 0 else { return nil }
             let insets = e.styleScrollerInsets
             element = e
             top = max(0, insets?.top ?? 0)
@@ -56,6 +56,8 @@ final class ScrollBar {
         return sequence(first: front, next: \.parent).contains { $0 === e } ? (track, at) : nil
         #endif
     }
+
+    static func scrolls(_ e: Element) -> Bool { e.kind == .scroll || e.kind == .tokenField && !e.style.disabled }
 
     static func covers(_ e: Element) -> Bool {
         let s = e.style

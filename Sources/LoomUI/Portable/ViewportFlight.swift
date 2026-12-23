@@ -49,3 +49,30 @@ struct LoomViewportFlight {
                       width: layerRect.width / attached.width, height: height)
     }
 }
+
+struct LoomViewportFlightPlan {
+    let frames: LoomKeyframes
+    let flight: LoomViewportFlight
+    let since: Double
+    let duration: Double
+    let delay: Double
+
+    init?(bubble: LoomKeyframes?, row: LoomKeyframes?, now: @autoclosure () -> Double, maximumDuration: Double) {
+        guard let frames = bubble ?? row, let since = frames.since, let landing = LoomViewportFlight.landing(frames, maximumDuration: maximumDuration),
+              !(now() >= landing), let flight = LoomViewportFlight(bubble: bubble, row: row) else { return nil }
+        self.frames = frames
+        self.flight = flight
+        self.since = since
+        duration = min(frames.duration, maximumDuration)
+        delay = min(frames.delay, maximumDuration)
+    }
+
+    var times: [Double]? {
+        guard let times = frames.times, times.count == flight.count else { return nil }
+        return times
+    }
+
+    func signature(resting: CGRect, attached: CGRect, contentsFlipped: Bool) -> String {
+        "\(since):\(duration):\(delay):\(resting.minX):\(resting.minY):\(resting.width):\(resting.height):\(attached.minX):\(attached.minY):\(attached.width):\(attached.height):\(contentsFlipped):\(flight.count)"
+    }
+}

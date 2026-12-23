@@ -482,13 +482,11 @@ public final class LoomDocumentModal: NSObject {
     }
 
     private func landingControl(_ plan: LoomRecord) -> ModalMorphOrigin<CGImage, CACornerMask, (layer: CALayer, host: NSView)>.Control? {
-        if plan["source"] == .bool(true), let source = morphCandidate() {
-            return .init(view: source, isHeld: source === heldSource, in: rootView.loomView, shape: Self.host.controlShape)
+        morphOrigin.control(usesSource: plan["source"] == .bool(true), usesRegion: plan["region"] == .bool(true)) {
+            morphCandidate().map { .init(view: $0, isHeld: $0 === heldSource, in: rootView.loomView, shape: Self.host.controlShape) }
+        } region: {
+            morphRegionCandidate().map { .init(region: $0, isHeld: heldRegionLands, in: rootView.loomView) }
         }
-        if plan["region"] == .bool(true), let region = morphRegionCandidate() {
-            return .init(region: region, isHeld: heldRegionLands, in: rootView.loomView)
-        }
-        return nil
     }
 
     private func startMorph(from rect: NSRect, image: CGImage?, cornerRadius: CGFloat, corners: CACornerMask) {

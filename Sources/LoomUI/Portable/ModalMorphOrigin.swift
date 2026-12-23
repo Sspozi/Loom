@@ -28,6 +28,11 @@ struct ModalMorphOrigin<Image, Corners, Live> {
         self.shape = landsLive ? nil : shape
     }
 
+    func control(usesSource: Bool, usesRegion: Bool, source: () -> Control?, region: () -> Control?) -> Control? {
+        if usesSource, let control = source() { return control }
+        return usesRegion ? region() : nil
+    }
+
     func landing(on control: Control?, container: CGRect) -> Landing? {
         guard let control else {
             guard let shape, let image else { return nil }

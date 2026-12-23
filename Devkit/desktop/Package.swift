@@ -75,8 +75,8 @@ if let rust = Context.environment["LOOM_ANDROID"] {
     package.targets.first { $0.name == "WindowsClipboard" }?.dependencies.append(.product(name: "IsolatedProcess", package: "PlatformIsolation"))
     #endif
     package.targets += [
-        .target(name: "HostInput"),
-        .testTarget(name: "HostInputTests", dependencies: ["HostInput"]),
+        .target(name: "HostInput", dependencies: ["CLoomHost"]),
+        .testTarget(name: "HostInputTests", dependencies: ["HostInput"], linkerSettings: secondTestLink),
     ]
     package.targets.first { $0.name == "WindowsClipboard" }?.dependencies.append("HostInput")
     for target in package.targets where target.name != "CLoomHost" {

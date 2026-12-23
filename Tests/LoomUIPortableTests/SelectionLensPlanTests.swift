@@ -103,4 +103,25 @@ final class SelectionLensPlanTests: XCTestCase {
         plan.request(right)
         XCTAssertNil(plan.update(lifted: true, transition: .immediate, now: 1).timer)
     }
+
+    func testTheLensModeReportsOnlyRealChanges() {
+        var mode = LoomSelectionLensMode()
+        XCTAssertTrue(mode.update(permitted: false, available: true, enabled: true))
+        XCTAssertEqual(mode.isEnabled, false)
+        XCTAssertFalse(mode.update(permitted: true, available: false, enabled: true))
+        XCTAssertFalse(mode.update(permitted: true, available: true, enabled: false))
+        XCTAssertTrue(mode.update(permitted: true, available: true, enabled: true))
+        XCTAssertEqual(mode.isEnabled, true)
+        XCTAssertFalse(mode.update(permitted: true, available: true, enabled: true))
+        XCTAssertEqual([true, false].map(LoomSelectionLensMode.pillOpacity), [0, 1])
+    }
+
+    func testTheLensIsNotLookedUpWhenTheStyleForbidsIt() {
+        var mode = LoomSelectionLensMode(), lookups = 0
+        func look() -> Bool { lookups += 1; return true }
+        _ = mode.update(permitted: false, available: look(), enabled: look())
+        XCTAssertEqual(lookups, 0)
+        _ = mode.update(permitted: true, available: look(), enabled: look())
+        XCTAssertEqual(lookups, 2)
+    }
 }

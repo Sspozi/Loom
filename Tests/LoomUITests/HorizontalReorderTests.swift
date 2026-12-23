@@ -197,7 +197,7 @@ final class HorizontalReorderTests: XCTestCase {
         XCTAssertEqual(view.moveActions(for: try chip(view, "b")).map(\.name), ["Move Earlier", "Move Later"])
         XCTAssertEqual(view.moveActions(for: try chip(view, "c")).map(\.name), ["Move Earlier"])
         XCTAssertEqual(view.moveActions(for: try chip(view, "all")).map(\.name), [])
-        XCTAssertTrue(view.moveActions(for: try chip(view, "b")).last?.handler?() ?? false)
+        XCTAssertTrue(view.moveActions(for: try chip(view, "b")).last?.handler() ?? false)
         XCTAssertEqual(events, ["move:2,3"])
         XCTAssertEqual(try keys(view), ["all", "a", "c", "b", "add"])
     }

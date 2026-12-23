@@ -18,6 +18,10 @@ struct ModalMorphRun {
         self.landsLive = landsLive
     }
 
+    static func movesContent(of size: CGSize) -> Bool {
+        size.width >= 1 && size.height >= 1
+    }
+
     static func canStart(reducesMotion: Bool, hasContent: Bool, control: CGRect, modal: CGRect) -> Bool {
         !reducesMotion && hasContent && control.width >= 1 && control.height >= 1 && modal.width >= 1 && modal.height >= 1
     }
