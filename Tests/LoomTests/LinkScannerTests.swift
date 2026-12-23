@@ -148,6 +148,40 @@ final class LinkScannerTests: XCTestCase {
         for (text, expected) in cases { XCTAssertEqual(scanned(text), expected, text) }
     }
 
+    func testDecomposedMailNamesKeepTheirOriginalUTF16Ranges() {
+        let addresses = [
+            "josé@example.com", "jose\u{301}@example.com", "e\u{301}ric@example.com", "सीता@example.com",
+            "a\u{323}\u{302}.sales@example.com", "jet.li+e\u{301}@example.com",
+            "cafe\u{301}.com+news@example.com", "mailto:jose\u{301}%23tag@example.com?subject=hi",
+        ]
+        for address in addresses {
+            let prefix = "👋 ("
+            let text = prefix + address + ") @friend #news"
+            let expected = NSRange(location: prefix.utf16.count, length: address.utf16.count)
+            XCTAssertEqual(LoomLinkScanner.ranges(in: Array(text.utf16)), [expected], text)
+            #if !canImport(ObjectiveC)
+            let links = detectedTextLinks(in: text, mentions: true, hashtags: true)
+            XCTAssertEqual(links.map(\.text), [address, "@friend", "#news"], text)
+            XCTAssertEqual(links.first?.range, expected, text)
+            XCTAssertEqual(links.first.map { Array($0.text.utf16) }, Array(address.utf16), text)
+            #endif
+        }
+    }
+
+    func testMailMarksNeedABase() {
+        for prefix in ["\u{301}", "a+\u{301}\u{345}", "a\u{34F}", "a\u{FE0F}", "a#️⃣", "詳\u{301}"] {
+            XCTAssertEqual(scanned(prefix + "bob@example.com"), ["bob@example.com"], prefix)
+        }
+        XCTAssertEqual(scanned("mailto:\u{345}bob@example.com"), [])
+        XCTAssertEqual(scanned("mailto:jose\u{301}#tag@example.com"), [])
+        XCTAssertEqual(scanned("slack://jose\u{301}@example.com"), [])
+    }
+
+    func testLongMailMarkRun() {
+        let address = "jet.li+e" + String(repeating: "\u{301}", count: 64_000) + "@example.com"
+        XCTAssertEqual(LoomLinkScanner.ranges(in: Array(address.utf16)), [NSRange(location: 0, length: address.utf16.count)])
+    }
+
     func testMailNamesThatStartLikeADomainAreLinkedWhole() {
         let cases: [(String, [String])] = [
             ("write to jet.li+news@example.com.", ["jet.li+news@example.com"]),

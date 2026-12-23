@@ -237,12 +237,12 @@ final class SegmentsIconTests: XCTestCase {
         VStack(alignment: .leading) { Segments(titles: [["id": "a", "title": "My gifts"], ["id": "b", "title": "Plush Pepe", "icon": "icon:b"]], binding: $tab).id("s") }
         """)
         let e = try XCTUnwrap(v.element(id: "s"))
-        XCTAssertEqual(v.accessibilityInfo(for: e, prefix: "").value as? String, "Plush Pepe")
+        XCTAssertEqual(v.accessibilityInfo(for: e, prefix: "").value, .text("Plush Pepe"))
         let actions = v.segmentActions(for: e)
         XCTAssertEqual(actions.map(\.name), ["My gifts", "Plush Pepe"])
         XCTAssertEqual(actions.first?.handler?(), true)
         v.updateNow()
         XCTAssertEqual(v.runtime.value(of: "tab"), .int(0))
-        XCTAssertEqual(v.accessibilityInfo(for: e, prefix: "").value as? String, "My gifts")
+        XCTAssertEqual(v.accessibilityInfo(for: e, prefix: "").value, .text("My gifts"))
     }
 }

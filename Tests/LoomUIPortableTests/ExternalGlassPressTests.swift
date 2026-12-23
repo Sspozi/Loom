@@ -56,22 +56,6 @@ final class ExternalGlassPressTests: XCTestCase {
         XCTAssertEqual(probes, 3)
     }
 
-    func testReleasingAButtonStillRestoresItsScaleWhenPressesAreDisabled() {
-        var applied: [Bool] = []
-        func press(_ on: Bool, allowed: Bool, scale: CGFloat = 0.95, layer: Int? = 7) -> Bool {
-            LoomExternalGlassPress.scale(scale, on: on, layer: layer, allowed: allowed) {
-                XCTAssertEqual($0, 7)
-                applied.append(on)
-            }
-        }
-        XCTAssertFalse(press(true, allowed: true, scale: 1))
-        XCTAssertFalse(press(true, allowed: false, layer: nil))
-        XCTAssertTrue(press(true, allowed: true))
-        XCTAssertTrue(press(false, allowed: false))
-        XCTAssertTrue(press(true, allowed: false))
-        XCTAssertEqual(applied, [true, false])
-    }
-
     func testOnlyGroupedGlassUsesAPlacedLayer() {
         XCTAssertEqual(LoomExternalGlassPress.target(grouped: true, placed: 3, own: 1), 3)
         XCTAssertEqual(LoomExternalGlassPress.target(grouped: true, placed: nil, own: 1), 1)
@@ -83,8 +67,6 @@ final class ExternalGlassPressTests: XCTestCase {
             XCTFail("Unexpected platform query")
             return value
         }
-        XCTAssertFalse(LoomExternalGlassPress.scale(1, on: true, layer: unused(1), allowed: unused(true)) { _ in XCTFail() })
-        XCTAssertTrue(LoomExternalGlassPress.scale(0.9, on: false, layer: 1, allowed: unused(true)) { _ in })
         XCTAssertEqual(LoomExternalGlassPress.target(grouped: false, placed: unused(2), own: 1), 1)
         XCTAssertEqual(LoomExternalGlassPress.frame(animated: true, presentation: .zero, model: unused(.null)), .zero)
     }

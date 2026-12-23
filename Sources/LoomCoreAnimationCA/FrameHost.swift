@@ -74,6 +74,8 @@ public enum LoomPlatformScreens {
         NSApp?.keyWindow?.screen ?? NSApp?.mainWindow?.screen ?? NSScreen.main
     }
 
+    package static var main: LoomFrameScreen? { NSScreen.main }
+
     public static func observe(_ changed: @escaping () -> Void) -> () -> Void {
         observe([NSWindow.didBecomeKeyNotification, NSWindow.didChangeScreenNotification, NSApplication.didChangeScreenParametersNotification], on: nil, changed)
     }

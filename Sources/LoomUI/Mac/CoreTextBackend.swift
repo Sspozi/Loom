@@ -1369,3 +1369,51 @@ extension LoomShapedLine {
         context.restoreGState()
     }
 }
+
+extension TextBox {
+    func forEachFindGlyph(revealed: Bool, color: CGColor, budget: inout Int, _ visit: (LoomFindGlyph) -> Void) {
+        func spend(_ count: Int) -> Bool {
+            budget = count <= budget ? budget - count : -1
+            return budget >= 0
+        }
+        func indices(of run: CTRun) -> [Int] {
+            var indices = [CFIndex](repeating: 0, count: CTRunGetGlyphCount(run))
+            CTRunGetStringIndices(run, CFRange(location: 0, length: indices.count), &indices)
+            return indices
+        }
+        func range(of run: CTRun) -> Range<Int> {
+            let range = CTRunGetStringRange(run)
+            return range.location..<range.location + range.length
+        }
+        func runs(of line: CTLine) -> [CTRun] {
+            (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).filter { CTRunGetGlyphCount($0) > 0 }
+        }
+        var truncatedEnds: [Int: Int] = [:]
+        if let source = truncationSource {
+            guard spend(CTLineGetGlyphCount(source)) else { return }
+            for run in runs(of: source) { truncatedEnds.merge(LoomGlyphClusters.ends(of: indices(of: run), in: range(of: run))) { $1 } }
+        }
+        let source = LoomFindGlyphSource(string, without: emojis.map(\.range) + images.map(\.range) + (revealed ? [] : spoilers))
+        for (lineIndex, line) in lines.enumerated() {
+            guard origins.indices.contains(lineIndex) else { continue }
+            for run in runs(of: line) {
+                let count = CTRunGetGlyphCount(run)
+                guard spend(count) else { return }
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                guard attributes[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] == nil, (runInk(attributes) ?? color).alpha > 0 else { continue }
+                let starts = indices(of: run)
+                let clusters = LoomGlyphClusters(starts, in: range(of: run))
+                var positions = [CGPoint](repeating: .zero, count: count)
+                var advances = [CGSize](repeating: .zero, count: count)
+                CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+                CTRunGetAdvances(run, CFRange(location: 0, length: count), &advances)
+                var ascent: CGFloat = 0, descent: CGFloat = 0
+                CTRunGetTypographicBounds(run, CFRange(location: 0, length: count), &ascent, &descent, nil)
+                for (i, start) in starts.enumerated() {
+                    let ink = LoomFindGlyphSource.Ink(position: positions[i], advance: advances[i].width, ascent: ascent, descent: descent)
+                    if let glyph = source.glyph(from: start, to: truncatedEnds[start] ?? clusters.end(ofGlyph: i), ink: ink, origin: origins[lineIndex], line: lineIndex) { visit(glyph) }
+                }
+            }
+        }
+    }
+}

@@ -38,25 +38,48 @@ private struct LoomMenuBubbleSpring {
     }
 }
 
-package struct LoomMenuBubble {
-    package struct Frame {
+public struct LoomMenuBubble {
+    public struct Frame: Equatable {
         package let fraction: Double
-        package let scale: CGFloat
-        package let opacity: CGFloat
-        package let radius: CGFloat
+        public let scale: CGFloat
+        public let opacity: CGFloat
+        public let radius: CGFloat
     }
+
+    public static let appearScale: CGFloat = 0.42
+    public static let fadeDuration = 0.2
+    private static let fade = LoomTimingCurve(.named("default"))
 
     package let frames: [Frame]
     package let morphsCorner: Bool
 
     package init(fromScale: CGFloat, restingRadius: CGFloat, size: CGSize) {
-        let pillRadius = max(restingRadius, floor(min(size.width, size.height) / 2))
+        let pillRadius = Self.pillRadius(restingRadius, size)
         let openness = Self.openness
         morphsCorner = pillRadius > restingRadius
         frames = openness.enumerated().map { index, open in
-            Frame(fraction: Double(index) / Double(openness.count - 1), scale: fromScale + (1 - fromScale) * open,
-                  opacity: Self.opacity(open), radius: pillRadius + (restingRadius - pillRadius) * open)
+            Self.frame(open, fraction: Double(index) / Double(openness.count - 1), fromScale: fromScale, pillRadius: pillRadius, restingRadius: restingRadius)
         }
+    }
+
+    private static func pillRadius(_ restingRadius: CGFloat, _ size: CGSize) -> CGFloat {
+        max(restingRadius, floor(min(size.width, size.height) / 2))
+    }
+
+    private static func frame(_ open: CGFloat, fraction: Double, fromScale: CGFloat, pillRadius: CGFloat, restingRadius: CGFloat) -> Frame {
+        Frame(fraction: fraction, scale: fromScale + (1 - fromScale) * open,
+              opacity: opacity(open), radius: pillRadius + (restingRadius - pillRadius) * open)
+    }
+
+    public static func frame(at time: Double, fromScale: CGFloat = appearScale, restingRadius: CGFloat, size: CGSize) -> Frame? {
+        guard time < duration else { return nil }
+        let fraction = max(0, time / duration), place = fraction * Double(openness.count - 1), index = min(Int(place), openness.count - 2)
+        let open = openness[index] + (openness[index + 1] - openness[index]) * CGFloat(place - Double(index))
+        return frame(open, fraction: fraction, fromScale: fromScale, pillRadius: pillRadius(restingRadius, size), restingRadius: restingRadius)
+    }
+
+    public static func fadeOpacity(at time: Double) -> Double? {
+        time < fadeDuration ? 1 - fade.value(at: time / fadeDuration) : nil
     }
 
     package static let duration = LoomMenuBubbleSpring.open.settlingTime

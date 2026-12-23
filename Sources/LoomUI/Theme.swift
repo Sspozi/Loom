@@ -262,32 +262,8 @@ public struct LoomTheme {
     }
 
     func resolve(_ ref: ColorRef) -> CGColor? {
-        switch ref {
-        case let .token(t): return colors[t] ?? shade(t)
-        case let .rgba(v):
-            let literal = LoomTheme.rgb(v >> 8, CGFloat(v & 0xff) / 255)
-            return colorFilter?.apply(literal) ?? literal
-        case let .themed(light, dark): return resolve(isDark ? dark : light)
-        case let .alpha(base, o):
-            guard let c = resolve(base) else { return nil }
-            return c.copy(alpha: c.alpha * CGFloat(o)) ?? c
-        case let .fixed(base, o):
-            guard let c = resolve(base) else { return nil }
-            return c.copy(alpha: CGFloat(o)) ?? c
-        case let .shade(base, k):
-            guard let c = resolve(base) else { return nil }
-            return LoomTheme.shaded(c, CGFloat(k))
-        case let .mix(a, b, t):
-            guard let x = resolve(a).flatMap(LoomTheme.srgbComponents), let y = resolve(b).flatMap(LoomTheme.srgbComponents) else { return nil }
-            let c = ColorRef.mixedComponents(x, y, t).map { CGFloat($0) }
-            return CGColor.loomSRGB(red: c[0], green: c[1], blue: c[2], alpha: c[3])
-        case let .mixColors(from, to, fraction):
-            guard let a = resolve(from), let b = resolve(to) else { return nil }
-            return LoomTheme.mixed(a, b, CGFloat(fraction))
-        case let .mixHSB(from, to, fraction):
-            guard let a = resolve(from).flatMap(LoomTheme.srgbComponents), let b = resolve(to).flatMap(LoomTheme.srgbComponents) else { return nil }
-            return LoomTheme.mixedHSB(a, b, fraction)
-        }
+        if case let .token(token) = ref, let color = colors[token] { return color }
+        return LoomThemeColors(colors: colors, isDark: isDark, filter: colorFilter).resolve(ref)
     }
 
     static func mixedHSB(_ from: [Double], _ to: [Double], _ fraction: Double) -> CGColor? {
@@ -330,11 +306,6 @@ public struct LoomTheme {
         if mixes.count > 64 { mixes.removeAll() }
         mixes[key] = made
         return made
-    }
-
-    func shade(_ token: String) -> CGColor? {
-        guard let shade = ColorRef.shadedToken(token), let c = colors[shade.base] else { return nil }
-        return LoomTheme.shaded(c, CGFloat(shade.factor))
     }
 
     struct ShadeKey: Hashable {
@@ -380,6 +351,36 @@ public struct LoomTheme {
         let designed = LoomThemeFonts.design(of: spec).map { font.designed($0, size: size) } ?? font
         guard let features = spec.features else { return designed }
         return designed.featured(features, size: size)
+    }
+}
+
+private struct LoomThemeColors: LoomColorLookup {
+    let colors: [String: CGColor]
+    let isDark: Bool
+    let filter: LoomColorFilter?
+
+    func named(_ token: String) -> CGColor? { colors[token] }
+
+    func literal(_ rgba: UInt32) -> CGColor {
+        let color = LoomTheme.rgb(rgba >> 8, CGFloat(rgba & 0xff) / 255)
+        return filter?.apply(color) ?? color
+    }
+
+    func faded(_ color: CGColor, by opacity: Double) -> CGColor { color.copy(alpha: color.alpha * CGFloat(opacity)) ?? color }
+    func opaque(_ color: CGColor, alpha: Double) -> CGColor { color.copy(alpha: CGFloat(alpha)) ?? color }
+    func shaded(_ color: CGColor, by factor: Double) -> CGColor? { LoomTheme.shaded(color, CGFloat(factor)) }
+
+    func mixed(_ from: CGColor, _ to: CGColor, at fraction: Double) -> CGColor? {
+        guard let a = LoomTheme.srgbComponents(from), let b = LoomTheme.srgbComponents(to) else { return nil }
+        let c = ColorRef.mixedComponents(a, b, fraction).map { CGFloat($0) }
+        return CGColor.loomSRGB(red: c[0], green: c[1], blue: c[2], alpha: c[3])
+    }
+
+    func blended(_ from: CGColor, _ to: CGColor, at fraction: Double) -> CGColor? { LoomTheme.mixed(from, to, CGFloat(fraction)) }
+
+    func blendedHSB(_ from: CGColor, _ to: CGColor, at fraction: Double) -> CGColor? {
+        guard let a = LoomTheme.srgbComponents(from), let b = LoomTheme.srgbComponents(to) else { return nil }
+        return LoomTheme.mixedHSB(a, b, fraction)
     }
 }
 

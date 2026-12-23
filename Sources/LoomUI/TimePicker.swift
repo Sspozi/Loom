@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+@_exported import struct LoomCore.LoomTimeValue
 
 extension LoomView {
     public var focusesKeyField: Bool {

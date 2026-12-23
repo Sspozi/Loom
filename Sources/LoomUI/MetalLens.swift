@@ -11,8 +11,7 @@ final class LoomMetalLens {
     let pill = LoomLensLayers.plain()
     let output = LoomMetalGlassLayer()
     private var link: LoomFrameLink?
-    private var surfaces: [LoomGlassSurface] = []
-    private var next = 0
+    private var surfaces = LoomSurfaceRing<LoomGlassSurface>()
     private(set) var inFlight = 0
     private var springs = LoomGlassLensSprings()
     private var dark = false
@@ -75,7 +74,7 @@ final class LoomMetalLens {
             l.removeFromSuperlayer()
         }
         output.contents = nil
-        surfaces = []
+        surfaces.clear()
         springs.remove()
     }
 
@@ -100,15 +99,11 @@ final class LoomMetalLens {
               let copy = LoomLayerCopy(root, presentation: !LoomMetalGlass.stills, limit: LoomLayerCopyLimit(stop: output, skipped: [], clip: plan.canvas)),
               let backdrop = pipelines.capture(copy, origin: plan.canvas.origin, width: plan.width, height: plan.height, scale: scale,
                                                background: root.backgroundColor ?? CGColor(gray: 1, alpha: 1), space: LoomRasterSpace.sRGB, owner: self) else { return }
-        if surfaces.count < 3 || surfaces[0].width != plan.width || surfaces[0].height != plan.height {
-            surfaces = (0..<3).compactMap { _ in LoomShaders.shared.makeStillTarget(width: plan.width, height: plan.height)?.0 }
-            next = 0
-        }
-        guard surfaces.count == 3,
-              let target = pipelines.device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(plan.width, plan.height), iosurface: surfaces[next], plane: 0) else { return }
+        guard let surface = surfaces.current(fits: { $0.width == plan.width && $0.height == plan.height },
+                                             make: { LoomShaders.shared.makeStillTarget(width: plan.width, height: plan.height)?.0 }),
+              let target = pipelines.device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(plan.width, plan.height), iosurface: surface, plane: 0) else { return }
         let content = pipelines.lensContent(plan, rect: rect, canvas: canvas, scale: Double(scale), progress: progress, dark: dark)
-        let surface = surfaces[next]
-        next = (next + 1) % 3
+        surfaces.advance()
         let place = { [weak self, weak host] in
             guard let self, let host else { return }
             let f = host.convert(plan.canvas, from: root)

@@ -25,6 +25,7 @@ final class ElementInspectionTests: XCTestCase {
         }
 
         func drawnFrameInRoot(_ element: Element) -> CGRect { frames[element.style.id] ?? element.frame }
+        func isInteractive(_ element: Element) -> Bool { element.style.onTap != nil }
         func inspectionColor(_ ref: ColorRef) -> [CGFloat]? { ref == .token("text") ? [0, 0.5, 1, 1] : nil }
         func inspectionText(_ style: Style, fitting width: CGFloat?) -> (font: String, fullWidth: CGFloat?, lines: Int) {
             measured.append(width)
@@ -129,5 +130,65 @@ final class ElementInspectionTests: XCTestCase {
             .record(["frame": .list(frame.map(Value.int)), "x": .int(2), "y": .int(3), "width": .int(5), "height": .int(7)]),
             .record(["id": .string("last")])
         ])
+    }
+
+    @MainActor private func tree(_ host: Host, _ query: ElementInspectionQuery) -> [String] {
+        host.inspectionTree(query).map { "\($0["depth"]!) \($0["id"] as? String ?? "\($0["kind"]!)")" }
+    }
+
+    private let nested = """
+    VStack {
+        if true { Text("a").id("a") }
+        VStack { Text("b").id("b") Text("c").hidden(true).id("c") }.id("box")
+        Text("d").opacity(0.5).onTap { }.id("d")
+    }.id("root")
+    """
+
+    @MainActor func testTheTreeSkipsTransparentLevelsAndHiddenElements() async throws {
+        let host = try Host(nested)
+        XCTAssertEqual(tree(host, .init(limit: 50)), ["0 root", "1 a", "1 box", "2 b", "1 d"])
+        XCTAssertEqual(tree(host, .init(limit: 50, details: true)), ["0 root", "1 a", "1 box", "2 b", "2 c", "1 d"])
+        XCTAssertEqual(tree(host, .init(limit: 3)), ["0 root", "1 a", "1 box"])
+        XCTAssertTrue(tree(host, .init(limit: 0)).isEmpty)
+        let rows = host.inspectionTree(.init(limit: 50))
+        XCTAssertEqual(rows.last?["tappable"] as? Bool, true)
+        XCTAssertNil(rows.first?["path"])
+    }
+
+    @MainActor func testOneElementIsFoundByIdOrPathAndAQuestionStopsAtIt() async throws {
+        let host = try Host(nested)
+        XCTAssertEqual(tree(host, .init(limit: 50, details: true, element: "box")), ["0 box", "1 b", "1 c"])
+        let path = try XCTUnwrap(host.inspectionTree(.init(limit: 50, details: true, element: "box")).first?["path"] as? String)
+        XCTAssertEqual(tree(host, .init(limit: 50, details: true, element: path)), ["0 box", "1 b", "1 c"])
+        XCTAssertEqual(tree(host, .init(limit: 50, details: true, element: "box", question: "size?")), ["0 box"])
+        XCTAssertTrue(tree(host, .init(limit: 50, details: true, element: "nope")).isEmpty)
+    }
+
+    @MainActor func testASpentBudgetMarksTheLastRow() async throws {
+        let host = try Host("VStack { for i in range(40) { Text(\"row \\(i)\").id(\"r\\(i)\") } }.id(\"root\")")
+        let short = host.inspectionTree(.init(limit: 100, details: true, tokens: 256))
+        XCTAssertGreaterThan(short.count, 1)
+        XCTAssertLessThan(short.count, 41)
+        XCTAssertEqual(short.last?["more"] as? Bool, true)
+        XCTAssertNil(short.first?["more"])
+        let whole = host.inspectionOfEverything()
+        XCTAssertEqual(whole.count, 41)
+        XCTAssertNil(whole.last?["more"])
+    }
+
+    @MainActor func testSecretsStayOutOfTheTreeAndTextIsCut() async throws {
+        let host = try Host("""
+        state pin = "sample-code"
+        state name = "\(String(repeating: "x", count: 300))"
+        VStack { TextField("Code", text: $pin).secure().id("pin") TextField("Name", text: $name).id("name") }
+        """)
+        let rows = host.inspectionTree(.init(limit: 50, details: true))
+        let pin = try XCTUnwrap(rows.first { $0["id"] as? String == "pin" }), name = try XCTUnwrap(rows.first { $0["id"] as? String == "name" })
+        XCTAssertEqual(pin["secure"] as? Bool, true)
+        XCTAssertEqual(pin["text"] as? String, LoomRuntime.redacted)
+        XCTAssertNil(pin["value"])
+        XCTAssertEqual((name["text"] as? String)?.count, 256)
+        XCTAssertNotNil(name["value"])
+        XCTAssertEqual((host.inspectionTree(.init(limit: 50)).last?["text"] as? String)?.count, 300)
     }
 }

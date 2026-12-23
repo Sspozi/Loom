@@ -1,6 +1,5 @@
 import Foundation
 import LoomCore
-@testable import LoomUI
 import XCTest
 
 final class ChartPreviewPlotStepTests: XCTestCase {

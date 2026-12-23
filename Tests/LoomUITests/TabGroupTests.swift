@@ -263,7 +263,6 @@ final class TabGroupTests: XCTestCase {
     }
 
     func testTheTabGroupRoleIsExposedToVoiceOverWithItsTabsInside() throws {
-        XCTAssertEqual(LoomView.role(named: "tabGroup"), .tabGroup)
         let view = try makeView()
         let group = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }.first { $0.accessibilityRole() == .tabGroup })
         let tabs = group.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement } ?? []

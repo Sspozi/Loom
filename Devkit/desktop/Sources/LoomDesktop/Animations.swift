@@ -340,16 +340,6 @@ private struct DesktopKeyframes {
                 look.pathStroke = StrokeTrim(start: start ?? trim.start, end: end ?? trim.end)
             }
         }
-        if let width = sample("width") {
-            let size = CGFloat(max(0, width))
-            if !e.style.anchor.isNull { look.frame.origin.x += (look.frame.width - size) * look.turn.anchor.x }
-            look.frame.size.width = size
-        }
-        if let height = sample("height") {
-            let size = CGFloat(max(0, height))
-            if !e.style.anchor.isNull { look.frame.origin.y += (look.frame.height - size) * look.turn.anchor.y }
-            look.frame.size.height = size
-        }
         if let value = sample("blur") { look.blur = min(200, max(0, value)) }
         if let value = sample("shadowOpacity") { look.shadowOpacity = min(1, max(0, value)) }
         if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
@@ -359,6 +349,7 @@ private struct DesktopKeyframes {
         let scale = sample("scale")
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
         if let value = sample("scaleY") ?? scale { look.turn.sy = value }
+        look.frame = LoomKeyframeSizes.frame(look.frame, width: sample("width"), height: sample("height"), anchor: e.style.transformAnchor, movesAnchor: e.style.anchor == .null)
         if let value = sample("cornerRadius") { look.radii = Radii(max(0, value)) }
         if let ink = fill?.ink(at: u, palette: palette) {
             if e.kind == .divider { look.dividerInk = ink }
@@ -374,6 +365,7 @@ final class Animations {
         let link: ElementLink
         let host: ObjectIdentifier?
         var frames: DesktopKeyframes?
+        var settling: SettlingKeyframes?
         var paint = 0
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>
@@ -441,14 +433,23 @@ final class Animations {
     func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool) -> (look: Shown, running: Bool) {
         let id = ObjectIdentifier(e), s = e.style
         func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
-            guard !reduced, let k = s.keyframes else {
-                motion.frames = nil
+            guard !reduced else {
+                (motion.frames, motion.settling) = (nil, nil)
                 return (model, motion.running)
             }
-            if motion.frames?.source != k { motion.frames = DesktopKeyframes(k, for: e, at: time) }
             var output = model
+            if motion.settling?.apply(to: &output, at: time) == false { motion.settling = nil }
+            if motion.frames?.source != s.keyframes {
+                if let old = motion.frames {
+                    var left = output
+                    motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time) ? SettlingKeyframes(leaving: old.source, shown: left, at: time) : nil
+                    output = model
+                    _ = motion.settling?.apply(to: &output, at: time)
+                }
+                motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: time) }
+            }
             let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time) == true
-            return (output, playing || motion.running)
+            return (output, playing || motion.settling != nil || motion.running)
         }
         guard let motion = motions[id], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else {
             let made = Motion(e, look)

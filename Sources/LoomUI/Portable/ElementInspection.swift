@@ -9,6 +9,7 @@ protocol ElementInspectionHost: AnyObject {
     var pressed: Element? { get }
     var hovered: Element? { get }
     func drawnFrameInRoot(_ element: Element) -> CGRect
+    func isInteractive(_ element: Element) -> Bool
     func inspectionColor(_ ref: ColorRef) -> [CGFloat]?
     func inspectionText(_ style: Style, fitting width: CGFloat?) -> (font: String, fullWidth: CGFloat?, lines: Int)
 }
@@ -51,7 +52,7 @@ extension ElementInspectionHost {
         var hidden = s.hidden || s.opacity <= 0
         var parent = e.parent
         var containers = [[String: Any]]()
-        func insets(_ i: Insets) -> [CGFloat] { [i.top, i.leading, i.bottom, i.trailing] }
+        func insets(_ i: Insets) -> [Double] { [i.top, i.leading, i.bottom, i.trailing].map { Double($0) } }
         while let p = parent {
             let ps = p.style.snapshot
             hidden = hidden || ps.hidden || ps.opacity <= 0
@@ -61,8 +62,8 @@ extension ElementInspectionHost {
                 visible = visible.intersection(clip)
             }
             if !p.kind.isTransparent, containers.count < (position || text ? 8 : 1) {
-                var container: [String: Any] = ["parent": name(p), "kind": "\(p.kind)", "size": [p.frame.width, p.frame.height]]
-                if let gap = ps.spacing { container["spacing"] = gap }
+                var container: [String: Any] = ["parent": name(p), "kind": "\(p.kind)", "size": [Double(p.frame.width), Double(p.frame.height)]]
+                if let gap = ps.spacing { container["spacing"] = Double(gap) }
                 if ps.align != .null { container["align"] = ps.align.asString }
                 if ps.padding != Insets() { container["padding"] = insets(ps.padding) }
                 if ps.width != nil || ps.height != nil { container["frame"] = [axis(ps.width, ps.maxWidth), axis(ps.height, ps.maxHeight)] }
@@ -90,9 +91,9 @@ extension ElementInspectionHost {
         }
         if !color {
             var layout: [String: Any] = ["width": axis(s.width, s.maxWidth), "height": axis(s.height, s.maxHeight)]
-            if s.grow > 0 { layout["grow"] = s.grow }
+            if s.grow > 0 { layout["grow"] = Double(s.grow) }
             if s.padding != Insets() { layout["padding"] = insets(s.padding) }
-            if let gap = s.spacing { layout["spacing"] = gap }
+            if let gap = s.spacing { layout["spacing"] = Double(gap) }
             if s.align != .null { layout["align"] = s.align.asString }
             if s.alignSelf != .null { layout["alignSelf"] = s.alignSelf.asString }
             if !containers.isEmpty { layout["containers"] = containers }
@@ -109,9 +110,9 @@ extension ElementInspectionHost {
             ink("background", s.background)
             ink("tint", s.tint)
             ink("borderColor", s.borderColor)
-            if s.borderWidth != 0 { style["borderWidth"] = s.borderWidth }
-            if s.opacity != 1 { style["opacity"] = s.opacity }
-            if s.cornerRadius != 0 { style["cornerRadius"] = s.cornerRadius }
+            if s.borderWidth != 0 { style["borderWidth"] = Double(s.borderWidth) }
+            if s.opacity != 1 { style["opacity"] = Double(s.opacity) }
+            if s.cornerRadius != 0 { style["cornerRadius"] = Double(s.cornerRadius) }
         }
         if !color, e.kind == .text, item["secure"] == nil, !s.text.isEmpty {
             let available = max(0, e.frame.width - s.padding.horizontal)
@@ -120,7 +121,7 @@ extension ElementInspectionHost {
             style["fontFrom"] = s.font.style ?? (s.fontSet ? ".font" : "default")
             if let full = metrics.fullWidth {
                 let truncated = s.lineLimit > 0 && (metrics.lines > s.lineLimit || (s.lineLimit == 1 && full > available + 0.5))
-                item["measurement"] = ["fullWidth": full, "availableWidth": available, "lines": s.lineLimit, "truncated": truncated] as [String: Any]
+                item["measurement"] = ["fullWidth": Double(full), "availableWidth": Double(available), "lines": s.lineLimit, "truncated": truncated] as [String: Any]
             }
         }
         if let question, !question.isEmpty {

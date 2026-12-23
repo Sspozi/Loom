@@ -124,6 +124,9 @@ extension Painter {
                     collect(child, t, factor)
                     continue
                 }
+                if LoomGlassMembership.isPlainLeaf(child) { continue }
+                let role = LoomBlendingGlassRole(child, in: document, mergesPaths: true, isRaised: false)
+                if role.isBlocked { continue }
                 let shown = animated(child)
                 guard shown?.opacity ?? Double(s.opacity) > 0.999 else { continue }
                 if s.hidesBackface && (shown?.turn ?? Turn(child)).facesAway || cubes.rest(child) != nil { continue }
@@ -134,22 +137,23 @@ extension Painter {
                     resting = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(resting)
                     factor *= press.scale
                 }
-                if let look = glassLook(child), glassSegments(child) == nil, let made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl, frame: shown?.pathFrame) {
+                var joined = false
+                if role.canJoin, let look = glassLook(child), glassSegments(child) == nil, let made = member(child, look, resting, bounds, factor: factor, corner: shown?.radii.tl, frame: shown?.pathFrame) {
                     members.append(made)
+                    joined = true
                 }
-                guard s.glassGroup < 0 else { continue }
-                let inner = pressState(child).map { Self.swell($0.scale, frame.size).then(resting) } ?? resting
-                walk(child, inner, factor)
+                if role.isBoundary || role.blocksChildren(joined: joined) { continue }
+                collect(child, resting, factor)
             }
         }
-        func walk(_ e: Element, _ t: Affine, _ factor: Double) {
-            guard e.kind.isScroll else { return collect(e, t, factor) }
+        if container.kind.isScroll {
             let carried = animations.carried
-            animations.carried = animations.scrolled(e)
-            collect(e, Affine.translation(-Double(e.scrollOffset.x), -Double(e.scrollOffset.y)).then(t), factor)
+            animations.carried = animations.scrolled(container)
+            collect(container, Affine.translation(-Double(container.scrollOffset.x), -Double(container.scrollOffset.y)).then(c.place), c.pressFactor)
             animations.carried = carried
+        } else {
+            collect(container, c.place, c.pressFactor)
         }
-        walk(container, c.place, c.pressFactor)
         guard !members.isEmpty else { return }
         let drawn = Array(members.prefix(MetalGlassUniforms.maxElements))
         if glass.glass(drawn, id: ObjectIdentifier(container), spacing: Double(container.style.glassGroup), opacity: c.alpha) {
@@ -205,7 +209,7 @@ extension Painter {
     func liveLens(_ e: Element) -> LensGlass? {
         let id = ObjectIdentifier(e)
         guard glass.enabled, let lens = lenses[id], lens.element === e else { return nil }
-        if lens.resting(at: GlassClock.now()) && !lens.dragged {
+        if lens.resting(at: GlassClock.now()) {
             lenses[id] = nil
             return nil
         }

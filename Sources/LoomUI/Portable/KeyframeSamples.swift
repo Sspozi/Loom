@@ -26,15 +26,6 @@ enum LoomKeyframeSamples {
         return Array(stride(from: from, to: to, by: from <= to ? step : -step)) + [to]
     }
 
-    static func circleRadii(_ widths: [Double]?, _ heights: [Double]?, size: CGSize) -> [Double]? {
-        guard widths != nil || heights != nil else { return nil }
-        if let widths, let heights, widths.count != heights.count { return nil }
-        return (0..<(widths?.count ?? heights?.count ?? 0)).map { index in
-            let width = widths?[index] ?? Double(size.width), height = heights?[index] ?? Double(size.height)
-            return max(0, min(width, height)) / 2
-        }
-    }
-
     static func roundedRects(_ widths: [Double]?, _ heights: [Double]?, _ radii: [Double]?, bounds: CGRect, radius: CGFloat) -> [(rect: CGRect, radius: CGFloat)]? {
         let lists = [widths, heights, radii].compactMap { $0 }
         guard let count = lists.first?.count, lists.allSatisfy({ $0.count == count }) else { return nil }

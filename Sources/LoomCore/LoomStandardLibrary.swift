@@ -425,11 +425,11 @@ public enum LoomStandardLibrary {
     private static func formatDateTime(_ date: Date) -> String {
         formatLock.lock()
         defer { formatLock.unlock() }
-        let text = dateTimeFormatter.string(from: date)
+        let text = clockText(dateTimeFormatter, date)
         #if canImport(Darwin)
         return text
         #else
-        return namingNearDay(date, writtenAs: dayFormatter.string(from: date), in: text, locale: dateTimeFormatter.locale, timeZone: .current)
+        return namingNearDay(date, writtenAs: clockText(dayFormatter, date), in: text, locale: dateTimeFormatter.locale, timeZone: .current)
         #endif
     }
 
@@ -456,7 +456,13 @@ public enum LoomStandardLibrary {
     private static func formatTime(_ date: Date) -> String {
         formatLock.lock()
         defer { formatLock.unlock() }
-        return timeFormatter.string(from: date)
+        return clockText(timeFormatter, date)
+    }
+
+    private static func clockText(_ formatter: DateFormatter, _ date: Date) -> String {
+        let zone = LoomLocaleFormatters.formatterZone(.current, at: date)
+        if formatter.timeZone != zone { formatter.timeZone = zone }
+        return formatter.string(from: date)
     }
 
     private static func formatNumber(_ value: Int64) -> String {

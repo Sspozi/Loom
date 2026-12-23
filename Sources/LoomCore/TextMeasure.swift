@@ -616,36 +616,20 @@ public enum LoomTextMeasure {
                 CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
                 CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
                 CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
-                var groups: [(location: Int, x: CGFloat, advance: CGFloat, glyphs: Int, glyphIndex: Int)] = []
-                var g = 0
-                while g < n {
-                    let i = indices[g]
-                    let cluster = !token && i >= 0 && i < string.length ? string.rangeOfComposedCharacterSequence(at: i) : NSRange(location: i, length: 1)
-                    var e = g + 1
-                    while e < n, token || NSLocationInRange(indices[e], cluster) { e += 1 }
-                    var minX = CGFloat.greatestFiniteMagnitude, maxX = -CGFloat.greatestFiniteMagnitude
-                    for k in g..<e {
-                        minX = min(minX, positions[k].x)
-                        maxX = max(maxX, positions[k].x + advances[k].width)
-                    }
-                    groups.append((token ? -1 : cluster.location, minX, max(0, maxX - minX), e - g, firstGlyph + g))
-                    g = e
-                }
-                let starts = groups.map(\.location).filter { $0 >= 0 }.sorted()
-                let runEnd = runRange.location + runRange.length
-                for group in groups {
+                let groups = token ? [LoomGlyphGroup(location: -1, glyphs: 0..<n)] : Array(LoomGlyphGroups(indices, in: string))
+                let ranges = LoomGlyphGroup.ranges(of: groups, runEnd: runRange.location + runRange.length, in: string)
+                for (group, range) in zip(groups, ranges) {
+                    let extent = LoomLineExtent(of: group.glyphs, positions: positions, advances: advances)
+                    let x = extent.minX, advance = max(0, extent.maxX - extent.minX), glyphIndex = firstGlyph + group.glyphs.lowerBound
                     if group.location < 0 {
-                        var token = Cluster(text: "…", location: -1, length: 0, line: li, x: group.x, caret: group.x, advance: group.advance, top: top, baseline: baseline, token: true, fontName: fontName, fontSize: fontSize, glyphs: group.glyphs, glyphIndex: group.glyphIndex)
-                        token.caretEnd = group.x + group.advance
+                        var token = Cluster(text: "…", location: -1, length: 0, line: li, x: x, caret: x, advance: advance, top: top, baseline: baseline, token: true, fontName: fontName, fontSize: fontSize, glyphs: group.glyphs.count, glyphIndex: glyphIndex)
+                        token.caretEnd = x + advance
                         token.lineAscent = lineAscent
                         token.lineDescent = lineDescent
                         out.append(token)
                         continue
                     }
-                    let next = starts.first { $0 > group.location } ?? runEnd
-                    let end = max(NSMaxRange(string.rangeOfComposedCharacterSequence(at: group.location)), min(next, runEnd))
-                    let range = NSRange(location: group.location, length: max(0, min(end, string.length) - group.location))
-                    var cluster = Cluster(text: string.substring(with: range), location: range.location, length: range.length, line: li, x: group.x, caret: CTLineGetOffsetForStringIndex(line, range.location, nil), advance: group.advance, top: top, baseline: baseline, token: false, fontName: fontName, fontSize: fontSize, glyphs: group.glyphs, glyphIndex: group.glyphIndex)
+                    var cluster = Cluster(text: string.substring(with: range), location: range.location, length: range.length, line: li, x: x, caret: CTLineGetOffsetForStringIndex(line, range.location, nil), advance: advance, top: top, baseline: baseline, token: false, fontName: fontName, fontSize: fontSize, glyphs: group.glyphs.count, glyphIndex: glyphIndex)
                     cluster.caretEnd = CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil)
                     cluster.lineAscent = lineAscent
                     cluster.lineDescent = lineDescent

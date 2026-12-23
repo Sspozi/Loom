@@ -15,7 +15,7 @@ struct Options {
 
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
-                       [--icons folder] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose]
+                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose]
                        [--shot out.png] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
@@ -191,7 +191,7 @@ struct Options {
         if mock == nil, FileManager.default.fileExists(atPath: beside.path) { mock = beside }
         prelude = prelude ?? find("prelude/prelude.loom") ?? find("prelude.loom")
         theme = theme ?? find("theme/themes.json")
-        icons = icons ?? find("icons")
+        icons = icons ?? find("icons") ?? find("icons.lvt")
         strings = strings ?? find("Localizable.strings")
         media = media ?? find("media/media.json")
     }

@@ -129,6 +129,12 @@ public enum LoomLocaleFormatters {
     }
     #endif
 
+    static func calendar(in zone: TimeZone) -> Calendar {
+        var calendar = Calendar.current
+        calendar.timeZone = zone
+        return calendar
+    }
+
     private static let templateLetters = Set("GyYuUQqMLwWdDFgEecabBhHKkjJmsSAzZOvVXx ',-./:".utf8)
 
     static func isTemplate(_ text: String) -> Bool {
@@ -167,7 +173,7 @@ public enum LoomLocaleFormatters {
         let formatter = cached(&patternFormatters, key) {
             let f = DateFormatter()
             f.locale = locale
-            if currentCalendar { f.calendar = Calendar.current }
+            if currentCalendar { f.calendar = calendar(in: timeZone) }
             f.timeZone = timeZone
             f.dateFormat = pattern
             return f

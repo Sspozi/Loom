@@ -3,10 +3,7 @@ import LoomCore
 
 public final class LoomUserPrelude {
     static let maxRetries = 3
-    static let retainedCount = 16
-    static let retainedBytes = 3 << 20
     static let decodedCostFactor = 2
-    static let prewarmedChildren = 4
     static let workerStackSize = 16 << 20
 
     private final class Preparation {
@@ -56,38 +53,6 @@ public final class LoomUserPrelude {
         let cacheDirectory: () -> URL?
         let servedKey: (String) -> String
         let screens: (@escaping ([Screen]?) -> Void) -> Void
-    }
-
-    private struct Verdict {
-        weak var bundled: AnyObject?
-        let trust: LoomTrust
-        let states: Int
-        let refusesSensitive: Bool
-        let checksSkin: Bool
-        let problem: String?
-
-        func matches(_ bundled: Document, trust: LoomTrust, refusesSensitive: Bool, checksSkin: Bool) -> Bool {
-            self.bundled === bundled.identityToken && states == bundled.state.count && self.trust == trust &&
-                self.refusesSensitive == refusesSensitive && self.checksSkin == checksSkin
-        }
-    }
-
-    private final class Resolved {
-        let key: String
-        let document: Document
-        let cost: Int
-        var verdict: Verdict?
-
-        init(key: String, document: Document, cost: Int) {
-            self.key = key
-            self.document = document
-            self.cost = cost
-        }
-    }
-
-    private struct SettledScan {
-        weak var document: AnyObject?
-        let epoch: Int
     }
 
     private final class ModuleRecorder {
@@ -223,15 +188,20 @@ public final class LoomUserPrelude {
     private var sourceRequestCount = 0
     private var pending = 0
     private var counts = Counters()
-    private var resolved: [String: Resolved] = [:]
-    private var resolvedOrder: [String] = []
-    private var resolvedCost = 0
-    private var prewarming: Set<String> = []
-    private var prewarmEpoch = 0
-    private var settledScans: [String: SettledScan] = [:]
+    private var resolved = RetainedDocuments()
+    private var prewarmEpoch: Int {
+        get { resolved.epoch }
+        set { resolved.epoch = newValue }
+    }
     private var childScans = 0
-    var retainedCount = LoomUserPrelude.retainedCount
-    var retainedBytes = LoomUserPrelude.retainedBytes
+    var retainedCount: Int {
+        get { locked { resolved.maxCount } }
+        set { locked { resolved.maxCount = newValue } }
+    }
+    var retainedBytes: Int {
+        get { locked { resolved.maxCost } }
+        set { locked { resolved.maxCost = newValue } }
+    }
     private let sessionSigner: LoomOverrideSigner
     private var cacheSigner: LoomOverrideSigner?
     private var environment: (abi: String, cacheDirectory: URL?)?
@@ -281,7 +251,7 @@ public final class LoomUserPrelude {
     }
 
     var retainedDocuments: (count: Int, cost: Int) {
-        locked { (resolved.count, resolvedCost) }
+        locked { (resolved.count, resolved.cost) }
     }
 
     var childScanCount: Int {
@@ -442,54 +412,22 @@ public final class LoomUserPrelude {
     private func retained(id: String, entry: Entry, host: Host, use: Use = .open) -> Resolved? {
         let hit: Resolved? = locked {
             if let memo = staged?.documents[id], memo.key == entry.key { return memo }
-            guard let memo = resolved[id], memo.key == entry.key else { return nil }
-            if !use.isPrewarm, let index = resolvedOrder.lastIndex(of: id), index != resolvedOrder.count - 1 {
-                resolvedOrder.remove(at: index)
-                resolvedOrder.append(id)
-            }
-            return memo
+            return resolved.find(id, key: entry.key, use: use)
         }
         if let hit { return hit }
         guard let (document, bytes) = document(for: entry, id: id, host: host, counting: !use.isPrewarm) else { return nil }
         let memo = Resolved(key: entry.key, document: document, cost: bytes * Self.decodedCostFactor)
-        return locked {
-            guard entries[id] == entry else { return memo }
-            if let existing = resolved[id], existing.key == entry.key { return existing }
-            if case .prewarm(evicting: false) = use, resolvedOrder.count >= retainedCount || resolvedCost + memo.cost > retainedBytes { return memo }
-            dropRetained(id)
-            guard memo.cost <= retainedBytes, retainedCount > 0 else { return memo }
-            resolved[id] = memo
-            resolvedOrder.append(id)
-            resolvedCost += memo.cost
-            while resolvedOrder.count > retainedCount || resolvedCost > retainedBytes, let oldest = resolvedOrder.first, oldest != id {
-                dropRetained(oldest)
-            }
-            return memo
-        }
+        return locked { entries[id] == entry ? resolved.keep(memo, id: id, use: use) : memo }
     }
 
     private func prewarmChildren(of document: Document, opening id: String, host: Host) {
         let token = document.identityToken
-        let settled: Bool = locked {
-            guard components != nil, let scan = settledScans[id] else { return components == nil }
-            return scan.epoch == prewarmEpoch && scan.document === token
-        }
-        guard !settled else { return }
+        guard locked({ components != nil && !resolved.isSettled(id, document: token) }) else { return }
         let literals = Self.screenLiterals(in: document)
         let wanted: [String] = locked {
             guard components != nil else { return [] }
             childScans += 1
-            var picked: [String] = []
-            for child in literals where child != id && !prewarming.contains(child) && picked.count < Self.prewarmedChildren {
-                guard let entry = entries[child], entry.compiled == .file || entry.compiled.isMemory, resolved[child]?.key != entry.key else { continue }
-                picked.append(child)
-            }
-            guard !picked.isEmpty, resolvedOrder.count + picked.count <= retainedCount else {
-                settledScans[id] = SettledScan(document: token, epoch: prewarmEpoch)
-                return []
-            }
-            prewarming.formUnion(picked)
-            return picked
+            return resolved.startPrewarming(literals, of: id, document: token, entries: entries)
         }
         guard !wanted.isEmpty else { return }
         locked { pending += 1 }
@@ -501,7 +439,7 @@ public final class LoomUserPrelude {
     }
 
     private func prewarm(_ id: String, host: Host) {
-        defer { locked { _ = prewarming.remove(id) } }
+        defer { locked { resolved.finishPrewarming(id) } }
         guard let entry = locked({ entries[id] }) else { return }
         autoreleasepool { _ = retained(id: id, entry: entry, host: host, use: .prewarm(evicting: false)) }
     }
@@ -510,20 +448,9 @@ public final class LoomUserPrelude {
         screenLiterals(in: document, valid: LoomScreenResolver.isValidScreenId)
     }
 
-    private func dropRetained(_ id: String) {
-        guard let memo = resolved.removeValue(forKey: id) else { return }
-        resolvedCost -= memo.cost
-        resolvedOrder.removeAll { $0 == id }
-        prewarmEpoch &+= 1
-    }
+    private func dropRetained(_ id: String) { resolved.drop(id) }
 
-    private func dropAllRetained() {
-        resolved = [:]
-        resolvedOrder = []
-        resolvedCost = 0
-        settledScans = [:]
-        prewarmEpoch &+= 1
-    }
+    private func dropAllRetained() { resolved.dropAll() }
 
     public func componentsChanged() {
         lock.lock()

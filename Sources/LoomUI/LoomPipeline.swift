@@ -17,7 +17,7 @@ final class LoomPipeline {
         textSystem.images = images
         layoutEngine = LayoutEngine(measurer: textSystem)
         self.renderer = renderer
-        if fractionalFrames || document.meta["pixelSnap"] != nil {
+        if LoomPipelinePolicy.usesFractionalFrames(requested: fractionalFrames, document: document) {
             layoutEngine.fractionalFrames = true
             renderer.fractionalFrames = true
         }
@@ -32,7 +32,8 @@ final class LoomPipeline {
         renderer.images = images
         renderer.hostedLayers = hostedLayers
         mediaDataObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak renderer] notification in
-            guard let renderer, renderer.hostedLayers != nil, let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
+            guard let renderer, let id = LoomPipelineMediaNotification.changedDataID(
+                hasHostedLayers: renderer.hostedLayers != nil, userInfoValue: notification.userInfo?[LoomMediaData.changedIDKey]) else { return }
             renderer.reloadHostedMedia(dataID: id)
         }
     }
@@ -44,11 +45,8 @@ final class LoomPipeline {
     }
 
     static func prepareText(for document: Document) {
-        guard !startedTextPreparation, document.nodes.contains(where: { $0.kind == .text }) else { return }
+        guard let emphasized = LoomPipelinePolicy.textPreparationPlan(alreadyStarted: startedTextPreparation, document: document) else { return }
         startedTextPreparation = true
-        let emphasized = document.nodes.contains { node in
-            node.kind == .text && node.props.contains { $0.key == .fontWeight || $0.key == .font }
-        }
         shapingQueue.async { TextSystem.prepareGlyphDrawing(emphasized: emphasized) }
     }
 
@@ -56,7 +54,7 @@ final class LoomPipeline {
 
     @discardableResult
     func setScale(_ scale: CGFloat, root: Element) -> Bool {
-        guard renderer.scale != scale else { return false }
+        guard LoomPipelinePolicy.shouldUpdateScale(current: renderer.scale, next: scale) else { return false }
         renderer.scale = scale
         layoutEngine.scale = scale
         textSystem.scale = scale
@@ -76,7 +74,8 @@ final class LoomPipeline {
     private func adoptUndrawnText(_ root: Element, identity: Int) -> Int {
         var reshaped = 0
         root.forEachDescendant { e in
-            guard let b = e.textLayout as? TextBox, b.themed, b.key.host == nil, b.paletteIdentity != identity, !textSystem.adopt(b) else { return }
+            guard let b = e.textLayout as? TextBox, LoomPipelinePolicy.shouldInvalidateThemedText(
+                themed: b.themed, hasHost: b.key.host != nil, boxPaletteIdentity: b.paletteIdentity, targetIdentity: identity), !textSystem.adopt(b) else { return }
             e.invalidateLayout()
             e.dirty.insert(.layout)
             reshaped += 1
@@ -88,15 +87,15 @@ final class LoomPipeline {
         textSystem.theme = next
         textSystem.reset()
         beforeRenderer()
-        let densityChanged = renderer.theme.imageScale != next.imageScale
+        let plan = LoomPipelinePolicy.rethemePlan(currentImageScale: renderer.theme.imageScale, nextImageScale: next.imageScale, keepsLayout: keepsLayout)
         renderer.theme = next
-        if densityChanged {
+        if plan.rescale {
             renderer.rescale(runtime.root)
         } else {
             renderer.detach(runtime.root)
-            if keepsLayout { LoomPipeline.touchSubtree(runtime.root) }
         }
-        if !keepsLayout { runtime.invalidateAllLayout() }
+        if plan.touchSubtree { LoomPipeline.touchSubtree(runtime.root) }
+        if plan.invalidateAllLayout { runtime.invalidateAllLayout() }
         LoomPipeline.invalidateThemedText(runtime.root, identity: next.identity)
     }
 
@@ -107,7 +106,8 @@ final class LoomPipeline {
 
     static func invalidateThemedText(_ root: Element, identity: Int) {
         root.forEachDescendant { e in
-            guard let b = e.textLayout as? TextBox, b.themed, b.key.host == nil, b.paletteIdentity != identity else { return }
+            guard let b = e.textLayout as? TextBox, LoomPipelinePolicy.shouldInvalidateThemedText(
+                themed: b.themed, hasHost: b.key.host != nil, boxPaletteIdentity: b.paletteIdentity, targetIdentity: identity) else { return }
             e.invalidateLayout()
             e.dirty.insert(.layout)
         }

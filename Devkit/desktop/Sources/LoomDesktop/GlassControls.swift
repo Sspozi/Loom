@@ -169,9 +169,7 @@ final class LensGlass {
     private var progress = MetalGlassSpringValue(0)
     private var position: MetalGlassSpringValue
     private var on: Bool
-    var start = CGPoint.zero
     var offset = 0.0
-    var dragged = false
 
     init(_ element: Element, on: Bool) {
         self.element = element
@@ -208,7 +206,11 @@ final class LensGlass {
 
     func moving(at t: Double) -> Bool { ![width, height, progress, position].allSatisfy { $0.isSettled(at: t) } }
 
-    func settle(at value: Double) { position = MetalGlassSpringValue(value); on = value > 0.5 }
+    func settle(by shift: Double) {
+        let t = GlassClock.now()
+        position = MetalGlassSpringValue(position.value(at: t) + shift)
+        position.retarget(on ? 1 : 0, spring: Self.slide, at: t)
+    }
 
     func resting(at t: Double) -> Bool { !lifted && !moving(at: t) && progress.target == 0 }
 }

@@ -72,4 +72,36 @@ final class SVGInlineDeclarationBoundaryTests: XCTestCase {
         XCTAssertEqual(content.gradients.first?.colors, [0xff00_00ff, 0x0000_ffff])
         XCTAssertEqual(result.warnings, ["unknown paint color(display-p3 1 0 0)", "unknown paint color(display-p3 0 0 1)"])
     }
+
+    func testUnknownPaintAttributesInheritLikeInlineDeclarations() throws {
+        for value in ["", "undefined", "oklch(60% 0.2 20)"] {
+            for paint in ["fill=\"\(value)\" stroke=\"\(value)\"", "style=\"fill:\(value);stroke:\(value)\""] {
+                let result = try LoomSVG.compile("""
+                <svg viewBox="0 0 10 10">
+                  <rect width="1" height="1" \(paint)/>
+                  <g fill="red" stroke="blue"><rect width="1" height="1" \(paint)/></g>
+                  <g fill="none" stroke="blue"><rect width="1" height="1" \(paint)/></g>
+                </svg>
+                """)
+                let nodes = result.vector.content.nodes
+                XCTAssertEqual(nodes.map(\.fill), [.color(0x0000_00ff), .color(0xff00_00ff), .none], paint)
+                XCTAssertEqual(nodes.map(\.stroke), [.none, .color(0x0000_ffff), .color(0x0000_ffff)], paint)
+                XCTAssertEqual(result.warnings, ["unknown paint \(value)"], paint)
+            }
+        }
+    }
+
+    func testMissingPaintServersFallBackToCurrentColor() throws {
+        let result = try LoomSVG.compile("""
+        <svg viewBox="0 0 10 10">
+          <rect width="1" height="1" fill="url(#gone) currentColor" stroke="url(other.svg#g) currentColor"/>
+          <rect width="1" height="1" color="red" fill="url(#gone) currentColor"/>
+          <rect width="1" height="1" fill="url(#gone) blue"/>
+          <rect width="1" height="1" fill="url(#gone) none" stroke="red"/>
+        </svg>
+        """)
+        let nodes = result.vector.content.nodes
+        XCTAssertEqual(nodes.map(\.fill), [.current, .color(0xff00_00ff), .color(0x0000_ffff), .none])
+        XCTAssertEqual(nodes.map(\.stroke), [.current, .none, .none, .color(0xff00_00ff)])
+    }
 }

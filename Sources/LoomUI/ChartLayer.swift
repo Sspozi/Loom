@@ -352,10 +352,10 @@ final class ChartLayer: LoomLayer {
     }
 
     private func animateTransition() {
-        guard options.animated && !ChartLayer.reduceMotion() else { return }
+        guard ChartFade.runs(options, reduceMotion: ChartLayer.reduceMotion()) else { return }
         let fade = CATransition()
         fade.type = .fade
-        fade.duration = 0.22
+        fade.duration = ChartFade.duration
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
         add(fade, forKey: "chartTransition")
     }

@@ -1,7 +1,6 @@
 import Foundation
-import LoomCore
 
-struct ChartPreviewPlotKey<Space: Equatable>: Equatable {
+public struct ChartPreviewPlotKey<Space: Equatable>: Equatable {
     let size: CGSize
     let scale: CGFloat
     let space: Space
@@ -13,12 +12,12 @@ struct ChartPreviewPlotKey<Space: Equatable>: Equatable {
     let seriesCount: Int
 }
 
-enum ChartPreviewPlotStep {
+public enum ChartPreviewPlotStep {
     case keep
     case clear
     case draw(ChartPlotInput)
 
-    init<Space: Equatable>(replacing key: inout ChartPreviewPlotKey<Space>?, data: ChartData, type: ChartType, options: ChartOptions, visibleMask: [Bool],
+    public init<Space: Equatable>(replacing key: inout ChartPreviewPlotKey<Space>?, data: ChartData, type: ChartType, options: ChartOptions, visibleMask: [Bool],
                            isPieZoomed: Bool, size: CGSize, scale: CGFloat, space: Space, themeIdentity: Int) {
         guard ChartPreviewChrome.shouldRenderMiniPlot(isDataEmpty: data.isEmpty, width: size.width, height: size.height) else {
             key = nil

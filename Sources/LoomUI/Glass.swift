@@ -697,3 +697,127 @@ extension Renderer {
         glassPool[key, default: []].append(g)
     }
 }
+
+final class LoomPressedGlass {
+    weak var element: Element?
+    weak var layer: CALayer?
+    var press: CATransform3D
+    let views = NSHashTable<NSView>.weakObjects()
+
+    init(element: Element, layer: CALayer, press: CATransform3D) {
+        self.element = element
+        self.layer = layer
+        self.press = press
+    }
+}
+
+extension LoomView {
+    func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
+        let id = ObjectIdentifier(glass)
+        let entry: LoomPressedGlass?
+        let inside: [NSView]
+        if let press, let layer = glass.renderObject as? CALayer {
+            let pressed: LoomPressedGlass
+            if let existing = pressedGlass[id], existing.element === glass {
+                pressed = existing
+            } else {
+                pressed = LoomPressedGlass(element: glass, layer: layer, press: press)
+                for e in renderer.controls.values where LoomView.isInside(e, glass) {
+                    if let view = nativeView(for: e) { pressed.views.add(view) }
+                }
+            }
+            pressed.layer = layer
+            pressed.press = press
+            pressedGlass[id] = pressed
+            entry = pressed
+            inside = pressed.views.allObjects
+        } else {
+            guard let removed = pressedGlass.removeValue(forKey: id) else { return }
+            entry = nil
+            inside = removed.views.allObjects
+        }
+        for view in inside { followPress(view, entry, spring: spring) }
+    }
+
+    func dropReleasedGlass() {
+        for (key, entry) in pressedGlass where entry.element == nil || entry.layer == nil {
+            pressedGlass[key] = nil
+            for view in entry.views.allObjects { followPress(view, nil, spring: nil) }
+        }
+    }
+
+    static func isInside(_ e: Element, _ ancestor: Element) -> Bool {
+        LoomGlassPressGeometry.isInside(e, ancestor)
+    }
+
+    func pressedGlass(over e: Element) -> LoomPressedGlass? {
+        GlassInteractionPlan.pressedAncestor(over: e, parent: { $0.parent }) { x in
+            guard let entry = pressedGlass[ObjectIdentifier(x)], entry.element === x, entry.layer != nil else { return nil }
+            return entry
+        }
+    }
+
+    func unpressedFrame(_ r: CGRect, by glass: LoomPressedGlass, in content: CALayer?) -> CGRect {
+        let p = glass.press
+        guard let l = glass.layer, let parent = l.superlayer, p.m11 != 0, p.m22 != 0 else { return r }
+        let space = content ?? renderer.root
+        let (c, t) = LoomView.pressGeometry(l, parent, p, in: space)
+        return LoomGlassPressGeometry.unpressedFrame(r, center: c, translation: t, scaleX: p.m11, scaleY: p.m22)
+    }
+
+    static func pressGeometry(_ l: CALayer, _ parent: CALayer, _ p: CATransform3D, in space: CALayer) -> (center: CGPoint, translation: CGPoint) {
+        let c = space.convert(l.position, from: parent)
+        let o = space.convert(CGPoint.zero, from: parent)
+        let m = space.convert(CGPoint(x: p.m41, y: p.m42), from: parent)
+        return (c, GlassInteractionPlan.pressOffset(origin: o, moved: m))
+    }
+
+    func followPress(_ view: NSView, _ glass: LoomPressedGlass?, spring: LoomSpring?) {
+        guard let layer = view.layer else { return }
+        var target = CATransform3DIdentity
+        if let glass, let l = glass.layer, let parent = l.superlayer, let space = layer.superlayer ?? view.superview?.layer {
+            let p = glass.press
+            let (c, t) = LoomView.pressGeometry(l, parent, p, in: space)
+            let translation = LoomGlassPressGeometry.translation(position: layer.position, center: c, offset: t, scaleX: p.m11, scaleY: p.m22)
+            target.m11 = p.m11
+            target.m22 = p.m22
+            target.m41 = translation.x
+            target.m42 = translation.y
+        }
+        if LoomGlassTouchPolicy.shouldSkipFollowPress(hasSpring: spring != nil, transformsEqual: CATransform3DEqualToTransform(layer.transform, target)) { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let from = layer.presentation()?.transform ?? layer.transform
+        if spring != nil { layer.removeAnimation(forKey: LoomGlassTouch.key) }
+        layer.transform = target
+        if LoomGlassTouchPolicy.shouldAnimatePress(hasSpring: spring != nil, transformsEqual: CATransform3DEqualToTransform(from, target)), let spring {
+            let curve = LoomCurve(kind: .spring(mass: Double(spring.mass), stiffness: Double(spring.stiffness), damping: Double(spring.damping)), duration: 0, delay: 0)
+            let a = curve.animation(keyPath: "transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: target))
+            a.fillMode = .both
+            layer.add(a, forKey: LoomGlassTouch.key)
+        }
+        CATransaction.commit()
+    }
+}
+
+extension LoomHostedSubviewPressModel.Change {
+    func animate(in view: LoomView, key: String) {
+        let center = view.convertToLayer(CGPoint(x: region.rect.midX, y: region.rect.midY))
+        for subview in view.subviews where region.rect.contains(subview.frame) {
+            guard let layer = subview.layer else { continue }
+            let target = CATransform3D(region.transform(center: center, anchor: layer.position))
+            let spring = LoomView.pressSpring(keyPath: "transform", on: pressed)
+            let values = GlassPressDispatchPolicy.endpoints(pressed: pressed, identity: CATransform3DIdentity, target: target)
+            spring.fromValue = NSValue(caTransform3D: values.from)
+            spring.toValue = NSValue(caTransform3D: values.to)
+            layer.add(spring, forKey: key)
+        }
+    }
+}
+
+extension LoomView {
+    public func hostedGlassView(id: String) -> NSView? {
+        guard let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
+        return l.surface?.hostedGlass?.glass.view
+    }
+}

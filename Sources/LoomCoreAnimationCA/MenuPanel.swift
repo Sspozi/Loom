@@ -66,9 +66,9 @@ public final class LoomMenuPanel: LoomPresentationSlot {
     }
 
     public static let cornerRadius: CGFloat = 12
-    public static let appearScale: CGFloat = 0.42
+    public static let appearScale: CGFloat = LoomMenuBubble.appearScale
     public static let submenuAppearScale: CGFloat = 0.55
-    public static let fadeDuration: Double = 0.2
+    public static let fadeDuration: Double = LoomMenuBubble.fadeDuration
     public static var motion: LoomMenuMotion?
 
     package static var dismissDuration: Double { motion?.hide ?? fadeDuration }

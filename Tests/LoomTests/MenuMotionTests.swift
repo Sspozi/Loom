@@ -108,6 +108,32 @@ final class MenuMotionTests: XCTestCase {
         XCTAssertNil(plan.fade)
     }
 
+    func testABubbleDrawnFrameByFrameFollowsTheKeyframesOfTheLayer() throws {
+        let size = CGSize(width: 200, height: 61)
+        let bubble = LoomMenuBubble(fromScale: LoomMenuBubble.appearScale, restingRadius: 12, size: size)
+        func frame(_ time: Double) -> LoomMenuBubble.Frame? { LoomMenuBubble.frame(at: time, restingRadius: 12, size: size) }
+        for key in bubble.frames.dropLast() {
+            let drawn = try XCTUnwrap(frame(key.fraction * LoomMenuBubble.duration))
+            XCTAssertEqual(drawn.scale, key.scale, accuracy: 1e-9)
+            XCTAssertEqual(drawn.opacity, key.opacity, accuracy: 1e-9)
+            XCTAssertEqual(drawn.radius, key.radius, accuracy: 1e-9)
+        }
+        let between = try XCTUnwrap(frame(LoomMenuBubble.duration * 1.5 / Double(bubble.frames.count - 1)))
+        XCTAssertEqual(between.scale, (bubble.frames[1].scale + bubble.frames[2].scale) / 2, accuracy: 1e-9)
+        XCTAssertEqual(frame(-1), frame(0))
+        XCTAssertEqual(try XCTUnwrap(frame(0)).scale, 0.42)
+        XCTAssertEqual(try XCTUnwrap(frame(0)).radius, 30)
+        XCTAssertNil(frame(LoomMenuBubble.duration))
+    }
+
+    func testAClosedMenuFadesOnceAndIsGone() throws {
+        XCTAssertEqual(LoomMenuBubble.fadeOpacity(at: 0), 1)
+        let early = try XCTUnwrap(LoomMenuBubble.fadeOpacity(at: 0.05)), late = try XCTUnwrap(LoomMenuBubble.fadeOpacity(at: 0.15))
+        XCTAssertGreaterThan(early, late)
+        XCTAssertGreaterThan(late, 0)
+        XCTAssertNil(LoomMenuBubble.fadeOpacity(at: 0.2))
+    }
+
     func testPlanCarriesTheDocumentFadeAndRejectsEmptyShapesOrDurations() throws {
         let motion = LoomMenuMotion(show: -1, hide: 0.15, reveal: ["frames": [[0.25, 0.5, 0.75, 0.125], complete], "band": 0.25])
         XCTAssertEqual(motion.show, 0)

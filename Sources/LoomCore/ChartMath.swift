@@ -1074,18 +1074,18 @@ private enum ChartFormatters {
     private static let lock = NSLock()
     private static var tickCache: [TickKey: NumberFormatter] = [:]
 
-    private static let dateCalendar: Calendar = {
-        var calendar = Calendar.current
+    private static func dateCalendar(in zone: TimeZone) -> Calendar {
+        var calendar = LoomLocaleFormatters.calendar(in: zone)
         calendar.locale = Locale(identifier: "en_US_POSIX")
-        calendar.timeZone = .current
         return calendar
-    }()
+    }
 
     private static func makeDateFormatter(format: String = "", style: DateFormatter.Style? = nil) -> DateFormatter {
+        let zone = LoomLocaleFormatters.formatterZone(.current, at: Date())
         let formatter = DateFormatter()
-        formatter.calendar = dateCalendar
+        formatter.calendar = dateCalendar(in: zone)
         formatter.dateFormat = format
-        formatter.timeZone = .current
+        formatter.timeZone = zone
         if let style { formatter.dateStyle = style }
         return formatter
     }
@@ -1115,23 +1115,32 @@ private enum ChartFormatters {
         return body(formatter)
     }
 
+    private static func text(_ formatter: DateFormatter, _ date: Date) -> String {
+        let zone = LoomLocaleFormatters.formatterZone(.current, at: date)
+        if formatter.timeZone != zone {
+            formatter.calendar = dateCalendar(in: zone)
+            formatter.timeZone = zone
+        }
+        return formatter.string(from: date)
+    }
+
     static func formatDate(_ date: Date, kind: DateKind) -> String {
         lock.lock()
         defer { lock.unlock() }
         switch kind {
-        case .monthDay: return monthDayFormatter.string(from: date)
-        case .time: return timeFormatter.string(from: date)
-        case .mediumDate: return mediumDateFormatter.string(from: date)
-        case .fullDate: return fullDateFormatter.string(from: date)
+        case .monthDay: return text(monthDayFormatter, date)
+        case .time: return text(timeFormatter, date)
+        case .mediumDate: return text(mediumDateFormatter, date)
+        case .fullDate: return text(fullDateFormatter, date)
         }
     }
 
     static func formatRange(from: Date, to: Date) -> String {
         lock.lock()
         defer { lock.unlock() }
-        if dateCalendar.isDate(from, inSameDayAs: to) {
-            return fullDateFormatter.string(from: from)
+        if dateCalendar(in: .current).isDate(from, inSameDayAs: to) {
+            return text(fullDateFormatter, from)
         }
-        return mediumDateFormatter.string(from: from) + " - " + mediumDateFormatter.string(from: to)
+        return text(mediumDateFormatter, from) + " - " + text(mediumDateFormatter, to)
     }
 }

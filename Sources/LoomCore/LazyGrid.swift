@@ -84,9 +84,7 @@ extension Element {
     public func gridCellRect(_ i: Int) -> CGRect? {
         guard let g = gridGeometry, i >= 0, i < rowOffsets.count, rowHeights.count == rowOffsets.count else { return nil }
         guard let col = gridColumn(i) else {
-            let headerEstimate = estimatedHeaderHeight > 0 ? estimatedHeaderHeight : rowHeightEstimate
-            let h = LayoutEngine.measured(rowHeights[i]) ? rowHeights[i] : headerEstimate
-            return CGRect(x: 0, y: rowOffsets[i], width: g.width, height: h)
+            return CGRect(x: 0, y: rowOffsets[i], width: g.width, height: headerHeight(at: i))
         }
         let h = LayoutEngine.measured(rowHeights[i]) ? rowHeights[i] : rowHeightEstimate
         return CGRect(x: g.x(column: col), y: rowOffsets[i], width: g.cellWidth, height: h)
@@ -101,14 +99,40 @@ extension Element {
     public func gridIndex(at p: CGPoint) -> Int? {
         guard let g = gridGeometry else { return nil }
         let offsets = rowOffsets
-        guard let first = offsets.first else { return nil }
+        guard offsets.count == rowCount, let first = offsets.first else { return nil }
         let last = max(0, offsets.upperBound(of: p.y < first ? first : p.y) - 1)
-        let start = gridRowStart(last)
-        if gridSectionStart(start).header { return start }
+        let (section, header) = gridSectionStart(last)
+        if header { return last }
+        let start = last - (last - section) % g.columns
         let pitch = g.cellWidth + g.spacing
         guard pitch != 0, !p.x.isNaN else { return start }
         let col = Int(min(CGFloat(g.columns - 1), max(0, (p.x + g.spacing / 2) / pitch)))
         return min(start + col, last)
+    }
+}
+
+struct GridSectionCursor {
+    private let headers: [Int]
+    private var start = 0
+    private var end: Int
+
+    init(_ headers: [Int]) {
+        self.headers = headers
+        end = headers.first ?? Int.max
+    }
+
+    mutating func isHeader(_ index: Int) -> Bool {
+        if index == end { return true }
+        if index < start || index > end {
+            let next = headers.upperBound(of: index)
+            start = next == 0 ? 0 : headers[next - 1] + 1
+            end = next == headers.count ? Int.max : headers[next]
+        }
+        return index < start
+    }
+
+    mutating func column(_ index: Int, columns: Int) -> Int? {
+        isHeader(index) ? nil : (index - start) % columns
     }
 }
 
@@ -229,16 +253,24 @@ extension LayoutEngine {
                 if uniform && end == n {
                     let pitch = g.cellHeight + g.rowSpacing
                     let rows = (n - i + cols - 1) / cols
+                    var start = i
                     for row in 0..<rows {
-                        let start = i + row * cols
+                        let stop = min(start + cols, n)
                         let offset = i == 0 ? CGFloat(row) * pitch : y + CGFloat(row) * pitch
-                        for k in start..<min(start + cols, n) { os[k] = offset }
+                        for k in start..<stop { os[k] = offset }
+                        start = stop
                     }
                     y += CGFloat(rows) * pitch
                     break
                 }
                 while i < end {
                     let stop = min(i + cols, end)
+                    if uniform {
+                        for k in i..<stop { os[k] = y }
+                        y += g.cellHeight + g.rowSpacing
+                        i = stop
+                        continue
+                    }
                     var rowH: CGFloat = 0
                     while i < stop {
                         os[i] = y
@@ -289,7 +321,9 @@ extension LayoutEngine {
         let uniform = g.cellHeight > 0
         if uniform && geometryChanged { s.estimatedRowHeight = g.cellHeight }
         let fixedAxis = uniform && prev.map { $0.columns == g.columns && $0.rowSpacing == g.rowSpacing && $0.cellHeight == g.cellHeight } == true
-        let hasSections = !(s.sectionRows?.isEmpty ?? true)
+        let headers = s.sectionRows ?? []
+        let hasSections = !headers.isEmpty
+        var sections = GridSectionCursor(headers)
         let axisUnchanged = fixedAxis && !hasSections
         let refillAll = (!axisUnchanged && geometryChanged) || !c.offsetsValid || s.rowOffsets.count != count
         let cellProposal = CGSize(width: g.cellWidth, height: uniform ? g.cellHeight : .infinity)
@@ -308,7 +342,7 @@ extension LayoutEngine {
         let unsettled = measureAll ? c.children : c.unsettledChildren()
         for row in unsettled {
             guard let i = row.locals.last?.asInt, i >= 0, i < count else { continue }
-            let header = hasSections && c.gridSectionStart(i).header
+            let header = hasSections && sections.isHeader(i)
             let rowEstimate = header ? headerEstimate : estimate
             if let b = measureBand, row !== s.pinnedRow {
                 let y0 = s.rowOffsets[i]
@@ -384,7 +418,7 @@ extension LayoutEngine {
             for row in full || start != Int.max ? c.children : unsettled {
                 guard let i = row.locals.last?.asInt, i >= 0, i < count else { continue }
                 guard full || i >= start || row.subtreeNeedsLayout else { continue }
-                let col = hasSections ? c.gridColumn(i) : i % g.columns
+                let col = hasSections ? sections.column(i, columns: g.columns) : i % g.columns
                 if let b = band, row !== s.pinnedRow {
                     let y0 = offsets[i]
                     let h0 = gridHeight(c, i, estimate: col == nil ? placeHeaderEstimate : placeEstimate)

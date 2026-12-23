@@ -75,14 +75,8 @@ struct LoomGlyphAtlas {
                 let runStyle = style(run)
                 var indices = [CFIndex](repeating: 0, count: n)
                 CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
-                var g = 0
-                while g < n {
-                    let i = indices[g]
-                    let cluster = i >= 0 && i < string.length ? string.rangeOfComposedCharacterSequence(at: i) : NSRange(location: i, length: 1)
-                    var e = g + 1
-                    while e < n, NSLocationInRange(indices[e], cluster) { e += 1 }
-                    let glyphRange = CFRange(location: g, length: e - g)
-                    g = e
+                for cluster in LoomGlyphGroups(indices, in: string) {
+                    let glyphRange = CFRange(location: cluster.glyphs.lowerBound, length: cluster.glyphs.count)
                     if let range, !NSLocationInRange(cluster.location, range) { continue }
                     probe.textPosition = .zero
                     let r = CTRunGetImageBounds(run, probe, glyphRange)

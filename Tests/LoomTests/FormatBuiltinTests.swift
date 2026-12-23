@@ -352,6 +352,44 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "hour"), .int(19))
     }
 
+    func testSystemClockAndChartDatesFollowASystemZoneWithAFormerName() {
+        let previous = ProcessInfo.processInfo.environment["TZ"]
+        func use(_ zone: String?) {
+            if let zone { setenv("TZ", zone, 1) } else { unsetenv("TZ") }
+            NSTimeZone.resetSystemTimeZone()
+        }
+        defer { use(previous) }
+        let now = Date().timeIntervalSince1970
+        func outputs(_ zone: String) -> [String] {
+            use(zone)
+            XCTAssertEqual(TimeZone.current.identifier, zone)
+            return [1_704_067_200.0, 1_719_792_000, now].flatMap { seconds in
+                let clocks = ["format.time", "format.dateTime"].map { LoomLibraries.standard.callPure($0, [.double(seconds)]).asString ?? "" }
+                let pattern = (try? eval("formatDatePattern(\(Int(seconds)), \"HH:mm\", \"en_US\", \"Asia/Tokyo\", \"current\")"))?.asString ?? ""
+                return clocks + [pattern] + [ChartMath.formatXLabel(seconds, format: .hour), ChartMath.formatXLabel(seconds, format: .auto),
+                                 ChartMath.formatDetailDate(seconds), ChartMath.formatDayTitle(seconds)]
+            }
+        }
+        for (former, current) in [("Asia/Calcutta", "Asia/Kolkata"), ("US/Pacific", "America/Los_Angeles"), ("Europe/Kiev", "Europe/Kyiv")] {
+            XCTAssertEqual(outputs(former), outputs(current), former)
+        }
+        XCTAssertEqual(outputs("Asia/Kolkata")[2...3], ["09:00", "05:30"])
+        XCTAssertEqual(outputs("US/Pacific")[2...3], ["09:00", "16:00"])
+        XCTAssertEqual(outputs("US/Pacific")[10], "17:00")
+    }
+
+    func testFixedOffsetZonesReachFourteenHours() throws {
+        for (zone, clock) in [("GMT+0300", "03:00"), ("GMT-0330", "20:30"), ("GMT+1400", "14:00"), ("GMT-1400", "10:00"), ("GMT+1459", "14:59")] {
+            XCTAssertEqual(try eval("formatDatePattern(1704067200, \"HH:mm\", \"en_US\", \"\(zone)\")"), .string(clock), zone)
+        }
+        for zone in ["GMT+1500", "GMT-1500", "GMT+1800", "GMT-1800"] {
+            for call in ["formatDatePattern(0, \"HH:mm\", \"en_US\", \"\(zone)\")", "formatDate(0, \"medium\", \"en_US\", \"\(zone)\")",
+                         "dateFormat([\"seconds\": 0], \"\(zone)\")", "dateParts(0, \"\(zone)\")"] {
+                XCTAssertEqual(try eval(call), .null, call)
+            }
+        }
+    }
+
     func testSystemClockLocaleIsIndependentOfTheDocumentLocale() {
         for includeDate in [true, false] {
             let clock = LoomStandardLibrary.clockFormatter(includeDate: includeDate, environment: ["LOOM_CLOCK_LOCALE": "en_AU", "LOOM_LOCALE": "en_US"])

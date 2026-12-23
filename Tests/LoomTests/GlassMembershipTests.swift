@@ -1,6 +1,5 @@
 import LoomCompiler
 import LoomCore
-@testable import LoomUI
 import XCTest
 
 final class GlassMembershipTests: XCTestCase {
@@ -58,7 +57,7 @@ final class GlassMembershipTests: XCTestCase {
         XCTAssertEqual(found.filter { $0.value.isBoundary }.keys.sorted(), ["inner"])
         XCTAssertEqual(found.filter { $0.value.isInteractive }.keys.sorted(), ["interactive"])
         XCTAssertEqual(found.filter { $0.value.isBlocked }.keys.sorted(), ["clips", "scroll"])
-        XCTAssertEqual(found.filter { $0.value.blocksChildren }.keys.sorted(), ["circle", "clips", "interactive", "rect", "scroll"])
+        XCTAssertEqual(found.filter { $0.value.blocksChildren(joined: true) }.keys.sorted(), ["circle", "clips", "interactive", "rect", "scroll"])
     }
 
     func testMembersJoinInPaintOrderUntilSomethingIsInTheWay() throws {
@@ -92,6 +91,28 @@ final class GlassMembershipTests: XCTestCase {
         for (id, boundary) in [("nested", "group"), ("other", "inner"), ("inner", "group"), ("group", nil)] {
             runtime.root.forEachDescendant { if $0.style.id == id { XCTAssertEqual(LoomGlassMembership.boundary(above: $0)?.style.id, boundary, id) } }
         }
+    }
+
+    func testGlassThatDoesNotJoinKeepsItsChildrenOut() throws {
+        let found = try roles("""
+        ZStack {
+            ZStack {}.glass(radius: 16).id("plain")
+            ZStack {}.glass(radius: 16, clip: true).id("clips")
+            ZStack {}.id("empty")
+        }
+        """)
+        XCTAssertEqual(found.filter { $0.value.canJoin }.keys.sorted(), ["plain"])
+        XCTAssertEqual(found.filter { $0.value.blocksChildren(joined: true) }.keys.sorted(), ["clips"])
+        XCTAssertEqual(found.filter { $0.value.blocksChildren(joined: false) }.keys.sorted(), ["clips", "plain"])
+    }
+
+    func testAPathJoinsOnlyWhereItsShapeCanMerge() throws {
+        runtime = LoomRuntime(document: try LoomCompiler.compile("ZStack { Rect(\"M30 0 L60 60 L0 60 Z\").glass(radius: 16).id(\"path\") }"))
+        var path: Element?
+        runtime.root.forEachDescendant { if $0.style.id == "path" { path = $0 } }
+        let element = try XCTUnwrap(path)
+        XCTAssertFalse(LoomBlendingGlassRole(element, in: runtime.document, isRaised: false).canJoin)
+        XCTAssertTrue(LoomBlendingGlassRole(element, in: runtime.document, mergesPaths: true, isRaised: false).canJoin)
     }
 
     func testAGroupWalksAgainWhenARoleChanges() {

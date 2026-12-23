@@ -26,6 +26,21 @@ final class HoverTests: XCTestCase {
         XCTAssertEqual(events, ["hover true 5 5", "hover true 20 30", "hover false 20 30"])
     }
 
+    func testAPressAndARepaintDoNotRepeatTheSamePoint() throws {
+        let screen = try open("""
+        state wide = 60
+        Rect().frame(width: 100, height: 100).onHover { emit("hover", hovering, x, y) }.onTap { wide = 80 }
+        """)
+        let point = CGPoint(x: 15, y: 25)
+        screen.move(point, held: false)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.hoverAfterScroll(point)
+        XCTAssertEqual(events, ["hover true 15 25"])
+        screen.hoverAfterScroll(CGPoint(x: 16, y: 25))
+        XCTAssertEqual(events, ["hover true 15 25", "hover true 16 25"])
+    }
+
     func testMovingOffAViewReportsThePointInThatView() throws {
         let screen = try open("""
         VStack(spacing: 0) {
@@ -108,7 +123,7 @@ final class HoverTests: XCTestCase {
         window.down(p, button: 0, clicks: 1, modifiers: 0)
         window.move(CGPoint(x: 12, y: 22), held: true)
         window.up(CGPoint(x: 12, y: 22), button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(events, ["second true 10 10", "second true 12 12"])
+        XCTAssertEqual(events, ["second true 12 12"])
     }
 
     func testRemovingAnEmbeddedScreenTransfersHoverBeforeTheNextMove() throws {
