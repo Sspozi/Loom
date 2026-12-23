@@ -279,7 +279,11 @@ final class Painter {
             }
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
-        if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
+        let layered = !leaf || shown != nil || look.hasParticleOverlay || look.surface.isSeen || look.draws && ![.text, .image, .media, .svg].contains(e.kind)
+        let pictured = c.pictured(visible, fading: layered && c.alpha < canvas.alpha * 0.999) { canvas, visible in
+            glass.capture { compose(e, look, shown, canvas, bounds, radii, resting: resting, visible) }
+        }
+        if pictured { return }
         (showsGuarded, strips) = (seen, Array(strips.prefix(scrolled)))
         compose(e, look, shown, c, bounds, radii, resting: resting, visible)
     }
@@ -950,7 +954,7 @@ final class Painter {
     }
 
     func draw(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, current: Ink, tint: Ink?, blur: Double = 0) {
-        if art?(name, c, rect) == true { return }
+        if art?(name, c.unturned, rect) == true { return }
         switch images.art(name) {
         case let .vector(vector, icon)?:
             func body(_ c: Canvas) {
@@ -1069,7 +1073,7 @@ final class Painter {
 
     private func media(_ e: Element, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
         let name = Self.source(e)
-        if embed?(name, e, c, rect, radii) == true || art?(name, c, rect) == true { return }
+        if embed?(name, e, c, rect, radii) == true || art?(name, c.unturned, rect) == true { return }
         guard let id = images.picture(name) else {
             if name.hasPrefix("chat-reaction-emoji:") {
                 let block = type.line(String(name.dropFirst(20)), Face(family: Palette.system, size: Double(rect.height) * 0.86, weight: 400), Ink(0, 0, 0))

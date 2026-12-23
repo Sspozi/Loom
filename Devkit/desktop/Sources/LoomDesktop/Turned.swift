@@ -7,22 +7,31 @@ extension Canvas {
     var unturned: Canvas {
         var canvas = self
         (canvas.t, canvas.frame) = (place, nil)
+        (canvas.alpha, canvas.fade) = (alpha * fade, 1)
         return canvas
     }
 
-    func turned(_ visible: Area, _ body: (Canvas, Area) -> Void) -> Bool {
-        guard !t.isStraight, let back = t.inverse else { return false }
+    func pictured(_ visible: Area, fading: Bool, _ body: (Canvas, Area) -> Bool) -> Bool {
+        var canvas = self
+        (canvas.alpha, canvas.fade, canvas.clips) = (1, fade * alpha, [])
+        guard !t.isStraight else {
+            guard fading, loom_turn_begin() else { return false }
+            return placed(Affine(), body(canvas, visible))
+        }
+        guard let back = t.inverse else { return false }
         let size = max(1 / 4096, (t.magnitude * 4096).rounded() / 4096)
         guard let shown = back.then(.scale(size, size)).finite, let turn = Affine.scale(1 / size, 1 / size).then(t).finite else { return false }
         guard loom_turn_begin() else { return false }
-        var canvas = self
-        (canvas.t, canvas.frame, canvas.clips) = (.scale(size, size), frame.map { turn.then($0) } ?? turn, [])
-        body(canvas, shown.area(visible.rect))
+        (canvas.t, canvas.frame) = (.scale(size, size), frame.map { turn.then($0) } ?? turn)
+        return placed(turn, body(canvas, shown.area(visible.rect)))
+    }
+
+    private func placed(_ turn: Affine, _ holds: Bool) -> Bool {
         for clip in clips {
             let area = points(clip.rect), radii = clip.radii.map { $0 / scale }
             loom_turn_clip(Float(area.left), Float(area.top), Float(area.width), Float(area.height), Float(radii.tl), Float(radii.tr), Float(radii.br), Float(radii.bl))
         }
-        return loom_turn_end(Float(turn.a), Float(turn.b), Float(turn.c), Float(turn.d), Float(turn.tx), Float(turn.ty))
+        return loom_turn_end(Float(turn.a), Float(turn.b), Float(turn.c), Float(turn.d), Float(turn.tx), Float(turn.ty), holds ? Float(alpha) : 0)
     }
 }
 

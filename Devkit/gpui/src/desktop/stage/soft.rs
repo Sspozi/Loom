@@ -4,7 +4,7 @@ use crate::desktop::{
     text::{self, Mark},
     turn::{MAX_CLIPS, Turned},
 };
-use gpui::{BgraImage, Bounds, Corners, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px};
+use gpui::{BgraImage, Bounds, Corners, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, SUBPIXEL_VARIANTS_X, point, px};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -23,6 +23,7 @@ const MAX_SIDE: f32 = 1024.;
 const MAX_PARTS: usize = 4096;
 const MAX_TURNED_SIDE: f32 = 4096.;
 const MAX_TURNED_AREA: f32 = 8_388_608.;
+const MAX_COMPARED: usize = 32;
 const BOUNDLESS: f32 = 65_536.;
 const KAPPA: f32 = 0.552_284_8;
 const GRID: f32 = 64.;
@@ -180,9 +181,38 @@ impl Ink {
     }
 }
 
+impl Part {
+    fn area(&self) -> Bounds<Pixels> {
+        match self {
+            Part::Quad(bounds, ..) | Part::Path(_, bounds, _) => *bounds,
+            Part::Glyph { origin: [x, y], params, .. } => {
+                let side = f32::from(params.font_size);
+                rect(*x, y - side, side, 1.3 * side)
+            }
+            Part::Shadow(shape, _, sigma, _) => shape.dilate(px(blur::REACH * sigma)),
+            Part::Picture(bounds, image, ..) => bounds.intersect(image),
+            Part::Turned(turned) => turned.bounds(),
+        }
+    }
+
+    fn is_bordered(&self) -> bool {
+        matches!(self, Part::Quad(_, _, ink, border, color) if *border > 0. && color.a > 0. && !matches!(ink, Ink::Solid(ink) if ink.a == 0.))
+    }
+}
+
 struct Group {
     parts: Vec<(Bounds<Pixels>, Part)>,
     bounds: Bounds<Pixels>,
+    overlaps: bool,
+}
+
+fn edge(v: f32, resolution: f32) -> f32 {
+    super::snapped(px(v), resolution) / resolution
+}
+
+fn on_pixels(bounds: &Bounds<Pixels>, resolution: f32) -> Bounds<Pixels> {
+    let [l, t, r, b] = edges(&super::keep_thin(*bounds, resolution)).map(|v| edge(v, resolution));
+    rect(l, t, r - l, b - t)
 }
 
 fn grid(v: f32) -> u32 {
@@ -191,8 +221,10 @@ fn grid(v: f32) -> u32 {
 
 impl Group {
     fn gather(items: &[super::Item], start: usize, stops: &[Stop], drawn: &[Drawn]) -> Option<Self> {
-        let mut group = Self { parts: Vec::new(), bounds: Bounds::default() };
+        let mut group = Self { parts: Vec::new(), bounds: Bounds::default(), overlaps: false };
+        let mut areas: Vec<Bounds<Pixels>> = Vec::new();
         for (index, item) in items.iter().enumerate() {
+            let first = group.parts.len();
             match &item.shape {
                 Shape::Quad(bounds, radii, fill, border, color) => {
                     let part = Part::Quad(*bounds, *radii, Ink::new(*fill, stops), f32::from(border.top), *color);
@@ -237,6 +269,12 @@ impl Group {
             }
             if group.parts.len() > MAX_PARTS {
                 return None;
+            }
+            if !group.overlaps
+                && let Some(area) = group.parts[first..].iter().map(|(clip, part)| part.area().intersect(clip)).reduce(|a, b| a.union(&b))
+            {
+                group.overlaps = areas.len() > MAX_COMPARED || areas.iter().any(|other| other.intersects(&area)) || group.parts[first..].iter().any(|(_, part)| part.is_bordered());
+                areas.push(area);
             }
         }
         Some(group)
@@ -331,7 +369,7 @@ impl Group {
                     let (address, t) = (Rc::as_ptr(&turned.picture) as usize as u64, turned.place);
                     key.extend([7, address as u32, (address >> 32) as u32]);
                     key.extend([t.sx, t.kx, t.ky, t.sy, t.tx - left, t.ty - top].map(f32::to_bits));
-                    key.push(turned.clips.len() as u32);
+                    key.extend([turned.opacity.to_bits(), turned.clips.len() as u32]);
                     for (clip, radii) in &turned.clips {
                         place(clip, &mut key);
                         key.extend(radii.map(f32::to_bits));
@@ -366,9 +404,17 @@ impl Group {
             let mask = mask.as_ref().filter(|_| !whole).map(|(_, mask)| mask);
             match part {
                 Part::Quad(bounds, radii, ink, border, color) => {
+                    let (bounds, border) = if detailed && *border > 0. {
+                        (&on_pixels(bounds, resolution), &(((border * resolution - 0.5).ceil().max(1.)) / resolution))
+                    } else if detailed {
+                        (&on_pixels(bounds, resolution), border)
+                    } else {
+                        (bounds, border)
+                    };
                     let (area, radii) = (edges(bounds), sides(radii));
+                    let under = if *border > 0. && color.a == 1. { border / 2. } else { 0. };
                     let mut path = PathBuilder::new();
-                    rounded(&mut path, area, radii);
+                    rounded(&mut path, [area[0] + under, area[1] + under, area[2] - under, area[3] - under], radii.map(|v| (v - under).max(0.)));
                     if let (Some(path), Some(paint)) = (path.finish(), ink.paint(bounds)) {
                         map.fill_path(&path, &paint, FillRule::Winding, view, mask);
                     }
@@ -426,15 +472,16 @@ impl Group {
                     stamp(&mut map, &map_of_shadow, place, place, [0.; 4], view, mask);
                 }
                 Part::Picture(bounds, image, radii, data) => {
+                    let [bounds, image] = if detailed { [bounds, image].map(|b| on_pixels(b, resolution)) } else { [*bounds, *image] };
                     let side = f32::from(image.size.width.max(image.size.height)) * resolution;
                     let most = if detailed { (side as u32).clamp(blur::SOURCE_SIDE, MAX_TURNED_SIDE as u32).next_power_of_two() } else { blur::SOURCE_SIDE };
                     let source = source(sources, data, most)?;
-                    let area = edges(&bounds.intersect(image));
-                    stamp(&mut map, source, edges(image), area, sides(radii), view, mask);
+                    let area = edges(&bounds.intersect(&image));
+                    stamp(&mut map, source, edges(&image), area, sides(radii), view, mask);
                 }
                 Part::Turned(turned) => {
                     let (EffectContents::Pixels(pixels), [width, height]) = (&turned.picture.contents, turned.picture.texture.size) else { return None };
-                    let shader = Pattern::new(PixmapRef::from_bytes(pixels, width, height)?, SpreadMode::Pad, FilterQuality::Bilinear, 1., turned.place);
+                    let shader = Pattern::new(PixmapRef::from_bytes(pixels, width, height)?, SpreadMode::Pad, FilterQuality::Bilinear, turned.opacity, turned.place);
                     let paint = Paint { shader, anti_alias: true, ..Paint::default() };
                     let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., width as f32, height as f32)?).transform(turned.place)?;
                     let mut rounds: Option<Mask> = None;
@@ -453,10 +500,13 @@ impl Group {
                     map.fill_path(&path, &paint, FillRule::Winding, view, rounds.as_ref().or(mask));
                 }
                 Part::Glyph { origin, params, color } => {
-                    let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
+                    let steps = if detailed { SUBPIXEL_VARIANTS_X } else { 1 };
+                    let across = (super::snapped(px((origin[0] - left) * resolution), f32::from(steps))) as i32;
+                    let subpixel_variant = point(across.rem_euclid(i32::from(steps)) as u8, 0);
+                    let params = RenderGlyphParams { scale_factor: resolution, subpixel_variant, ..params.clone() };
                     let (bounds, coverage) = text::system()?.glyph_coverage(&params, *color).ok()?;
-                    let x = ((origin[0] - left) * resolution).round() as i32 + bounds.origin.x.0;
-                    let y = ((origin[1] - top) * resolution).round() as i32 + bounds.origin.y.0;
+                    let x = across.div_euclid(i32::from(steps)) + bounds.origin.x.0;
+                    let y = super::snapped(px(origin[1] - top), resolution) as i32 + bounds.origin.y.0;
                     cover(&mut map, [x, y], bounds.size.width.0, &coverage, channels(*color), mask);
                 }
             }
@@ -741,9 +791,10 @@ fn seen(t: Transform, clip: &Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     Some(rect(area.x(), area.y(), area.width(), area.height()))
 }
 
-fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Bounds<Pixels>, [f32; 4])>) -> bool {
+fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Bounds<Pixels>, [f32; 4])>, opacity: f32) -> bool {
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
-    if group.is_plain(&s.conics) {
+    let turns = !t.is_identity() && !group.is_plain(&s.conics);
+    if !turns && (opacity == 1. || !group.overlaps) {
         return false;
     }
     let scale = s.scale;
@@ -778,7 +829,7 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Boun
     };
     s.frame.items.truncate(start);
     let place = t.pre_translate(left, top).pre_scale(1. / scale, 1. / scale);
-    let turned = Turned { place, picture, clips };
+    let turned = Turned { place, picture, clips, opacity };
     s.push(Some(turned.bounds()), Shape::Turned(Rc::new(turned)));
     true
 }
@@ -799,7 +850,7 @@ pub fn loom_turn_clip(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
 }
 
 #[ffi_export]
-pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32) -> bool {
+pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: f32) -> bool {
     stage(|s| {
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
             return false;
@@ -808,7 +859,8 @@ pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32) -> bool {
         s.clips = outer;
         let t = Transform::from_row(a, b, c, d, tx, ty);
         let clips = std::mem::take(&mut s.layers.clips);
-        let done = start >= s.frame.items.len() || t.is_finite() && clips.len() <= MAX_CLIPS && turn_layer(s, start, t, clips);
+        let valid = t.is_finite() && opacity > 0. && opacity <= 1. && clips.len() <= MAX_CLIPS;
+        let done = valid && (start >= s.frame.items.len() || turn_layer(s, start, t, clips, opacity));
         s.frame.items.truncate(if done { s.frame.items.len() } else { start });
         s.layers.drawn.retain(|drawn| drawn.item < start);
         done
@@ -904,7 +956,7 @@ mod tests {
     }
 
     fn quarter(x: f32, y: f32) -> bool {
-        loom_turn_end(0., 1., -1., 0., x, y)
+        loom_turn_end(0., 1., -1., 0., x, y, 1.)
     }
 
     fn texel(turned: &Turned, x: u32, y: u32) -> [u8; 4] {
@@ -1213,7 +1265,7 @@ mod tests {
         assert!(!quarter(300., 0.));
         assert!(loom_turn_begin());
         picture(&painted(4, 4, [9; 4]));
-        assert!(!loom_turn_end(f32::NAN, 0., 0., 1., 0., 0.));
+        assert!(!loom_turn_end(f32::NAN, 0., 0., 1., 0., 0., 1.));
         assert!(!quarter(0., 0.));
         assert_eq!((count(), STAGE.with_borrow(|s| s.clips.len())), (1, 1));
         assert!(loom_turn_begin());
@@ -1228,6 +1280,46 @@ mod tests {
     }
 
     #[test]
+    fn only_overlapping_parts_fade_as_one_picture_that_is_kept_while_it_fades() {
+        let _guard = exclusive();
+        reset();
+        let fade = |second: f32, opacity: f32| {
+            start();
+            assert!(loom_turn_begin());
+            square(10., 10.);
+            square(second, 10.);
+            loom_turn_end(1., 0., 0., 1., 0., 0., opacity)
+        };
+        assert!(!fade(50., 0.5) && !fade(30., 1.) && !fade(30., 0.) && !fade(30., f32::NAN) && !fade(30., 2.));
+        assert_eq!((count(), turned().len()), (0, 0));
+        assert!(fade(30., 0.5));
+        let first = turned().pop().unwrap();
+        sweep();
+        assert!(fade(30., 0.25));
+        let second = turned().pop().unwrap();
+        assert!(Rc::ptr_eq(&first.picture, &second.picture) && *first != *second);
+        assert_eq!((first.opacity, second.opacity), (0.5, 0.25));
+        start();
+        assert!(loom_turn_begin());
+        loom_quad(10., 10., 40., 40., 0., 0., 0., 0., 0xff0000ff, 2., 0xffffffff);
+        assert!(loom_turn_end(1., 0., 0., 1., 0., 0., 0.5));
+        assert!(loom_turn_begin());
+        assert!(fade_inside());
+        square(20., 20.);
+        assert!(loom_turn_end(1., 0., 0., 1., 0., 0., 0.5));
+        let outer = turned().pop().unwrap();
+        assert_eq!((texel(&outer, 25, 25), texel(&outer, 5, 5)), ([255, 0, 0, 255], [128, 0, 0, 128]));
+        reset();
+    }
+
+    fn fade_inside() -> bool {
+        assert!(loom_turn_begin());
+        square(10., 10.);
+        square(12., 12.);
+        loom_turn_end(1., 0., 0., 1., 0., 0., 0.5)
+    }
+
+    #[test]
     fn only_the_seen_part_of_a_tall_view_is_drawn() {
         let _guard = exclusive();
         reset();
@@ -1236,7 +1328,7 @@ mod tests {
             assert!(loom_turn_begin());
             loom_quad(0., -9000., 100., 18000., 0., 0., 0., 0., 0xff0000ff, 0., 0);
             picture(&painted(4, 4, [9; 4]));
-            loom_turn_end(-1., 0., 0., 1., x, 0.)
+            loom_turn_end(-1., 0., 0., 1., x, 0., 1.)
         };
         assert!(tall(200.));
         assert_eq!(turned().pop().unwrap().picture.texture.size, [142, 402]);
@@ -1260,7 +1352,7 @@ mod tests {
         square(0., 0.);
         picture(&fine);
         assert!(quarter(200., 0.));
-        assert!(loom_turn_end(-1., 0., 0., 1., 200., 0.));
+        assert!(loom_turn_end(-1., 0., 0., 1., 200., 0., 1.));
         let outer = turned().pop().unwrap();
         assert_eq!(turned().len(), 1);
         let [left, top] = [outer.place.tx, outer.place.ty];

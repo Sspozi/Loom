@@ -123,7 +123,7 @@ void loom_blur_begin(void);
 bool loom_blur_end(float sigma);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
-bool loom_turn_end(float a, float b, float c, float d, float tx, float ty);
+bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
 typedef struct { const float *_Nonnull data; size_t length; } LoomBendValues;
 void loom_bend_begin(void);
 bool loom_bend_end(float height, float fade, float above, LoomBendValues geometry, LoomBendValues alphas);

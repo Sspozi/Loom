@@ -44,15 +44,19 @@ final class TurnedTests: XCTestCase {
         canvas.t = Affine.rotation(.pi / 2).then(.translation(50, 10))
         let window = canvas.t.apply(7, 3)
         var seen: [(x: Double, y: Double)] = []
-        _ = canvas.turned(Area(left: 0, top: 0, right: 100, bottom: 100)) { inner, visible in
+        _ = canvas.pictured(Area(left: 0, top: 0, right: 100, bottom: 100), fading: false) { inner, visible in
             XCTAssertTrue(inner.t.isStraight)
             XCTAssertEqual(visible.left, -10, accuracy: 1e-6)
             XCTAssertEqual(visible.top, -50, accuracy: 1e-6)
             seen.append(inner.place.apply(7, 3))
             var nested = inner
             nested.t = Affine.scale(-1, 1).then(inner.t)
-            _ = nested.turned(visible) { deepest, _ in seen.append(deepest.place.apply(-7, 3)) }
+            _ = nested.pictured(visible, fading: false) { deepest, _ in
+                seen.append(deepest.place.apply(-7, 3))
+                return true
+            }
             seen.append(inner.unturned.t.apply(7, 3))
+            return true
         }
         XCTAssertNil(canvas.unturned.frame)
         for point in seen {
@@ -60,6 +64,9 @@ final class TurnedTests: XCTestCase {
             XCTAssertEqual(point.y, window.y, accuracy: 1e-6)
         }
         XCTAssertEqual(seen.count, loom_glass_supported() ? 3 : 0)
-        XCTAssertFalse(Canvas().turned(Area(left: 0, top: 0, right: 1, bottom: 1)) { _, _ in XCTFail() })
+        XCTAssertFalse(Canvas().pictured(Area(left: 0, top: 0, right: 1, bottom: 1), fading: false) { _, _ in
+            XCTFail()
+            return true
+        })
     }
 }

@@ -75,6 +75,7 @@ struct Canvas {
     var clips: [RoundedClip] = []
     var blend: Blend?
     var frame: Affine?
+    var fade = 1.0
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
