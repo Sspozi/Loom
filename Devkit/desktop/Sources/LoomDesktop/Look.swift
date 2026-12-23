@@ -14,6 +14,11 @@ final class Look {
         case none
         case plain(Ink?, border: Double, Ink)
         case custom
+
+        var isSeen: Bool {
+            if case .none = self { return false }
+            return true
+        }
     }
 
     final class Text {

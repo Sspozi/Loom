@@ -2293,7 +2293,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    func draw(_ art: @escaping (String, Canvas, CGRect) -> Bool) { painter.art = art }
+    func draw(_ art: @escaping (String, Canvas, CGRect) -> Bool) { painter.art = { art($0, $1.unturned, $2) } }
 
     private func settle(_ field: Field) {
         if field.edit.marked != nil { edited(field) { $0.unmark() } }

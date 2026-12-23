@@ -24,9 +24,15 @@ bool loom_pattern_paint(uint32_t id, uint32_t mode, bool linear, float x, float 
 bool loom_backdrop(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, LoomLevels levels) { return 0; }
 void loom_blur_begin(void) { }
 bool loom_blur_end(float sigma) { return 0; }
+void loom_round_begin(void) { }
+void loom_round_end(float x, float y, float w, float h, float tl, float tr, float br, float bl, bool smooth) { }
+bool loom_fade_begin(void) { return 0; }
+bool loom_fade_end(float opacity) { return 0; }
+void loom_shade_begin(void) { }
+bool loom_shade_end(float dx, float dy, float sigma, uint32_t color) { return 0; }
 bool loom_turn_begin(void) { return 0; }
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }
-bool loom_turn_end(float a, float b, float c, float d, float tx, float ty) { return 0; }
+bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity) { return 0; }
 void loom_bend_begin(void) { }
 bool loom_bend_end(float height, float fade, float above, LoomBendValues geometry, LoomBendValues alphas) { return 0; }
 bool loom_pixels_paint(LoomPixels bgra, uint32_t width, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) { return 0; }

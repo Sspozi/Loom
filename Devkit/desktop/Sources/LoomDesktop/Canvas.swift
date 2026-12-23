@@ -77,6 +77,7 @@ struct Canvas {
     var clips: [RoundedClip] = []
     var blend: Blend?
     var frame: Affine?
+    var fade = 1.0
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
@@ -421,6 +422,19 @@ struct Canvas {
                     Float(dx * k), Float(dy * k), Float(blur * k), 0, false, ink.faded(alpha).packed)
     }
 
+    func shaded(dx: Double, dy: Double, radius: Double, _ ink: Ink, _ body: () -> Void) {
+        loom_shade_begin()
+        body()
+        _ = loom_shade_end(Float(dx * t.a + dy * t.c), Float(dx * t.b + dy * t.d), Float(radius * t.magnitude), ink.packed)
+    }
+
+    func faded(_ body: (Canvas) -> Bool) -> Bool {
+        guard loom_fade_begin() else { return false }
+        var canvas = self
+        (canvas.alpha, canvas.fade) = (1, fade * alpha)
+        return loom_fade_end(body(canvas) ? Float(alpha) : 0)
+    }
+
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
         let ink = (tint ?? .clear).packed, rise = (block.ascent - block.descent) / 2
         for line in 0..<block.lines {
@@ -499,7 +513,12 @@ struct Canvas {
             let round = pixels(area)
             var inner = self
             inner.clips = rounding(rect, radii)
-            return masked(round) { body(inner) }
+            return masked(round) {
+                loom_round_begin()
+                body(inner)
+                let area = points(round), corners = (inner.clips.last?.radii ?? Radii()).map { $0 / scale }
+                loom_round_end(Float(area.left), Float(area.top), Float(area.width), Float(area.height), Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), corners.isSmooth)
+            }
         }
         loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
         body(self)
