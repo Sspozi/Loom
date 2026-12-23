@@ -66,8 +66,24 @@ impl FrameUse {
 pub(super) struct Layer {
     pub content: GpuTexture,
     pub mask: Option<GpuTexture>,
-    size: (u32, u32),
+    pub size: (u32, u32),
+    rounded: bool,
+    first: u64,
     usage: FrameUse,
+}
+
+struct SizedTarget {
+    exact: (u32, u32),
+    target: (u32, u32),
+    uses: u32,
+    last: u64,
+    changed: bool,
+}
+
+impl SizedTarget {
+    fn used_within(&self, frames: u64, now: u64) -> bool {
+        now.saturating_sub(self.last) <= frames
+    }
 }
 
 pub(super) const PAGE: u32 = crate::budget::PAGE;
@@ -101,6 +117,7 @@ pub(in crate::v2) struct Cache {
     layer_bytes: usize,
     pool: Map<(u32, u32), Vec<(GpuTexture, u64)>>,
     large_sizes: Map<(u32, u32), (u64, u64)>,
+    sized: Vec<SizedTarget>,
     pool_bytes: usize,
     skipped_paints: u64,
     scratch_needed: u32,
@@ -117,6 +134,7 @@ pub(in crate::v2) struct Cache {
     /// Offscreen renders since creation, for tests.
     pub(in crate::v2) rasters: usize,
     pub(in crate::v2) blurs: usize,
+    pub(in crate::v2) targets: usize,
     tiles: Map<Vec<u8>, (Rc<Texture>, FrameUse)>,
     // Built paths by their commands, style, transform and clip. Entries own
     // their commands, so the address in a key cannot be reused while cached.
@@ -136,6 +154,9 @@ const MAX_GRADIENT_PIXELS: usize = 256 * 256;
 const LAYER_BUDGET: usize = 256 * 1024 * 1024;
 const POOL_BUDGET: usize = 128 * 1024 * 1024;
 const POOL_IDLE_FRAMES: u64 = 2;
+const SIZED_IDLE_FRAMES: u64 = 6;
+const SETTLED_USES: u32 = 3;
+const STILL_FRAMES: u64 = 30;
 pub(super) const SPARE_SCENE_LIMIT: usize = 8;
 const TILE_LIMIT: usize = 256;
 #[cfg(has_paths)]
@@ -146,6 +167,17 @@ const LOOKUP_KEY_CAPACITY_LIMIT: usize = 64 * 1024;
 
 fn texture_bytes((w, h): (u32, u32)) -> usize {
     w as usize * h as usize * 4
+}
+
+fn keep_exact(sized: &mut Vec<SizedTarget>, exact: (u32, u32), frame: u64) {
+    sized.retain(|known| known.exact != exact);
+    sized.push(SizedTarget {
+        exact,
+        target: exact,
+        uses: 1,
+        last: frame,
+        changed: false,
+    });
 }
 
 impl Cache {
@@ -206,6 +238,7 @@ impl Cache {
             if size.0 == PAGE
                 && size.1 > keep
                 && size.1 == crate::budget::scratch_page_height(size.1)
+                && !self.sized.iter().any(|known| known.target == *size)
             {
                 freed += textures.len() * texture_bytes(*size);
                 false
@@ -237,6 +270,11 @@ impl Cache {
         for (_, layer) in self.layers.extract_if(|_, layer| !layer.usage.used) {
             freed_bytes += Self::layer_size(&layer);
             let size = layer.size;
+            let frame = self.frame;
+            let in_use = |known: &SizedTarget| known.target == size && known.last == frame;
+            if layer.rounded && !self.sized.iter().any(in_use) {
+                continue;
+            }
             for texture in [Some(layer.content), layer.mask].into_iter().flatten() {
                 self.recycled.push((size, texture));
             }
@@ -295,6 +333,8 @@ impl Cache {
         self.layer_seen.retain(|_, (_, last)| *last == frame);
         self.large_sizes
             .retain(|_, (_, last)| frame.saturating_sub(*last) <= POOL_IDLE_FRAMES + 1);
+        self.sized
+            .retain(|known| known.used_within(SIZED_IDLE_FRAMES, frame));
         let mut scratch_needed = 0u32;
         for mut page in std::mem::take(&mut self.pages) {
             page.scene.clear();
@@ -365,6 +405,82 @@ impl Cache {
         }
     }
 
+    pub(super) fn target_size(&mut self, exact: (u32, u32)) -> (u32, u32) {
+        let frame = self.frame;
+        if let Some(known) = self.sized.iter_mut().find(|known| known.exact == exact) {
+            known.uses += (known.last < frame) as u32;
+            known.last = frame;
+            let target = known.target;
+            if known.uses <= SETTLED_USES {
+                return target;
+            }
+            known.target = exact;
+            known.changed = false;
+            let in_use = |known: &SizedTarget| {
+                known.target == target && known.used_within(POOL_IDLE_FRAMES, frame)
+            };
+            if !self.sized.iter().any(in_use) {
+                self.drop_spares(target);
+            }
+            return exact;
+        }
+        let mut changed = false;
+        let mut keeps_changing = false;
+        for known in &self.sized {
+            if known.last < frame
+                && known.used_within(POOL_IDLE_FRAMES + 1, frame)
+                && crate::budget::changed_slightly(known.exact, exact)
+            {
+                changed = true;
+                keeps_changing |= known.changed;
+            }
+        }
+        let shared = (
+            crate::budget::changing_target_side(exact.0),
+            crate::budget::changing_target_side(exact.1),
+        );
+        let target = if keeps_changing && dimensions(shared.0, shared.1).is_ok() {
+            self.drop_left_targets(exact, shared);
+            shared
+        } else {
+            exact
+        };
+        self.sized.push(SizedTarget {
+            exact,
+            target,
+            uses: 1,
+            last: frame,
+            changed,
+        });
+        target
+    }
+
+    fn drop_left_targets(&mut self, exact: (u32, u32), target: (u32, u32)) {
+        let frame = self.frame;
+        let recent = |last: u64| last + 1 >= frame;
+        let beside = self.large_sizes.get(&target).is_some_and(|(_, last)| recent(*last));
+        for index in 0..self.sized.len() {
+            let known = &self.sized[index];
+            let left = known.target != target
+                && known.last < frame
+                && crate::budget::changed_slightly(known.exact, exact)
+                && self
+                    .large_sizes
+                    .get(&known.target)
+                    .is_some_and(|(_, last)| !beside || !recent(*last));
+            if left {
+                self.drop_spares(known.target);
+            }
+        }
+    }
+
+    fn drop_spares(&mut self, size: (u32, u32)) {
+        if let Some(spares) = self.pool.remove(&size) {
+            let freed = spares.len() * texture_bytes(size);
+            self.pool_bytes = self.pool_bytes.saturating_sub(freed);
+        }
+    }
+
     pub(super) fn take(&mut self, size: (u32, u32)) -> Option<GpuTexture> {
         if size.0.max(size.1) > PAGE {
             self.large_sizes.entry(size).or_insert((self.frame, self.frame)).1 = self.frame;
@@ -428,7 +544,10 @@ impl Cache {
         };
         let texture = match texture {
             Some(texture) => texture,
-            None => renderer.new_scene_texture(dimensions(PAGE, height)?)?,
+            None => {
+                self.targets += 1;
+                renderer.new_scene_texture(dimensions(PAGE, height)?)?
+            }
         };
         let mut page = Page {
             level,
@@ -447,8 +566,20 @@ impl Cache {
         Ok(Some((self.pages.len() - 1, x, y)))
     }
 
-    pub(super) fn layer_for_lookup(&mut self, bounds: [f32; 4], isolated: bool) -> Option<&Layer> {
+    pub(super) fn layer_for_lookup(
+        &mut self,
+        exact: Option<(u32, u32)>,
+        bounds: [f32; 4],
+        isolated: bool,
+    ) -> Option<&Layer> {
         let layer = self.layers.get_mut(self.lookup_key.as_slice())?;
+        if let Some(exact) = exact
+            && layer.rounded
+            && self.frame - layer.first > STILL_FRAMES
+        {
+            keep_exact(&mut self.sized, exact, self.frame);
+            return None;
+        }
         layer
             .usage
             .draw(bounds, isolated, &mut self.gradient_damage);
@@ -465,6 +596,8 @@ impl Cache {
             content,
             mask,
             size,
+            rounded: false,
+            first: self.frame,
             usage: FrameUse::new(false),
         });
     }
@@ -475,6 +608,7 @@ impl Cache {
         &mut self,
         key: Vec<u8>,
         size: (u32, u32),
+        rounded: bool,
         content: GpuTexture,
         mask: Option<GpuTexture>,
         has_gradient: bool,
@@ -483,6 +617,8 @@ impl Cache {
             content,
             mask,
             size,
+            rounded,
+            first: self.frame,
             usage: FrameUse::new(has_gradient),
         };
         let bytes = Self::layer_size(&layer);
@@ -492,8 +628,10 @@ impl Cache {
         }
         self.layer_bytes += bytes;
         if let Some(old) = self.layers.insert(key, layer) {
-            self.transient.push(old);
-            self.layer_bytes -= Self::layer_size(self.transient.last().unwrap());
+            self.layer_bytes -= Self::layer_size(&old);
+            if !old.rounded {
+                self.transient.push(old);
+            }
         }
     }
 

@@ -50,6 +50,16 @@ final class GPUIMirrorLogTests: XCTestCase {
         XCTAssertEqual(take(first), ["0:1", "1:4"])
     }
 
+    func testJoiningBetweenChangesToOneLayerSplitsTheUpdates() {
+        log.add(ObjectIdentifier(first))
+        touch(0, .place)
+        log.add(ObjectIdentifier(second))
+        touch(0, .look)
+        touch(0, .contents)
+        XCTAssertEqual(take(second), ["0:6"])
+        XCTAssertEqual(take(first), ["0:1", "0:6"])
+    }
+
     func testTheLogIsEmptyOnceEverybodyHasRead() {
         log.add(ObjectIdentifier(first))
         log.add(ObjectIdentifier(second))

@@ -78,6 +78,13 @@ final class Field {
 
     func word(at offset: Int) -> Range<Int> { hidesWords ? 0..<edit.length : edit.word(at: offset) }
 
+    func unit(_ clicks: Int, at offset: Int) -> Range<Int> {
+        guard clicks > 2 else { return word(at: offset) }
+        guard edit.multiline, !hidesWords else { return 0..<edit.length }
+        let range = (edit.text as NSString).paragraphRange(for: NSRange(location: min(offset, edit.length), length: 0))
+        return range.location..<NSMaxRange(range)
+    }
+
     func word(from offset: Int, forward: Bool) -> Int {
         if hidesWords { return forward ? edit.length : 0 }
         return edit.word(from: offset, forward: forward)

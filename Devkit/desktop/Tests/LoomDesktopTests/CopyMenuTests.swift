@@ -75,6 +75,19 @@ final class CopyMenuTests: XCTestCase {
         XCTAssertEqual(copies, ["brave", "brave"])
     }
 
+    func testADoubleClickSelectsTheWholeLink() throws {
+        let screen = try open("Text(\"See [our **full** terms](https://example.com/terms) or [telegram.org/blog](https://telegram.org/blog) now\").markdown().selectable().frame(width: 400, height: 100)")
+        for (word, selected) in [("full", "our full terms"), ("telegram", "telegram.org/blog"), ("blog", "telegram.org/blog"), ("See", "See"), ("now", "now")] {
+            select(screen, try point(screen, word))
+            XCTAssertEqual(screen.selectedText, selected)
+        }
+        let link = try point(screen, "blog"), after = try point(screen, "now")
+        screen.down(link, button: 0, clicks: 2, modifiers: 0)
+        screen.move(after, held: true)
+        XCTAssertEqual(screen.selectedText, "telegram.org/blog now")
+        XCTAssertEqual(events, [])
+    }
+
     func testAHiddenContainerDropsTheSelection() throws {
         let screen = try open("""
         state gone = false

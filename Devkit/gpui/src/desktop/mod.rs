@@ -44,6 +44,8 @@ mod notify_icon;
 #[cfg(target_os = "linux")]
 mod player;
 #[cfg(target_os = "linux")]
+mod programs;
+#[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
 mod previewer;

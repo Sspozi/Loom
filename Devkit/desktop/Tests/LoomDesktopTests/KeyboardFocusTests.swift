@@ -7,14 +7,19 @@ final class KeyboardFocusTests: XCTestCase {
     private let size = CGSize(width: 200, height: 100)
     private var events: [String] = []
 
-    private func open(_ source: String) throws -> Screen {
+    private func make(_ source: String, _ size: CGSize) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
         screen.emitted = { name, args in
             self.events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
         }
-        screen.frame(size, scale: 1, time: 0)
+        return screen
+    }
+
+    private func open(_ source: String, _ size: CGSize? = nil) throws -> Screen {
+        let screen = try make(source, size ?? self.size)
+        screen.frame(size ?? self.size, scale: 1, time: 0)
         return screen
     }
 
@@ -276,6 +281,85 @@ final class KeyboardFocusTests: XCTestCase {
         XCTAssertNotNil(screen.segmenting)
         XCTAssertNil(screen.focused)
         screen.up(segment, button: 0, clicks: 1, modifiers: 0)
+    }
+
+    private func run(_ source: String, _ keys: String...) throws -> Screen {
+        let screen = try make(source, size)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["key.loom"] + keys.flatMap { ["--key", $0] } + ["--shot", file.path])))
+        return screen
+    }
+
+    private let menuRows = """
+    VStack(spacing: 0) {
+        ZStack { Button("One") { emit("press") }.frame(width: 80, height: 40).id("one") }.frame(width: 200, height: 40).onMenu { emit("row", x, y, rootX, rootY) }
+        Button("Two") { emit("press") }.frame(width: 200, height: 60).id("two").onMenu { emit("two", x, y, rootX, rootY) }
+    }
+    """
+
+    func testTheMenuKeyOpensTheMenuAtTheFocusedControl() throws {
+        #if os(macOS)
+        let keys = ["menu"]
+        #else
+        let keys = ["menu", "shift-f10"]
+        #endif
+        for key in keys {
+            events = []
+            let screen = try run(menuRows, key, "tab", key, "tab", key)
+            XCTAssertEqual(events, ["row 100 20 100 20", "two 100 30 100 70"], key)
+            XCTAssertEqual(focusedID(screen), "two")
+        }
+    }
+
+    private let nameField = "state name = \"one two\"\nVStack { TextField(\"Name\", text: $name).id(\"name\").frame(width: 180, height: 30) }"
+
+    func testTheMenuKeyOpensTheEditMenuAndKeepsTheSelection() throws {
+        let screen = try run(nameField, "tab", "home", "shift+right", "shift+right", "menu")
+        XCTAssertEqual(screen.painter.field?.edit.selected, "on")
+        XCTAssertEqual(screen.openMenu?.enabled, [.cut, .copy, .paste, .delete, .selectAll])
+    }
+
+    private func menuKey(_ screen: Screen, held: Bool = false) throws {
+        Desktop.screen = screen
+        key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "menu"))), held ? 32 : 0)
+    }
+
+    func testTheMenuKeyOpensNothingWhileHeldOrWithoutAMenu() throws {
+        let screen = try open(menuRows)
+        try menuKey(screen)
+        _ = press(screen, "tab")
+        try menuKey(screen, held: true)
+        XCTAssertEqual(events, [])
+        try menuKey(screen)
+        XCTAssertEqual(events, ["row 100 20 100 20"])
+        let off = try open("ZStack { Button(\"One\") { }.frame(width: 80, height: 40) }.frame(width: 200, height: 100).disabled(true).onMenu { emit(\"off\") }")
+        _ = press(off, "tab")
+        try menuKey(off)
+        XCTAssertEqual(events, [])
+    }
+
+    func testTheEditMenuOpensUnderTheCaretInAnEmbeddedScreenToo() throws {
+        prepareDesktopText()
+        let size = CGSize(width: 400, height: 600)
+        let window = try open("VStack(spacing: 0) { Rect().frame(width: 400, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }", size)
+        let child = try open(nameField, size)
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(child.focus(on: "name"))
+        child.key("home", modifiers: 0)
+        for _ in 0..<3 { child.key("right", modifiers: 0) }
+        try menuKey(window)
+        XCTAssertNil(window.openMenu)
+        let menu = try XCTUnwrap(child.openMenu), session = try XCTUnwrap(child.painter.field?.session)
+        let caret = try XCTUnwrap(child.caret(session, 3..<3))
+        XCTAssertGreaterThan(caret.minX, 130)
+        XCTAssertEqual(menu.frame.minX, caret.minX, accuracy: 0.01)
+        XCTAssertEqual(menu.frame.minY, caret.maxY - 20, accuracy: 0.01)
+        child.key("down", modifiers: 0)
+        let selected = try XCTUnwrap(child.openMenu?.selected)
+        try menuKey(window)
+        XCTAssertEqual(child.openMenu?.selected, selected)
     }
 
     func testTabMovesBetweenControlsAndATimePicker() throws {

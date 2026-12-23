@@ -1285,6 +1285,332 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
     }
 }
 
+fn large_group(width: f32, height: f32, step: u32) -> Vec<u8> {
+    large_group_beside(width, height, step, 0.)
+}
+
+fn large_group_beside(width: f32, height: f32, step: u32, x: f32) -> Vec<u8> {
+    let mut list = List::new();
+    list.quad([0., 0., 2800., 700.], WHITE);
+    list.push(9, &[F(0.5)]);
+    list.quad([0., 0., width, height], RED);
+    list.quad([10. + step as f32, 10., 40., 40.], BLUE);
+    list.push(10, &[]);
+    list.quad([x, 650., 20., 20.], GREEN);
+    list.finish()
+}
+
+#[test]
+fn a_group_that_grows_and_shrinks_keeps_its_textures() {
+    let widths = (0..40).map(|step| if step < 20 { 2310 + step * 2 } else { 2388 - step * 2 });
+    let mut warm = surface(2800, 700);
+    let mut most = 0;
+    for (step, width) in widths.enumerate() {
+        let frame = large_group(width as f32, 600., step as u32);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+        check(&pixels, 2800, width as usize - 1, 300, [255, 128, 128, 255]);
+        check(&pixels, 2800, width as usize, 300, [255; 4]);
+        let (layers, pool) = warm.cache.target_bytes();
+        most = most.max(layers + pool);
+    }
+    assert_eq!(warm.cache.rasters, 40);
+    assert!(warm.cache.targets <= 4, "{} textures", warm.cache.targets);
+    assert!(most <= 2 * 2560 * 640 * 4, "{most} bytes");
+    for _ in 0..4 {
+        warm.painted = false;
+        warm.pending = Damage::Full;
+        let mut list = List::new();
+        list.quad([0., 0., 2800., 700.], WHITE);
+        warm.read(&list.finish()).unwrap();
+    }
+    assert_eq!(warm.cache.target_bytes(), (0, 0));
+}
+
+#[test]
+fn a_masked_group_that_changes_size_matches_a_new_one() {
+    let mut warm = surface(2800, 700);
+    for step in 0..12 {
+        let width = 2300. + step as f32 * 3.;
+        let mut list = List::new();
+        list.quad([0., 0., 2800., 700.], WHITE);
+        list.push(66, &[]);
+        list.quad([0., 0., width, 600.], WHITE);
+        list.push(67, &[]);
+        list.quad([0., 0., 2800., 600.], BLUE);
+        list.quad([step as f32, 0., 30., 30.], GREEN);
+        list.push(68, &[]);
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+        check(&pixels, 2800, width as usize - 1, 300, [0, 0, 255, 255]);
+        check(&pixels, 2800, width as usize, 300, [255; 4]);
+    }
+    assert!(warm.cache.targets <= 8, "{} textures", warm.cache.targets);
+}
+
+fn page_sized_group(width: f32, small: f32, step: u32) -> Vec<u8> {
+    let mut list = List::new();
+    list.quad([0., 0., 2100., 1700.], WHITE);
+    list.push(66, &[]);
+    list.quad([0., 0., width, 980.], WHITE);
+    list.push(67, &[]);
+    list.quad([0., 0., 2100., 980.], BLUE);
+    list.quad([step as f32, 0., 30., 30.], RED);
+    list.push(68, &[]);
+    list.push(9, &[F(0.5)]);
+    list.quad([0., 1000., 40., small], RED);
+    list.quad([step as f32, 1000., 8., 8.], GREEN);
+    list.push(10, &[]);
+    list.finish()
+}
+
+#[test]
+fn a_changing_group_as_large_as_a_scratch_page_keeps_its_textures() {
+    let mut warm = surface(2100, 1700);
+    for step in 0..12 {
+        let frame = page_sized_group(1930. + step as f32 * 3., 40., step);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2100, 1700).read(&frame).unwrap(), "step {step}");
+    }
+    assert!(warm.cache.targets <= 10, "{} textures", warm.cache.targets);
+}
+
+#[test]
+fn a_steady_group_leaves_the_scratch_pages_alone() {
+    let mut warm = surface(2100, 1700);
+    for step in 0..20 {
+        warm.read(&page_sized_group(1930., 600., step)).unwrap();
+    }
+    assert!(warm.cache.targets <= 5, "{} textures", warm.cache.targets);
+}
+
+#[test]
+fn a_still_group_in_a_changing_group_is_drawn_as_often_as_before() {
+    let mut warm = surface(2800, 700);
+    let mut rasters = 0;
+    for step in 0..60 {
+        let mut list = List::new();
+        list.quad([0., 0., 2800., 700.], WHITE);
+        let inside = step > 7;
+        if inside {
+            list.push(9, &[F(0.9)]);
+            list.quad([0., 610., 2500., 40.], GREEN);
+            list.quad([step as f32, 620., 20., 20.], BLUE);
+        }
+        list.push(9, &[F(0.5)]);
+        list.quad([0., 0., 2300. + step.min(5) as f32, 600.], RED);
+        list.quad([20., 20., 60., 60.], BLUE);
+        list.push(10, &[]);
+        if inside {
+            list.push(10, &[]);
+        }
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+        if step == 7 {
+            rasters = warm.cache.rasters;
+        }
+    }
+    assert_eq!(warm.cache.rasters, rasters + 52);
+}
+
+#[test]
+fn a_group_that_crosses_a_rounding_step_holds_two_textures() {
+    for frames in 1..=3 {
+        let mut warm = surface(2800, 700);
+        let mut most = 0;
+        for step in 0..60 * frames {
+            let frame = large_group(2480. + (step / frames) as f32 * 3., 600., step);
+            let pixels = warm.read(&frame).unwrap();
+            assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+            if step >= 6 * frames {
+                let (layers, pool) = warm.cache.target_bytes();
+                most = most.max(layers + pool);
+            }
+        }
+        assert!(warm.cache.targets <= 8, "{} textures", warm.cache.targets);
+        assert!(most <= 2 * 2816 * 640 * 4, "{most} bytes for {frames}");
+    }
+}
+
+#[test]
+fn sizes_that_take_turns_keep_their_textures() {
+    let mut warm = surface(2800, 1000);
+    let mut settled = 0;
+    for step in 0..90 {
+        let width = 2470. + (step / 3 % 2) as f32 * 2.;
+        warm.read(&large_group_beside(width, 980., step / 3, step as f32)).unwrap();
+        if step == 29 {
+            settled = warm.cache.targets;
+        }
+    }
+    assert_eq!(warm.cache.targets, settled);
+}
+
+#[test]
+fn a_large_group_that_slides_between_pixels_keeps_its_textures() {
+    let mut warm = surface(2800, 1000);
+    for step in 0..120 {
+        let x = 10. + step as f32 * 0.5;
+        let mut list = List::new();
+        list.quad([0., 0., 2800., 1000.], WHITE);
+        list.push(9, &[F(0.5)]);
+        list.quad([x, 10. + step as f32 * 0.75, 2400., 700.], RED);
+        list.quad([x + 20., 30., 40., 40.], BLUE);
+        list.push(10, &[]);
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 1000).read(&frame).unwrap(), "step {step}");
+    }
+    assert!(warm.cache.targets <= 16, "{} textures", warm.cache.targets);
+}
+
+#[test]
+fn a_stretched_group_matches_a_new_one() {
+    let mut warm = surface(2800, 900);
+    for step in 0..30 {
+        let mut list = List::new();
+        list.quad([0., 0., 2800., 900.], WHITE);
+        list.push(11, &[F(1. + step as f32 * 0.002), 0, 0, F(1.), F(3.3), 0]);
+        list.quad([0., 0., 2300., 600.], RED);
+        for i in 0..100 {
+            list.quad([i as f32 * 23.7, 40.6, 9.4, 300.2], if i % 2 == 0 { BLUE } else { GREEN });
+        }
+        list.push(12, &[]);
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 900).read(&frame).unwrap(), "step {step}");
+    }
+}
+
+#[test]
+fn a_group_that_stops_changing_gets_an_exact_texture() {
+    let mut warm = surface(2800, 700);
+    for step in 0..6 {
+        warm.read(&large_group(2300. + step as f32, 600., step)).unwrap();
+    }
+    assert_eq!(warm.cache.target_bytes().0, 2560 * 640 * 4);
+    let rasters = warm.cache.rasters;
+    for step in 1..40 {
+        let frame = large_group_beside(2305., 600., 5, step as f32);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+        if step > 4 {
+            assert_eq!(warm.cache.target_bytes().1, 0, "step {step}");
+        }
+    }
+    assert_eq!(warm.cache.rasters, rasters + 1);
+    assert_eq!(warm.cache.target_bytes(), (2309 * 604 * 4, 0));
+    let targets = warm.cache.targets;
+    for step in 0..12 {
+        warm.read(&large_group(2305., 600., 20 + step)).unwrap();
+    }
+    assert_eq!(warm.cache.target_bytes().0, 2309 * 604 * 4);
+    assert!(warm.cache.targets <= targets + 1);
+}
+
+#[test]
+fn a_group_that_stops_growing_frees_its_rounded_textures() {
+    let mut warm = surface(2800, 700);
+    for step in 0..16 {
+        let width = 2300. + step.min(5) as f32;
+        let frame = large_group(width, 600., step);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+        let (layers, pool) = warm.cache.target_bytes();
+        assert!(layers + pool <= 2 * 2560 * 640 * 4, "step {step}: {layers} and {pool}");
+    }
+    assert_eq!(warm.cache.target_bytes(), (2309 * 604 * 4, 2309 * 604 * 4));
+}
+
+#[test]
+fn a_group_that_changes_size_once_keeps_an_exact_texture() {
+    let mut warm = surface(2800, 700);
+    warm.read(&large_group(2300., 600., 0)).unwrap();
+    warm.read(&large_group(2303., 600., 0)).unwrap();
+    assert_eq!(warm.cache.target_bytes().0, 2307 * 604 * 4);
+}
+
+#[test]
+fn a_group_that_changes_in_every_other_frame_keeps_its_textures() {
+    let mut warm = surface(2800, 700);
+    for step in 0..40 {
+        let frame = large_group_beside(2300. + (step / 2) as f32, 600., step / 2, step as f32);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+    }
+    assert_eq!(warm.cache.rasters, 20);
+    assert!(warm.cache.targets <= 4, "{} textures", warm.cache.targets);
+}
+
+#[test]
+fn glass_in_a_group_that_changes_size_matches_a_new_one() {
+    let mut warm = surface(2800, 700);
+    for step in 0..6 {
+        let width = 2300. + step as f32 * 2.;
+        let mut list = List::new();
+        list.quad([0., 0., 2800., 700.], WHITE);
+        list.push(9, &[F(0.5)]);
+        list.quad([0., 0., width, 600.], RED);
+        backdrop(&mut list, [0., 200., width, 100.], [40., 1., 0.], 0, BLUE, 0);
+        list.push(10, &[]);
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+    }
+}
+
+#[test]
+fn a_rotated_group_that_changes_size_matches_a_new_one() {
+    let mut warm = surface(2800, 900);
+    let (sin, cos) = 0.03f32.sin_cos();
+    for step in 0..8 {
+        let mut list = List::new();
+        list.quad([0., 0., 2800., 900.], WHITE);
+        list.push(11, &[F(cos), F(sin), F(-sin), F(cos), F(60.), F(20.)]);
+        list.quad([0., 0., 2300. + step as f32 * 3., 600.], RED);
+        list.quad([step as f32, 40., 300., 40.], BLUE);
+        list.push(12, &[]);
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        let cold = surface(2800, 900).read(&frame).unwrap();
+        assert!(pixels == cold, "step {step}");
+    }
+}
+
+#[test]
+fn a_group_that_scales_between_pixels_matches_a_new_one() {
+    let mut warm = surface(2800, 900);
+    for step in 0..24 {
+        let scale = 1. + step as f32 * 0.0037;
+        let mut list = List::new();
+        list.quad([0., 0., 2800., 900.], WHITE);
+        list.push(11, &[F(scale), 0, 0, F(scale), F(20.3 + step as f32 * 0.41), F(30.7)]);
+        list.push(9, &[F(0.7)]);
+        list.quad([0., 0., 2300.5, 600.25], RED);
+        for i in 0..40 {
+            list.quad([i as f32 * 57.3, 40.6, 20.4, 300.2], if i % 2 == 0 { BLUE } else { GREEN });
+        }
+        list.push(10, &[]);
+        list.push(12, &[]);
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2800, 900).read(&frame).unwrap(), "step {step}");
+    }
+    assert!(warm.cache.targets <= 10, "{} textures", warm.cache.targets);
+}
+
+#[test]
+fn a_large_group_of_one_size_keeps_an_exact_texture() {
+    let mut warm = surface(2800, 700);
+    for step in 0..6 {
+        warm.read(&large_group(2300., 600., step)).unwrap();
+        assert_eq!(warm.cache.target_bytes().0, 2304 * 604 * 4);
+    }
+    assert_eq!(warm.cache.targets, 2);
+}
+
 #[test]
 fn changing_nested_rows_only_need_two_targets_per_row() {
     check_nested_rows(3, 223);
@@ -1590,26 +1916,28 @@ fn scratch_page_height_includes_both_gutters() {
 
 #[test]
 fn large_groups_keep_spares_for_recurring_sizes() {
-    let mut s = surface(64, 2100);
-    let bytes = |h: usize| (64 + 4) * (h + 4) * 4;
-    for step in 0..9 {
-        let height = 2050 + step % 3;
-        let mut list = List::new();
-        list.push(9, &[F(0.5)]);
-        list.quad([0., 0., 64., height as f32], RED);
-        list.quad([step as f32, 0., 8., 8.], BLUE);
-        list.push(10, &[]);
-        let frame = list.finish();
-        let pixels = s.read(&frame).unwrap();
-        assert!(pixels == surface(64, 2100).read(&frame).unwrap());
-        check(&pixels, 64, 32, height - 1, [255, 0, 0, 128]);
-        check(&pixels, 64, 32, height, [0; 4]);
-        let expected = match step {
-            0 => 0,
-            1..=4 => bytes(2050 + (step - 1) % 3),
-            _ => bytes(2050) + bytes(2051) + bytes(2052) - bytes(height),
-        };
-        assert_eq!(s.cache.target_bytes().1, expected);
+    let mut s = surface(64, 2700);
+    for heights in [[2050, 2051, 2052], [2050, 2350, 2650]] {
+        let mut settled = 0;
+        for step in 0..36 {
+            let height = heights[step % 3];
+            let mut list = List::new();
+            list.push(9, &[F(0.5)]);
+            list.quad([0., 0., 64., height as f32], RED);
+            list.quad([step as f32, 0., 8., 8.], BLUE);
+            list.push(10, &[]);
+            let frame = list.finish();
+            let pixels = s.read(&frame).unwrap();
+            assert!(pixels == surface(64, 2700).read(&frame).unwrap());
+            check(&pixels, 64, 32, height - 1, [255, 0, 0, 128]);
+            check(&pixels, 64, 32, height, [0; 4]);
+            if step == 17 {
+                settled = s.cache.targets;
+            }
+        }
+        assert_eq!(s.cache.targets, settled, "{heights:?}");
+        let spares: usize = heights[..2].iter().map(|height| (64 + 4) * (height + 4) * 4).sum();
+        assert_eq!(s.cache.target_bytes().1, spares);
     }
 }
 

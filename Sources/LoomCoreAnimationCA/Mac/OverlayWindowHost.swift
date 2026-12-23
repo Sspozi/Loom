@@ -6,6 +6,18 @@ private final class LoomOverlayHostWindow: NSWindow {
     override var canBecomeKey: Bool { takesKey }
 }
 
+extension NSWindow: OverlayWindowHost {
+    package func orderOverlay(above window: NSWindow) {
+        level = window.level
+        order(.above, relativeTo: window.windowNumber)
+    }
+
+    package func takeOverlayKey() {
+        (self as? LoomOverlayHostWindow)?.takesKey = true
+        makeKey()
+    }
+}
+
 package enum LoomScreens {
     package static var frames: [CGRect] { NSScreen.screens.map(\.frame) }
 }
@@ -15,12 +27,23 @@ open class LoomOverlayPanel {
     public static let standardLevel = Level.normal
 
     public let window: NSWindow
-    private let content: NSView
-    private var borrowed = BorrowedViews<NSView, NSWindow>()
+    private let presentation: OverlayPresentation<NSView, NSWindow>
 
     package init(content: NSView, screenFrame: CGRect, level: Level) {
-        self.content = content
         window = LoomOverlayHostWindow(contentRect: screenFrame, styleMask: [.borderless], backing: .buffered, defer: false)
+        presentation = OverlayPresentation(
+            content: content, window: window,
+            parent: \.superview, children: \.subviews, owner: \.window,
+            placeholder: { hosted in
+                let placeholder = NSView(frame: hosted.frame)
+                placeholder.autoresizingMask = hosted.autoresizingMask
+                return placeholder
+            },
+            attach: { view, host in host.addSubview(view, positioned: .above, relativeTo: nil) },
+            restore: { view, home, sibling in
+                home.addSubview(view, positioned: sibling == nil ? .below : .above, relativeTo: sibling)
+            }
+        )
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -37,22 +60,12 @@ open class LoomOverlayPanel {
     open func stopFollowing(_ hosted: LoomKeyframeTarget) {}
 
     public func show(above target: NSWindow?, takesKey: Bool = false) {
-        window.disableScreenUpdatesUntilFlush()
-        if let target {
-            window.level = target.level
-            window.order(.above, relativeTo: target.windowNumber)
-        } else {
-            window.orderFrontRegardless()
-        }
-        if takesKey {
-            (window as? LoomOverlayHostWindow)?.takesKey = true
-            window.makeKey()
-        }
+        presentation.show(above: target, takesKey: takesKey)
         update()
     }
 
     public func rect(fromScreen rect: CGRect) -> CGRect {
-        content.convert(window.convertFromScreen(rect), from: nil)
+        presentation.content.convert(window.convertFromScreen(rect), from: nil)
     }
 
     package func borrow(_ hosted: LoomHost, at frame: CGRect) {
@@ -60,17 +73,7 @@ open class LoomOverlayPanel {
     }
 
     public func borrow(_ hosted: NSView, at frame: CGRect) {
-        if !borrowed.contains(hosted) {
-            let contentWindow = hosted.window.flatMap { $0.contentView === hosted ? $0 : nil }
-            borrowed.borrow(hosted, frame: hosted.frame, home: hosted.superview, siblings: hosted.superview?.subviews ?? [], window: contentWindow)
-            if let contentWindow {
-                let placeholder = NSView(frame: hosted.frame)
-                placeholder.autoresizingMask = hosted.autoresizingMask
-                contentWindow.contentView = placeholder
-            }
-        }
-        if hosted.superview !== content { content.addSubview(hosted, positioned: .above, relativeTo: nil) }
-        hosted.frame = frame
+        presentation.borrow(hosted, at: frame)
     }
 
     public func giveBack(_ hosted: NSView, to target: NSWindow) {
@@ -81,29 +84,16 @@ open class LoomOverlayPanel {
 
     public func release(_ hosted: NSView) {
         stopFollowing(hosted)
-        if borrowed.release(hosted) { hosted.removeFromSuperview() }
+        presentation.release(hosted)
     }
 
     public func giveBack(_ hosted: NSView) {
         stopFollowing(hosted)
-        guard let (place, frame) = borrowed.giveBack(hosted, siblings: \.subviews) else { return }
-        switch place {
-        case let .content(window):
-            window.disableScreenUpdatesUntilFlush()
-            hosted.removeFromSuperview()
-            window.contentView = hosted
-            return
-        case .nowhere:
-            hosted.removeFromSuperview()
-            return
-        case let .above(sibling, home): home.addSubview(hosted, positioned: .above, relativeTo: sibling)
-        case let .bottom(home): home.addSubview(hosted, positioned: .below, relativeTo: nil)
-        }
-        hosted.frame = frame
+        presentation.giveBack(hosted)
     }
 
     package func giveBackAll() {
-        for hosted in borrowed.lastFirst { giveBack(hosted) }
+        for hosted in presentation.lastFirst { giveBack(hosted) }
     }
 
     package func takeDown() {

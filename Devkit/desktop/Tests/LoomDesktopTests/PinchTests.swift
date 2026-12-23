@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class PinchTests: XCTestCase {
@@ -28,6 +29,71 @@ final class PinchTests: XCTestCase {
         screen.pinch(CGPoint(x: 20, y: 120), by: 0, .cancelled)
         screen.pinch(CGPoint(x: 20, y: 120), by: 0.5, .changed)
         XCTAssertEqual(events, ["top 0 false 20 90 false", "top 0.5 false 20 120 false", "top 0 true 20 120 true"])
+    }
+
+    func testReplacingTheScreenCancelsAPinchAtItsLastPoint() throws {
+        let screen = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"pinch\", magnification, ended, x, y, cancelled) }")
+        let previous = Desktop.screen
+        defer { Desktop.screen = previous }
+        Desktop.screen = screen
+        screen.frame(size, scale: 1, time: 0)
+        screen.pinch(CGPoint(x: 10, y: 20), by: 0, .began)
+        Desktop.screen = screen
+        screen.pinch(CGPoint(x: 30, y: 40), by: 0.5, .changed)
+        Desktop.screen = try open("Rect()")
+        screen.pinch(CGPoint(x: 50, y: 60), by: 0, .ended)
+        XCTAssertEqual(events, ["pinch 0 false 10 20 false", "pinch 0.5 false 30 40 false", "pinch 0 true 30 40 true"])
+    }
+
+    func testReplacingAPinchedChildCancelsOnlyTheDepartingScreen() throws {
+        let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
+        var child = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"old\", magnification, ended, x, y, cancelled) }")
+        window.embedded = { _ in child }
+        window.frame(size, scale: 1, time: 0)
+        window.pinch(CGPoint(x: 30, y: 60), by: 0, .began)
+        window.frame(size, scale: 1, time: 1)
+        window.pinch(CGPoint(x: 40, y: 80), by: 0.5, .changed)
+        child = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"new\", ended, cancelled) }")
+        window.frame(size, scale: 1, time: 2)
+        window.pinch(CGPoint(x: 50, y: 90), by: 0, .ended)
+        window.pinch(CGPoint(x: 50, y: 90), by: 0, .began)
+        window.pinch(CGPoint(x: 50, y: 90), by: 0, .ended)
+        XCTAssertEqual(events, ["old 0 false 30 10 false", "old 0.5 false 40 30 false", "old 0 true 40 30 true", "new false false", "new true false"])
+    }
+
+    func testADetachedDragCannotTakeTheNextPinch() throws {
+        let window = try open("Media(\"screen:child\").frame(width: 200, height: 200)")
+        let child = try open("Rect().fillWidth().fillHeight().onDrag { }.onMagnify { emit(\"old\", ended, cancelled) }")
+        let next = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"new\", ended, cancelled) }")
+        let p = CGPoint(x: 20, y: 50)
+        window.embedded = { _ in child }
+        window.frame(size, scale: 1, time: 0)
+        window.down(p, button: 0, clicks: 1, modifiers: 0)
+        window.move(CGPoint(x: 80, y: 90), held: true)
+        window.pinch(p, by: 0, .began)
+        window.embedded = { _ in next }
+        window.frame(size, scale: 1, time: 1)
+        window.pinch(p, by: 0, .began)
+        window.pinch(p, by: 0, .ended)
+        window.up(p, button: 0, clicks: 1, modifiers: 0)
+        withExtendedLifetime(child) {}
+        XCTAssertEqual(events, ["old false false", "old true true", "new false false", "new true false"])
+    }
+
+    func testFinishingAPinchCanDismissItsOwnScreen() throws {
+        let screen = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"pinch\", ended, cancelled) }")
+        let previous = Desktop.screen
+        defer { Desktop.screen = previous }
+        Desktop.screen = screen
+        screen.emitted = { _, args in
+            self.events.append(args.map(\.text).joined(separator: " "))
+            if args.first == .bool(true) { Desktop.screen = nil }
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        screen.pinch(CGPoint(x: 10, y: 20), by: 0, .began)
+        screen.pinch(CGPoint(x: 30, y: 40), by: 0, .ended)
+        XCTAssertEqual(events, ["false false", "true false"])
     }
 
     func testARightToLeftViewReportsTheLogicalPositionOfAPinch() throws {

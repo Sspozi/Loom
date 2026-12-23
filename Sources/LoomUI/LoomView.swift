@@ -3234,21 +3234,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func controlTextDidChange(_ obj: Notification) {
         guard let f = obj.object as? NSTextField, let (id, _) = fields.first(where: { $0.value === f }), let e = renderer.controls[id] else { return }
         guard enforceLimit(e, f) else { return }
-        if !e.style.secretField.isEmpty {
-            performSecretEdit(e, .string(f.stringValue))
-            return
-        }
         let source = runtime
-        if e.style.binding != nil {
-            source.writeBinding(e, .string(f.stringValue))
-        } else if let change = e.style.onChange {
-            source.perform(action: change, on: e, arguments: [.string(f.stringValue)])
-        }
-        guard runtime === source, fields[id] === f else { return }
-        let text = boundText(e)
-        boundFieldTexts[id] = text
-        if e.style.binding != nil, text != f.stringValue, let editor = f.currentEditor() as? NSTextView, !editor.hasMarkedText() {
-            replaceEditedText(text, in: f, editor: editor)
+        guard let edit = LoomHostedField.edit(e, in: source, text: f.stringValue, secret: { performSecretEdit(e, $0) },
+                                              current: runtime === source && fields[id] === f) else { return }
+        boundFieldTexts[id] = edit.text
+        if edit.replace, let editor = f.currentEditor() as? NSTextView, !editor.hasMarkedText() {
+            replaceEditedText(edit.text, in: f, editor: editor)
         }
     }
 
@@ -3273,17 +3264,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         guard let (id, _) = fields.first(where: { $0.value === control }), let e = renderer.controls[id] else { return false }
         let event = ownKeyEvent(NSApp.currentEvent)
-        if refreshingEditor(id, e, control, textView, { takesFieldKey(selector, e, event: event) }) { return true }
-        if selector == #selector(NSResponder.deleteBackward(_:)), let remove = e.style.onRemove, textView.string.isEmpty {
+        let taken = refreshingEditor(id, e, control, textView) { takesFieldKey(selector, e, event: event) }
+        let command = LoomFieldCommand(NSStringFromSelector(selector))
+        switch LoomHostedField.command(e, taken: taken, backspace: command == .deleteBackward, newline: command == .submit, empty: textView.string.isEmpty) {
+        case .pass: return false
+        case .handled: return true
+        case let .remove(remove):
             refreshingEditor(id, e, control, textView) { runtime.perform(action: remove, on: e, arguments: [.null]) }
-            return true
-        }
-        guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
-        if !e.style.secretField.isEmpty {
+        case .submitSecret:
             performSecretSubmit(e, (control as? NSTextField)?.stringValue ?? "")
-            return true
-        }
-        if let a = e.style.onTap {
+        case let .submit(a):
             onFieldSubmit?(e)
             refreshingEditor(id, e, control, textView) {
                 runtime.perform(action: a, on: e, arguments: [.string((control as? NSTextField)?.stringValue ?? "")],

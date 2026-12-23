@@ -78,6 +78,18 @@ pub fn scratch_page_height(padded_height: u32) -> u32 {
     padded_height.clamp(SHORT_PAGE_HEIGHT, PAGE).next_power_of_two()
 }
 
+fn changing_step(extent: u32) -> u32 {
+    (extent.next_power_of_two() / 16).max(8)
+}
+
+pub fn changing_target_side(extent: u32) -> u32 {
+    extent.next_multiple_of(changing_step(extent))
+}
+
+pub fn changed_slightly(from: (u32, u32), to: (u32, u32)) -> bool {
+    from.0.abs_diff(to.0) <= changing_step(to.0) && from.1.abs_diff(to.1) <= changing_step(to.1)
+}
+
 pub fn scratch_page_bytes(height: u32) -> usize {
     PAGE as usize * height as usize * 4
 }
@@ -145,6 +157,29 @@ mod tests {
         assert_eq!(scratch_page_height(SHORT_PAGE_HEIGHT), SHORT_PAGE_HEIGHT);
         assert_eq!(scratch_page_bytes(SHORT_PAGE_HEIGHT), 2 * 1024 * 1024);
         assert_eq!(scratch_page_bytes(PAGE), 16 * 1024 * 1024);
+    }
+
+    #[test]
+    fn changing_targets_round_up_by_an_eighth_at_most() {
+        let mut last = 0;
+        for extent in 1..=16384 {
+            let side = changing_target_side(extent);
+            assert!(side >= extent && side >= last && side <= 16384);
+            assert!(side - extent < 8.max(extent / 8 + 1), "{extent} became {side}");
+            assert_eq!(changing_target_side(side), side);
+            last = side;
+        }
+        assert_eq!((962..=1024).map(changing_target_side).max(), Some(1024));
+        assert_eq!((2433..=2560).map(changing_target_side).min(), Some(2560));
+    }
+
+    #[test]
+    fn slight_changes_are_smaller_than_a_step_on_both_sides() {
+        assert!(changed_slightly((962, 2490), (964, 2493)));
+        assert!(changed_slightly((1010, 2724), (962, 2490)));
+        assert!(!changed_slightly((1044, 2724), (962, 2490)));
+        assert!(!changed_slightly((1044, 2724), (1044, 1200)));
+        assert!(!changed_slightly((200, 200), (962, 2490)));
     }
 
     #[test]

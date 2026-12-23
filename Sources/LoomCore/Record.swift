@@ -40,8 +40,23 @@ public final class LoomShape {
         keys.isEmpty ? empty : LoomShape(id: UInt32.max, keys: keys)
     }
 
+    private struct InternKey: Hashable {
+        let keys: [String]
+
+        static func == (a: Self, b: Self) -> Bool {
+            a.keys.elementsEqual(b.keys, by: LoomText.identical)
+        }
+
+        func hash(into h: inout Hasher) {
+            for key in keys {
+                h.combine(key.utf8.count)
+                for byte in key.utf8 { h.combine(byte) }
+            }
+        }
+    }
+
     static let lock = NSLock()
-    private static var table: [[String]: LoomShape] = [[]: empty]
+    private static var table: [InternKey: LoomShape] = [InternKey(keys: []): empty]
     private static var nextId: UInt32 = 2
     static let internLimit = 1 << 14
     private static var recentShapes = [LoomShape?](repeating: nil, count: 16)
@@ -65,15 +80,16 @@ public final class LoomShape {
         lock.lock()
         defer { lock.unlock() }
         let recent = recentShapes[keys.count & 15]
-        if let s = recent, s.keys == keys { return s }
-        if let s = table[keys] {
+        let key = InternKey(keys: keys)
+        if let s = recent, InternKey(keys: s.keys) == key { return s }
+        if let s = table[key] {
             remember(s, at: keys.count & 15)
             return s
         }
         let s = LoomShape(id: nextId, keys: keys)
         nextId &+= 1
         if nextId == 0 { nextId = 2 }
-        if table.count < internLimit { table[keys] = s }
+        if table.count < internLimit { table[key] = s }
         remember(s, at: keys.count & 15)
         return s
     }
@@ -288,8 +304,8 @@ public struct LoomRecord: Hashable, Sequence {
             var vals: [Value] = []
             vals.reserveCapacity(s.count)
             for k in s.keys {
-                guard let v = dictionary[k] else { break }
-                vals.append(v)
+                guard let i = dictionary.index(forKey: k), LoomText.identical(dictionary[i].key, k) else { break }
+                vals.append(dictionary[i].value)
             }
             if vals.count == s.count {
                 shape = s
@@ -311,7 +327,7 @@ public struct LoomRecord: Hashable, Sequence {
             let (last, order) = LoomShape.recentPairs(pairs.count)
             if let recent = last, recent.count == pairs.count, !order.isEmpty {
                 var index = 0
-                while index < order.count, pairs[order[index]].0 == recent.keys[index] { index += 1 }
+                while index < order.count, LoomText.identical(pairs[order[index]].0, recent.keys[index]) { index += 1 }
                 if index == order.count {
                     func field(_ i: Int) -> Value { pairs[order[i]].1 }
                     let values: [Value]
@@ -327,11 +343,11 @@ public struct LoomRecord: Hashable, Sequence {
                 }
             }
             if let recent = last, recent.count == pairs.count,
-               let first = pairs.firstIndex(where: { $0.0 == recent.keys[0] }) {
+               let first = pairs.firstIndex(where: { LoomText.identical($0.0, recent.keys[0]) }) {
                 let keys = recent.keys
                 func index(_ slot: Int) -> Int? {
                     let key = keys[slot]
-                    return pairs.firstIndex(where: { $0.0 == key })
+                    return pairs.firstIndex(where: { LoomText.identical($0.0, key) })
                 }
                 switch pairs.count {
                 case 1:
@@ -357,7 +373,7 @@ public struct LoomRecord: Hashable, Sequence {
                     indices.reserveCapacity(pairs.count)
                     indices.append(first)
                     for key in keys.dropFirst() {
-                        guard let index = pairs.firstIndex(where: { $0.0 == key }) else { break }
+                        guard let index = pairs.firstIndex(where: { LoomText.identical($0.0, key) }) else { break }
                         indices.append(index)
                     }
                     if indices.count == pairs.count {

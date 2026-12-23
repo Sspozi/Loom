@@ -344,6 +344,17 @@ final class HostMenuTests: XCTestCase {
         XCTAssertEqual(delivered(), ["pick 0"])
     }
 
+    func testAScreenReaderMenuOpensAtTheControlAndNotAtTheLastClick() throws {
+        let screen = try open("""
+        on picked(id) { emit("pick", id) }
+        ZStack(alignment: .topLeading) { Button("More") { }.frame(width: 60, height: 40).margin(leading: 20, top: 10).onMenu { ui.menu("picked", ["One"]) } }
+        """)
+        click(screen, CGPoint(x: 300, y: 200))
+        let button = try XCTUnwrap(screen.accessNodes().first { $0.label == "More" })
+        screen.perform(button, .menu, value: 0, text: "")
+        XCTAssertEqual(screen.hostMenu?.levels.first?.frame.origin, CGPoint(x: 50, y: 30))
+    }
+
     func testAnEmbeddedScreenShowsItsMenuOverTheWholeWindow() throws {
         let child = try open("""
         on picked(id) { emit("pick", id) }

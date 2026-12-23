@@ -271,10 +271,10 @@ impl Drop for Screen {
     }
 }
 
-const NAMED: [&str; 49] = [
+const NAMED: [&str; 50] = [
     "enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a",
     "c", "x", "z", "space", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "w",
-    "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu",
 ];
 
 fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
@@ -283,6 +283,7 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
         0..13 => true,
         13..17 => secondary(modifiers),
         17 => !modifiers.alt && !field::active(),
+        49 => true,
         _ => cfg!(not(target_os = "macos")) && secondary(modifiers) && !modifiers.alt,
     };
     sent.then_some(at as u32)
@@ -302,6 +303,7 @@ fn canonical(stroke: &Keystroke) -> (&str, Modifiers) {
         "insert" if stroke.modifiers == control => ("c", control),
         "insert" if stroke.modifiers == shift => ("v", control),
         "delete" if stroke.modifiers == shift && field::active() => ("x", control),
+        "f10" if stroke.modifiers == shift => ("menu", Modifiers::none()),
         key => (key, stroke.modifiers),
     }
 }
@@ -1267,6 +1269,13 @@ mod tests {
         field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&keys), usual);
         field::reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_menu_key_and_shift_f10_reach_the_screen() {
+        assert_eq!(received(&["menu", "shift-f10"]), [[Received::Key("menu", 0)], [Received::Key("menu", 0)]]);
+        assert!(received(&["f10", "ctrl-f10", "alt-f10", "ctrl-shift-f10"]).iter().all(Vec::is_empty));
     }
 
     #[cfg(target_os = "macos")]

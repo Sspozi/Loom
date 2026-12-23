@@ -16,8 +16,8 @@ struct TextSelection {
         range = anchor
     }
 
-    init(_ element: Element, _ text: String, _ range: Range<Int>) {
-        (self.element, self.text, unit, anchor, self.range) = (element, text, .character, range, range)
+    init(_ element: Element, _ text: String, _ range: Range<Int>, by unit: Unit = .character) {
+        (self.element, self.text, self.unit, anchor, self.range) = (element, text, unit, range, range)
     }
 
     mutating func extend(to offset: Int) {
@@ -67,6 +67,12 @@ extension Typesetter {
             guard block.lines > 0, p.y >= origin.y, p.y <= origin.y + block.size.height, !isHeader(p) else { return false }
             let line = line(p), lead = Double(origin.x) + block.lead(line, width: width, align: align)
             return Double(p.x) >= lead && Double(p.x) <= lead + block.widths[line]
+        }
+
+        func span(of link: Mark) -> Range<Int> {
+            let parts = link.start < link.end ? content.marks.filter { $0.link == link.link } : []
+            let end = parts.reduce(link.end) { $1.start == $0 ? $1.end : $0 }
+            return parts.reversed().reduce(link.start) { $1.end == $0 ? $1.start : $0 }..<end
         }
 
         private func line(_ p: CGPoint) -> Int { block.line(at: Double(p.y - origin.y)) }

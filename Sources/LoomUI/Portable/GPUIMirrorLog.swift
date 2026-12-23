@@ -30,6 +30,7 @@ struct GPUIMirrorLog {
 
     mutating func add(_ reader: ObjectIdentifier) {
         readers[reader] = start + touched.count
+        last = nil
     }
 
     mutating func remove(_ reader: ObjectIdentifier) {

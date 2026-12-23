@@ -97,6 +97,7 @@ final class GPUIMirror {
     private static let backdropClass: AnyClass? = NSClassFromString("CABackdropLayer")
 
     let resources = GPUIMirrorResources()
+    private let videoFrames = GPUIVideoFrames()
     var hook: GPUIMirrorHook?
     private(set) var time = 0.0
     private(set) var scale: CGFloat = 1
@@ -211,6 +212,7 @@ final class GPUIMirror {
         onlyChild.removeAll(keepingCapacity: true)
         colors.trim()
         resources.beginFrame()
+        videoFrames.beginFrame()
         walkRoot(root, size: size)
         checkRoster()
         let walked = CACurrentMediaTime()
@@ -982,6 +984,11 @@ final class GPUIMirror {
         let glassTint = isGlass ? glass(node) : 0
         let rect = node.rect
         if node.kind == .native {
+            if GPUIVideoFrames.plays(node.layer) {
+                volatile += 1
+                animates = true
+                if let video = videoFrames.frame(of: node.layer) { return paint(video, in: node) }
+            }
             let area = rect.intersection(node.space.clip)
             if !area.isNull, !area.isEmpty { natives.append(area.applying(node.space.surface)) }
             return
@@ -1220,6 +1227,19 @@ final class GPUIMirror {
         if !radii.isZero, cut.leavesGap(in: rect) { return false }
         items.append(.image(GPUIImage(resource: contents.resource, rect: cut.limits, radii: radii, source: cut.source)))
         return true
+    }
+
+    private func paint(_ video: GPUIVideoFrame, in node: GPUIMirrorNode) {
+        let rect = node.rect
+        include(rect)
+        guard rect.intersects(node.space.clip) else { return }
+        let fresh = resources.picture(video.image, in: node.layer)
+        if fresh != nil { videoFrames.drew(video.image, of: node.layer) }
+        guard let shown = fresh ?? video.drawn.flatMap({ resources.picture($0, in: node.layer) }) else { return }
+        let target = video.gravity == .resize ? rect : node.space.rect(Self.placed(shown.size, video.gravity, in: node.bounds))
+        let whole = GPUIPicturePart.whole
+        if emit(shown, whole, at: target, in: node, rounded: true) { return }
+        scoped(.pushClip(rect, node.radii), .popClip) { _ = emit(shown, whole, at: target, in: node, rounded: false) }
     }
 
     private func slices(_ contents: GPUIMirrorResources.Shown, _ part: GPUIPicturePart, center: CGRect, in node: GPUIMirrorNode) {

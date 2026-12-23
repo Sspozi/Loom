@@ -732,6 +732,11 @@ impl Line {
     }
 
     fn index(&self, x: f32) -> usize {
+        let after = self.segments.last().is_none_or(|s| x >= s.x + s.width);
+        if after || x < 0. {
+            let Range { start, end } = self.row.range;
+            return if after == (self.x(start) > self.x(end)) { start } else { end };
+        }
         for s in &self.segments {
             if x < s.x + s.width {
                 let local = x - s.x;
@@ -1684,6 +1689,15 @@ mod tests {
         let line = shape("abc שלום");
         assert_eq!(line.x(0), 0.);
         assert!(line.x(4) > line.x(12) && line.x(12) > line.x(3));
+    }
+
+    #[test]
+    fn a_point_beside_a_line_is_at_the_end_that_is_drawn_there() {
+        let system = system();
+        for (text, left, right) in [("abc", 0, 3), ("שלום", 8, 0), ("שלום abc", 12, 0), ("abc שלום", 0, 12)] {
+            let line = Shaper { system: &system, text, spans: &[Span { range: 0..text.len(), style: style(400., 0.) }] }.shape(0..text.len());
+            assert_eq!((line.index(-1.), line.index(line.width + 1.)), (left, right), "{text}");
+        }
     }
 
     #[test]
