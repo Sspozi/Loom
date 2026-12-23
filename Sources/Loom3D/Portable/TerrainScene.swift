@@ -65,7 +65,7 @@ private final class TerrainMeshBatch {
         let batch = TerrainMeshBatch(lanes: lanes)
         let original = original.flatMap { $0.count == samples.heights.count ? $0 : nil }
         let bases = bases.filter { _, base in
-            Int(base.offset) <= base.buffer.length / MemoryLayout<UInt32>.stride - TerrainTile.smoothWordCount
+            Int(base.offset) <= base.upload.vertexBytes / MemoryLayout<UInt32>.stride - TerrainTile.smoothWordCount
         }
         var snapshot = grid
         snapshot.useHeights(samples.heights)
@@ -95,8 +95,8 @@ private final class TerrainMeshBatch {
             var result: [Tile] = []
             while let first = remaining.first {
                 let base = bases[first]
-                let group = remaining.filter { bases[$0]?.buffer === base?.buffer }
-                remaining.removeAll { bases[$0]?.buffer === base?.buffer }
+                let group = remaining.filter { bases[$0]?.upload === base?.upload }
+                remaining.removeAll { bases[$0]?.upload === base?.upload }
                 result += buildPage(grid, group[...], base: base, bases: bases, original: original)
             }
             return result
@@ -212,8 +212,8 @@ final class TerrainInstance {
             var bases: [Int: TerrainBaseVertices] = [:]
             if !grid.blocks && !edited.isEmpty {
                 for index in requested where edited.contains(index) {
-                    if let tile = asset.meshes[index], let gpu = tile.terrainPage?.gpu {
-                        bases[index] = .init(buffer: gpu.vertices, offset: tile.vertexOffset)
+                    if let tile = asset.meshes[index], let upload = tile.terrainPage?.upload as? TerrainUpload3D {
+                        bases[index] = .init(upload: upload, offset: tile.vertexOffset)
                     }
                 }
             }

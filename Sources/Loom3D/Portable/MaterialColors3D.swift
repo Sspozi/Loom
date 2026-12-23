@@ -13,7 +13,7 @@ struct MaterialTint3D: Equatable {
         let alpha = min(color >> 24, material >> 24)
         let own = (color & 0x00FF_FFFF) | alpha << 24
         guard flags & Self.keepsNodeTint != 0, let node else { return own }
-        return SceneRenderer.multiplyColor(own, node)
+        return SceneColor3D.multiplied(own, node)
     }
 }
 

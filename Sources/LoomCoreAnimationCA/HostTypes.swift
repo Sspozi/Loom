@@ -100,6 +100,7 @@ public enum LoomGrabCursor {
 public enum LoomApplicationFocus {
     public static let gained = [NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification]
     public static let lost = [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification]
+    public static let activityChanges = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
     public static var isActive: Bool { NSApp?.isActive == true }
 }
 

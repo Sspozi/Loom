@@ -1,13 +1,12 @@
 import Foundation
-import LoomCore
 
-struct LoomCubeState {
-    var progress: CGFloat
-    var direction: CGFloat
-    var settle: Bool
-    var box: CGRect?
+public struct LoomCubeState {
+    public var progress: CGFloat
+    public var direction: CGFloat
+    public var settle: Bool
+    public var box: CGRect?
 
-    init?(_ v: Value) {
+    public init?(_ v: Value) {
         guard case let .record(r) = v else { return nil }
         progress = CGFloat(max(0, min(1, r["progress"]?.asDouble ?? 0)))
         direction = r["direction"]?.text == "left" ? -1 : 1
@@ -17,11 +16,11 @@ struct LoomCubeState {
         }
     }
 
-    func faceOpacity(_ index: Int, at progress: CGFloat) -> Float {
+    public func faceOpacity(_ index: Int, at progress: CGFloat) -> Float {
         Float(index == 0 ? 1 - progress : progress)
     }
 
-    func shouldSettle(from previous: CGFloat?) -> Bool {
+    public func shouldSettle(from previous: CGFloat?) -> Bool {
         settle && previous != nil && previous != progress && (progress == 0 || progress == 1)
     }
 }

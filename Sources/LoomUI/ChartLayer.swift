@@ -828,35 +828,19 @@ final class ChartLayer: LoomLayer {
     }
 
     private func renderOverlayAndTooltip(plotRect pr: CGRect, viewport displayed: ChartPlotViewport? = nil) {
-        let viewport = displayed ?? viewport
-        let type = effectiveType
-        if type == .pie {
-            hoverLineLayer?.isHidden = true
-            for b in bulletLayers { b.isHidden = true }
-            guard let target = ChartTooltipTarget(slice: hoveredPieSlice, in: cachedPieSlices, plotRect: pr) else {
-                tooltipLayer?.isHidden = true
-                return
-            }
-            renderTooltip(target, plotRect: pr)
-            return
-        }
-
-        guard let overlay = ChartPlotOverlay(
+        let overlay = ChartHoverOverlay(
             data: data,
-            type: type,
+            type: effectiveType,
             dualAxis: options.dualAxis,
             visibleMask: visibleMask,
             hoveredIndex: hoveredIndex,
+            hoveredSlice: hoveredPieSlice,
+            slices: cachedPieSlices,
             plotRect: pr,
-            viewport: viewport
-        ) else {
-            hoverLineLayer?.isHidden = true
-            for b in bulletLayers { b.isHidden = true }
-            tooltipLayer?.isHidden = true
-            return
-        }
+            viewport: displayed ?? viewport
+        )
 
-        if let crosshairFrame = overlay.crosshairFrame {
+        if let crosshairFrame = overlay.crosshair {
             let hoverLineLayer = self.hoverLineLayer ?? makeHoverLine(plotRect: pr)
             hoverLineLayer.isHidden = false
             hoverLineLayer.backgroundColor = palette.hoverLine
@@ -882,7 +866,11 @@ final class ChartLayer: LoomLayer {
             for b in bulletLayers { b.isHidden = true }
         }
 
-        renderTooltip(ChartTooltipTarget(overlay, plotRect: pr), plotRect: pr)
+        if let target = overlay.tooltip {
+            renderTooltip(target, plotRect: pr)
+        } else {
+            tooltipLayer?.isHidden = true
+        }
     }
 
     private func makeHoverLine(plotRect: CGRect) -> CALayer {
@@ -938,10 +926,8 @@ final class ChartLayer: LoomLayer {
     }
 
     private func drawTooltipBitmap(_ key: TooltipKey) -> (image: CGImage, size: CGSize)? {
-        let content = key.type == .pie
-            ? ChartTooltip(data: data, options: options, zoomed: key.zoomed, pieSeries: key.index, sum: key.pieSum)
-            : ChartTooltip(data: data, type: key.type, options: options, visible: visibleMask, zoomed: key.zoomed, index: key.index)
-        guard let content else { return nil }
+        guard let content = ChartHoverOverlay.tooltipText(data: data, type: key.type, options: options, visibleMask: visibleMask, zoomed: key.zoomed,
+                                                          index: key.index, pieSum: key.pieSum) else { return nil }
         let isGlass = options.style.isGlass
         let rowFont = ChartTextCache.font(size: 12, weight: .regular)
         let valueFont = isGlass ? LoomFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold) : ChartTextCache.font(size: 12, weight: .bold)
@@ -949,18 +935,13 @@ final class ChartLayer: LoomLayer {
             bold ? ceil(valueFont.width(of: text)) : ChartTextCache.measureWidth(text, size: 12, weight: .regular)
         }
         let layout = drawing.layout
-        let width = layout.size.width
-        let height = layout.size.height
-
-        let pw = Int(ceil(width * key.scale))
-        let ph = Int(ceil(height * key.scale))
-        guard pw > 0, ph > 0, let bitmap = LoomBitmap(width: pw, height: ph, space: rasterSpace) else { return nil }
+        guard let box = ChartTooltipBox(size: layout.size, scale: key.scale),
+              let bitmap = LoomBitmap(width: box.pixelWidth, height: box.pixelHeight, space: rasterSpace) else { return nil }
         let ctx = bitmap.context
-        ctx.translateBy(x: 0, y: CGFloat(ph))
+        ctx.translateBy(x: 0, y: CGFloat(box.pixelHeight))
         ctx.scaleBy(x: key.scale, y: -key.scale)
 
-        let rect = CGRect(x: 0.5, y: 0.5, width: width - 1, height: height - 1)
-        let bgPath = CGPath(roundedRect: rect, cornerWidth: layout.cornerRadius, cornerHeight: layout.cornerRadius, transform: nil)
+        let bgPath = CGPath(roundedRect: box.outline, cornerWidth: layout.cornerRadius, cornerHeight: layout.cornerRadius, transform: nil)
         ctx.setFillColor(palette.tooltipBackground)
         ctx.addPath(bgPath)
         ctx.fillPath()

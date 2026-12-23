@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 
 protocol Blended: Equatable {
     func blended(_ to: Self, _ t: Double) -> Self
@@ -37,8 +38,20 @@ extension Radii: Blended {
     }
 }
 
+extension LoomRotation3D: Blended {
+    func blended(_ to: LoomRotation3D, _ t: Double) -> LoomRotation3D {
+        var out = to
+        for axis in 0..<3 {
+            out.degrees[axis] = to.degrees[axis] - (to.degrees[axis] - degrees[axis]).remainder(dividingBy: 360) * (1 - t)
+        }
+        out.depth = (isZero ? to.depth : depth).blended(to.isZero ? depth : to.depth, t)
+        return out
+    }
+}
+
 struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
+    var spin = LoomRotation3D()
     let anchor: CGPoint, inset: Insets
 
     init(_ e: Element) {
@@ -48,6 +61,7 @@ struct Turn: Blended {
         angle = Double(s.rotation)
         x = Double(s.offsetX)
         y = Double(s.offsetY)
+        if s.rotation3D != .null, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
         anchor = s.transformAnchor
         switch e.kind {
         case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
@@ -62,15 +76,20 @@ struct Turn: Blended {
         out.angle = angle + (to.angle - angle).remainder(dividingBy: 360) * t
         out.x = x.blended(to.x, t)
         out.y = y.blended(to.y, t)
+        if spin != to.spin { out.spin = spin.blended(to.spin, t) }
         return out
     }
 
+    var facesAway: Bool { !spin.isZero && spin.transform.facesAway }
+
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
-        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 else { return place }
-        let w = Double(inset.leading + max(0, frame.width - inset.horizontal) * anchor.x)
-        let h = Double(inset.top + max(0, frame.height - inset.vertical) * anchor.y)
-        return Affine.translation(-w, -h).then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
+        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
+        let width = max(0, frame.width - inset.horizontal), height = max(0, frame.height - inset.vertical)
+        let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
+        var pose = Affine.translation(-w, -h)
+        if !spin.isZero { pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))))) }
+        return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
 }
 
@@ -134,6 +153,8 @@ struct Shown {
     var gradientColors: [Ink]?
     var gradientStops: [Double]?
     var gradientAngle: Double?
+    var blur: Double?
+    var shadowOpacity: Double?
     var pathFrame: PathFrame?
     var pathStroke: StrokeTrim?
     var dashPhase: Double?
@@ -268,10 +289,16 @@ private struct DesktopKeyframes {
         }
         clock = LoomKeyframeClock(k, start: start)
         var channels: [String: LoomKeyframeTrack] = [:]
-        for name in ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius"] {
+        for name in ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius", "width", "height"] {
             if let values = k.values[name], !values.isEmpty {
                 channels[name] = LoomKeyframeTrack(values, in: k, named: name)
             }
+        }
+        if let values = k.values["blur"], !values.isEmpty {
+            channels["blur"] = LoomKeyframeTrack(values.map { min(200, max(0, $0)) }, in: k, named: "blur")
+        }
+        if let values = k.values["shadowOpacity"], !values.isEmpty, element.style.shadow > 0 || !element.style.shadowStyle.isNull {
+            channels["shadowOpacity"] = LoomKeyframeTrack(values, in: k, named: "shadowOpacity")
         }
         if !element.style.pathData.isEmpty {
             for name in LoomKeyframes.shapeTracks {
@@ -313,6 +340,18 @@ private struct DesktopKeyframes {
                 look.pathStroke = StrokeTrim(start: start ?? trim.start, end: end ?? trim.end)
             }
         }
+        if let width = sample("width") {
+            let size = CGFloat(max(0, width))
+            if !e.style.anchor.isNull { look.frame.origin.x += (look.frame.width - size) * look.turn.anchor.x }
+            look.frame.size.width = size
+        }
+        if let height = sample("height") {
+            let size = CGFloat(max(0, height))
+            if !e.style.anchor.isNull { look.frame.origin.y += (look.frame.height - size) * look.turn.anchor.y }
+            look.frame.size.height = size
+        }
+        if let value = sample("blur") { look.blur = min(200, max(0, value)) }
+        if let value = sample("shadowOpacity") { look.shadowOpacity = min(1, max(0, value)) }
         if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
         if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
         if let value = sample("y") { look.turn.y = value }

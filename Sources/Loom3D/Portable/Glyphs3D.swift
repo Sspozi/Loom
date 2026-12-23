@@ -223,7 +223,7 @@ final class GlyphGrass3D {
     let live: LiveGlyphs3D
     let liveCodes: SIMD4<UInt32>
     let glyphCount: Int
-    let buffer = GrassBuffer3D()
+    var upload: AnyObject?
 
     static func cardBudget(_ trust: LoomTrust) -> Int {
         switch trust {

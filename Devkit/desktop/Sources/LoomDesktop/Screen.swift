@@ -448,8 +448,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func hit(_ e: Element, _ look: Look, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         if e.kind.isTransparent { return hitChildren(e, p, match) }
-        let frame = e.frame, local: CGPoint
-        if painter.swipes.swipe(e) != nil || look.moves(e) {
+        if look.oneSided, Turn(e).facesAway { return nil }
+        let frame = e.frame, side = painter.cubes.rest(e), local: CGPoint
+        if let side, !side.shows(side.pose(frame)) { return nil }
+        if side != nil || painter.swipes.swipe(e) != nil || look.moves(e) {
             guard let back = painter.pose(e).inverse else { return nil }
             local = back.apply(p)
         } else {
@@ -1610,7 +1612,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func copiesAnywhere(_ e: Element) -> Bool {
         if e.style.onLink != nil { return true }
-        return type.content(e).marks.contains { $0.link != nil } && Self.chain(e).contains { $0.style.onLink != nil }
+        return type.content(e).hasLinks && Self.chain(e).contains { $0.style.onLink != nil }
     }
 
     private func offersCopy(_ e: Element) -> Bool { e.kind == .text && e.style.secretText.isEmpty && (e.style.selectable || copiesAnywhere(e)) }
@@ -1624,7 +1626,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let selection = painter.selection, selection.element === e, !selection.range.isEmpty, selection.text == placed.text {
             range = selection.range
         } else if let link {
-            let parts = placed.content.marks.filter { $0.link == link.link }
+            let parts = link.start < link.end ? placed.content.marks.filter { $0.link == link.link } : []
             let end = parts.reduce(link.end) { $1.start == $0 ? $1.end : $0 }
             range = parts.reversed().reduce(link.start) { $1.end == $0 ? $1.start : $0 }..<end
         } else if copiesAnywhere(e) {
@@ -1634,7 +1636,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return false
         }
         hideTooltips()
-        if e.style.selectable, let range { painter.selection = TextSelection(e, placed.text, range) }
+        if e.style.selectable, let range, !range.isEmpty { painter.selection = TextSelection(e, placed.text, range) }
         pressStart = p
         painter.menu = EditMenu(at: p, copying: link?.link ?? range.map { TextSelection.part(placed.text, $0) } ?? placed.text, link: link != nil, in: size)
         loom_host_redraw()

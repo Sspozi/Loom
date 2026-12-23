@@ -35,11 +35,9 @@ enum LoomGlassPlacementScanPolicy {
     }
 }
 
-#if LOOM_PORTABLE
-enum LoomGlassPressMotion: Equatable {
+public enum LoomGlassPressMotion: Equatable {
     case immediate, liftOn, liftOff
 }
-#endif
 
 enum LoomGlassTouchAction: Equatable {
     case external(LoomGlassStretch?, LoomGlassPressMotion)

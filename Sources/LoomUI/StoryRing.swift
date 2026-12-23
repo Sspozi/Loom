@@ -171,7 +171,7 @@ final class StoryRingLayer: LoomLayer {
         let animated = model != nil
         let previous = model
         model = next
-        layoutRing(next, previous: previous, animated: animated && previous?.upload != nil && next.upload != nil && previous?.upload != next.upload && !LoomMotionPreferences.reduceMotion)
+        layoutRing(next, previous: previous, animated: next.animatesUpload(from: previous, animated: animated, reduceMotion: LoomMotionPreferences.reduceMotion))
         if previous?.showsProgress != next.showsProgress {
             fade(next.showsProgress, animated: animated)
         }
@@ -180,11 +180,7 @@ final class StoryRingLayer: LoomLayer {
     private func layoutRing(_ m: LoomStoryRingModel, previous: LoomStoryRingModel?, animated: Bool) {
         showRing(m.drawing)
         guard m.showsProgress else { return }
-        let frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.width)
-        let inset = m.lineWidth * 0.5
-        let stroke = LoomEllipseStroke(rect: frame.insetBy(dx: inset, dy: inset), width: m.progressWidth)
-        let loading = m.upload == nil
-        let mask = LoomStrokeLayer(bounds: frame, stroke: stroke, end: m.progressValue.map(Double.init) ?? LoomStoryRingMotion.dashLength, replicas: loading ? LoomStoryRingMotion.copies : nil)
+        let (mask, rotation, trim) = m.progressMask(diameter: bounds.width)
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         if LoomGPUIOverlay.enabled {
             let overlay = layers.progress as? LoomGPUIOverlay ?? LoomGPUIOverlay()
@@ -194,8 +190,7 @@ final class StoryRingLayer: LoomLayer {
                 addSublayer(overlay)
             }
             overlay.apply(mask, paint: .init(start: .zero, end: .init(x: 0, y: 1), colors: m.progressColors),
-                          scale: contentsScale, rotation: loading ? LoomStoryRingMotion.sweep : LoomStoryRingMotion.spin,
-                          trim: loading ? LoomStoryRingMotion.trim : nil, animated: animated, view: gpuiView)
+                          scale: contentsScale, rotation: rotation, trim: trim, animated: animated, view: gpuiView)
             return
         }
         #endif
@@ -218,8 +213,8 @@ final class StoryRingLayer: LoomLayer {
             addSublayer(colorLayer)
         }
         let transaction = LoomFrameCommit.transaction
-        colorLayer.apply(mask, in: transaction, transition: animated ? 0.3 : nil)
-        colorLayer.animateMask(loading ? LoomStoryRingMotion.sweep : LoomStoryRingMotion.spin, trim: loading ? LoomStoryRingMotion.trim : nil, in: transaction)
+        colorLayer.apply(mask, in: transaction, transition: animated ? StoryRingOverlay.transition : nil)
+        colorLayer.animateMask(rotation, trim: trim, in: transaction)
     }
 
     private func showRing(_ drawing: LoomStoryRingModel) {
@@ -234,30 +229,30 @@ final class StoryRingLayer: LoomLayer {
     }
 
     private func fade(_ shows: Bool, animated: Bool) {
-        let ringTarget: Float = shows ? 0 : 1
-        animateOpacity(layers.ring, to: ringTarget, animated: animated)
-        if shows {
-            if let colorLayer = layers.progress { animateOpacity(colorLayer, to: 1, animated: animated) }
-        } else if let colorLayer = layers.progress {
+        let fade = StoryRingFade(shows: shows, animated: animated)
+        animateOpacity(layers.ring, to: fade.ringTarget, fade: fade)
+        guard let colorLayer = layers.progress else { return }
+        switch fade.progress {
+        case .show:
+            animateOpacity(colorLayer, to: 1, fade: fade)
+        case .fadeOut:
             layers.progress = nil
-            if animated {
-                animateOpacity(colorLayer, to: 0, animated: true, removing: true)
-            } else {
-                colorLayer.removeFromSuperlayer()
-            }
+            animateOpacity(colorLayer, to: 0, fade: fade, removing: true)
+        case .remove:
+            layers.progress = nil
+            colorLayer.removeFromSuperlayer()
         }
     }
 
-    private func animateOpacity(_ target: any LoomHostLayer, to value: Float, animated: Bool, removing: Bool = false) {
+    private func animateOpacity(_ target: any LoomHostLayer, to value: Float, fade: StoryRingFade, removing: Bool = false) {
         guard let layer = target.appKitLayer else { return }
         let from = layer.presentation()?.opacity ?? layer.opacity
         layer.opacity = value
-        guard animated, from != value else {
+        guard let track = fade.track(from: from, to: value) else {
             if removing { layer.removeFromSuperlayer() }
             return
         }
         let transaction = LoomFrameCommit.transaction
-        let track = LoomScalarTrack(.opacity, .tween(Double(from), Double(value)), duration: 0.2, curve: .easeOut)
         let remove: () -> Void = { [weak layer] in layer?.removeFromSuperlayer() }
         guard removing, LoomFrameCommit.defers else {
             return transaction.animate(track, on: layer, key: Self.fadeKey, completion: removing ? remove : nil)
@@ -306,9 +301,7 @@ final class LoomGPUIOverlay: LoomActionlessLayer {
     static var enabled = ProcessInfo.processInfo.environment["LOOM_BACKEND"] == "gpui"
     private(set) var drawing: GPUIRingDrawing? { didSet { GPUIMirrorChanges.shared.touch(self, .contents) } }
     private var cancel: (() -> Void)?
-    private var started = 0.0
-    private var change: (time: Double, track: LoomScalarTrack)?
-    private var model: LoomStrokeLayer?
+    private var overlay = StoryRingOverlay()
     private var palette: (top: UInt32, bottom: UInt32) = (0, 0)
     private var rotation: LoomScalarTrack?
     private var trim: LoomScalarTrack?
@@ -329,28 +322,14 @@ final class LoomGPUIOverlay: LoomActionlessLayer {
                rotation: LoomScalarTrack, trim: LoomScalarTrack?, animated: Bool, view: LoomView?) {
         frame = next.bounds.cgRect
         contentsScale = scale
-        let side = (bounds.width * scale).rounded()
-        guard (1...1024).contains(side), bounds.width == bounds.height, next.stroke.rect.size.width > 0,
-              next.stroke.rect.width == next.stroke.rect.height, next.stroke.rect.midX == bounds.midX, next.stroke.rect.midY == bounds.midY,
-              next.stroke.width >= 0, next.stroke.width <= bounds.width else {
-            unsupported("circular stroke outside 1...1024 pixels")
-            return
-        }
-        guard paint.start == .zero, paint.end == .init(x: 0, y: 1), paint.colors.count == 2 else {
-            unsupported("expected a vertical two-stop gradient, got \(paint.colors.count) stops")
+        if let reason = StoryRingOverlay.unsupported(next, bounds: LoomRect(bounds), scale: scale, paint: paint) {
+            unsupported(reason)
             return
         }
         let now = LoomFrameCommit.transaction.targetTime ?? (view?.frameClock?.manual == true ? view?.frameClock?.frameTarget : nil) ?? LoomHostClock.now
-        if model == nil || next.replicas != model?.replicas || failure != nil {
-            started = now
-            change = nil
-        } else if let old = model, next.end != old.end {
-            let from = end(at: now, default: old.end)
-            change = animated ? (now, LoomScalarTrack(.strokeEnd, .tween(from, next.end), duration: 0.3, curve: .easeInOut)) : nil
-        }
+        overlay.apply(next, at: now, animated: animated, failed: failure != nil)
         failure = nil
         borderWidth = 0
-        model = next
         palette = (GPUIColor.packed(paint.colors[0]), GPUIColor.packed(paint.colors[1]))
         self.rotation = rotation
         self.trim = trim
@@ -362,17 +341,13 @@ final class LoomGPUIOverlay: LoomActionlessLayer {
         draw(at: now)
     }
 
-    private func end(at time: Double, default value: Double) -> Double {
-        guard let change else { return value }
-        return change.track.sample(elapsed: time - change.time) ?? value
-    }
-
     private func draw(at time: Double) {
-        guard failure == nil, let model, let angle = rotation?.sample(elapsed: time - started) else { return }
+        let elapsed = overlay.elapsed(at: time)
+        guard failure == nil, let model = overlay.model, let angle = rotation?.sample(elapsed: elapsed) else { return }
         var arcs = [GPUIRing.Arc]()
         arcs.reserveCapacity(model.replicas?.count ?? 1)
-        LoomStoryRingMotion.arcs(angle: angle, end: end(at: time, default: model.end), copies: model.replicas,
-                                 trim: trim, elapsed: time - started) { from, sweep in
+        LoomStoryRingMotion.arcs(angle: angle, end: overlay.end(at: time, default: model.end), copies: model.replicas,
+                                 trim: trim, elapsed: elapsed) { from, sweep in
             arcs.append(.init(start: Float(from), length: Float(sweep)))
         }
         let ring = GPUIRing(rect: bounds, radius: Float(model.stroke.rect.width / 2), width: Float(model.stroke.width),

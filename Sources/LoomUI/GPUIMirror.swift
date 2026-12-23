@@ -60,6 +60,18 @@ struct GPUIMirrorFrame {
     var byteCount: Int { parts.reduce(0) { $0 + $1.length } }
 }
 
+extension GPUIItem: GPUIWrapping {
+    var wrapper: GPUIWrapper? {
+        switch self {
+        case let .pushTransform(transform): return .transform(transform)
+        case .popTransform: return .endTransform
+        case let .pushOpacity(opacity): return .opacity(opacity)
+        case .popOpacity: return .endOpacity
+        default: return nil
+        }
+    }
+}
+
 final class GPUIMirror {
     struct Statistics: Equatable {
         var visited = 0
@@ -553,115 +565,65 @@ final class GPUIMirror {
     func include(_ rect: CGRect) { extent = extent.union(rect) }
 
     private func reuse(_ state: GPUILayerState, in space: GPUIMirrorSpace) -> Bool {
-        guard delay == 0, space.projection == nil, let known = state.emitted, known.frame + 1 == sequence, known.flipped == space.flipped,
-              known.natives.isEmpty || known.surface == space.surface else { return false }
+        guard delay == 0, let known = state.emitted, let move = known.move(to: space, in: sequence, scale: scale) else { return false }
         let start = items.count, native = natives.count
-        var moved = known.extent, shifts = false
-        if known.local != space.local || known.clip != space.clip {
-            guard known.natives.isEmpty, let shift = shift(from: known, to: space) else { return false }
-            moved = known.extent.offsetBy(dx: shift.x, dy: shift.y)
-            if !space.clip.intersects(moved), known.unsupported == 0 { return leave(state, known, to: moved, in: space) }
-            guard Self.isSettled(known, moved, in: space.clip) else { return false }
-            shifts = shift != .zero
-            if shifts, !copy(known.items, by: shift) { return false }
+        if move.leaves {
+            statistics.reused += 1
+            var next = known
+            next.leave(in: sequence, depth: pushes, items: start, natives: native, space: space, extent: move.extent)
+            keep(state, as: next)
+            return true
         }
-        if !shifts, !known.items.isEmpty {
-            reuses.append((start, known.items))
-            for item in lastItems[known.items] { resources.keep(item) }
-            items.append(contentsOf: lastItems[known.items])
+        if move.shift != .zero {
+            guard copy(known.items, by: move.shift) else { return false }
+        } else if !known.items.isEmpty {
+            repeatItems(known.items)
         }
         if !known.natives.isEmpty { natives.append(contentsOf: lastNatives[known.natives]) }
-        statistics.reused += 1
-        statistics.unsupported += known.unsupported
-        statistics.drawn += known.drawn
-        var next = known
-        next.reuse(in: sequence, depth: pushes, items: start, natives: native, local: space.local, surface: space.surface, clip: space.clip, extent: moved)
-        state.emitted = next
-        extent = extent.union(moved)
-        isSnapped = isSnapped || known.isSnapped
-        emitted.append(state)
+        keep(state, known, items: start, natives: native, in: space, extent: move.extent)
         return true
     }
 
     private func rewrap(_ state: GPUILayerState, in space: GPUIMirrorSpace) -> Bool {
-        guard state.isAnimated, delay == 0, space.projection == nil, let known = state.emitted, known.frame + 1 == sequence, known.flipped == space.flipped,
-              known.natives.isEmpty, known.items.count > 2 else { return false }
-        var inner = known.items, opening: [GPUIItem] = [], closing: [GPUIItem] = []
-        var moved = known.extent, move = CGPoint.zero
-        if state.pushesTransform {
-            guard case let .pushTransform(old) = lastItems[inner.lowerBound], case .popTransform = lastItems[inner.upperBound - 1],
-                  let new = space.pushed()?.transform else { return false }
-            moved = known.extent.isNull ? .null : known.extent.applying(old.inverted()).applying(new)
-            opening.append(.pushTransform(new))
-            closing.append(.popTransform)
-            inner = inner.lowerBound + 1 ..< inner.upperBound - 1
-        } else {
-            guard let shift = shift(from: known, to: space) else { return false }
-            moved = known.extent.offsetBy(dx: shift.x, dy: shift.y)
-            move = shift
-        }
-        guard Self.isSettled(known, moved, in: space.clip) else { return false }
-        if state.opacity != state.emittedOpacity {
-            guard state.opacity < 1, state.emittedOpacity < 1, inner.count > 2, case .pushOpacity = lastItems[inner.lowerBound],
-                  case .popOpacity = lastItems[inner.upperBound - 1] else { return false }
-            opening.append(.pushOpacity(state.opacity))
-            closing.insert(.popOpacity, at: 0)
-            inner = inner.lowerBound + 1 ..< inner.upperBound - 1
-        }
-        guard !opening.isEmpty else { return false }
+        guard state.isAnimated, delay == 0, let known = state.emitted,
+              let next = known.rewrap(lastItems, in: space, frame: sequence, scale: scale, pushesTransform: state.pushesTransform,
+                                      opacity: (state.emittedOpacity, state.opacity)) else { return false }
         let start = items.count
-        items.append(contentsOf: opening)
-        if move == .zero {
-            reuses.append((items.count, inner))
-            for item in lastItems[inner] { resources.keep(item) }
-            items.append(contentsOf: lastItems[inner])
-        } else if !copy(inner, by: move) {
+        if let transform = next.transform { items.append(.pushTransform(transform)) }
+        if let opacity = next.opacity { items.append(.pushOpacity(opacity)) }
+        if next.shift == .zero {
+            repeatItems(next.content)
+        } else if !copy(next.content, by: next.shift) {
             items.removeSubrange(start...)
             return false
         }
-        items.append(contentsOf: closing)
+        if next.opacity != nil { items.append(.popOpacity) }
+        if next.transform != nil { items.append(.popTransform) }
+        keep(state, known, items: start, natives: natives.count, in: space, extent: next.extent)
+        state.emittedOpacity = state.opacity
+        return true
+    }
+
+    private func repeatItems(_ range: Range<Int>) {
+        reuses.append((items.count, range))
+        for item in lastItems[range] { resources.keep(item) }
+        items.append(contentsOf: lastItems[range])
+    }
+
+    private func keep(_ state: GPUILayerState, _ known: GPUIEmission, items start: Int, natives native: Int, in space: GPUIMirrorSpace, extent moved: CGRect) {
         statistics.reused += 1
         statistics.unsupported += known.unsupported
         statistics.drawn += known.drawn
         var next = known
-        next.reuse(in: sequence, depth: pushes, items: start, natives: natives.count, local: space.local, surface: space.surface, clip: space.clip, extent: moved)
+        next.reuse(in: sequence, depth: pushes, items: start, natives: native, space: space, extent: moved)
+        keep(state, as: next)
+    }
+
+    private func keep(_ state: GPUILayerState, as next: GPUIEmission) {
         state.emitted = next
-        state.emittedOpacity = state.opacity
-        extent = extent.union(moved)
-        isSnapped = isSnapped || known.isSnapped
+        extent = extent.union(next.extent)
+        isSnapped = isSnapped || next.isSnapped
         emitted.append(state)
-        return true
-    }
-
-    private func leave(_ state: GPUILayerState, _ known: GPUILayerState.Emitted, to moved: CGRect, in space: GPUIMirrorSpace) -> Bool {
-        statistics.reused += 1
-        let start = items.count, native = natives.count
-        var next = known
-        if known.isEmpty {
-            next.reuse(in: sequence, depth: pushes, items: start, natives: native, local: space.local, surface: space.surface, clip: space.clip, extent: moved)
-        } else {
-            next = .init(frame: sequence, opened: sequence, depth: pushes, items: start ..< start, natives: native ..< native, extent: moved, isSnapped: known.isSnapped,
-                         local: space.local, surface: space.surface, clip: space.clip, flipped: known.flipped, unsupported: 0, drawn: 0)
-        }
-        state.emitted = next
-        extent = extent.union(moved)
-        isSnapped = isSnapped || known.isSnapped
-        emitted.append(state)
-        return true
-    }
-
-    private func shift(from known: GPUILayerState.Emitted, to space: GPUIMirrorSpace) -> CGPoint? {
-        let old = known.local, new = space.local
-        guard old.a == new.a, old.b == new.b, old.c == new.c, old.d == new.d else { return nil }
-        let shift = CGPoint(x: new.tx - old.tx, y: new.ty - old.ty)
-        guard known.isSnapped else { return shift }
-        let x = shift.x * scale, y = shift.y * scale
-        return abs(x - x.rounded()) < 1e-6 && abs(y - y.rounded()) < 1e-6 ? shift : nil
-    }
-
-    private static func isSettled(_ known: GPUILayerState.Emitted, _ moved: CGRect, in clip: CGRect) -> Bool {
-        if known.extent.isNull || known.clip.contains(known.extent) && clip.contains(moved) { return true }
-        return !known.clip.intersects(known.extent) && !clip.intersects(moved)
     }
 
     private func copy(_ range: Range<Int>, by shift: CGPoint) -> Bool {
@@ -738,7 +700,7 @@ final class GPUIMirror {
             extent = outer.union(extent)
             isSnapped = isSnapped || wasSnapped
         }
-        if let known = state.emitted, known.frame + 1 == sequence, known.opened != known.frame {
+        if let known = state.emitted, known.hasMoved(before: sequence) {
             for child in state.children { child.emitted?.follow(known) }
             state.mask?.emitted?.follow(known)
         }
@@ -746,9 +708,8 @@ final class GPUIMirror {
         emit(state, space: placed.space)
         guard volatile == before + (state.isAnimated ? 1 : 0), delay == 0, placed.space.projection == nil else { return }
         state.emittedOpacity = state.opacity
-        state.emitted = .init(frame: sequence, opened: sequence, depth: pushes, items: start ..< items.count, natives: native ..< natives.count, extent: extent, isSnapped: isSnapped,
-                              local: placed.space.local, surface: placed.space.surface, clip: placed.space.clip, flipped: placed.space.flipped,
-                              unsupported: statistics.unsupported - unsupported, drawn: statistics.drawn - drawn)
+        state.emitted = GPUIEmission(in: sequence, depth: pushes, items: start ..< items.count, natives: native ..< natives.count, extent: extent, isSnapped: isSnapped,
+                                     space: placed.space, unsupported: statistics.unsupported - unsupported, drawn: statistics.drawn - drawn)
         emitted.append(state)
     }
 

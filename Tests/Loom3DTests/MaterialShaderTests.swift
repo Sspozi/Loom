@@ -79,7 +79,7 @@ final class MaterialShaderTests: XCTestCase {
         view.updateNow()
         for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
         view.updateNow()
-        XCTAssertNotNil(plugin.scene.materialTextures.values.first?.textures.first ?? nil)
+        XCTAssertNotNil((plugin.scene.materialTextures.values.first as? LoomMaterialTextures)?.textures.first ?? nil)
         p = frame()
         XCTAssertEqual(px(p, 40, 40), [0, 0, 255])
         XCTAssertEqual(px(p, 200, 40), [255, 0, 0])

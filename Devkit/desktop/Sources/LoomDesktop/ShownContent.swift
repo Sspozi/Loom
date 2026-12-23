@@ -96,7 +96,7 @@ extension Typesetter.Placed {
     var string: String { text == "\u{200b}" ? "" : text }
 
     func matches(_ other: Self) -> Bool {
-        guard content.spans.count == 1, other.content.spans.count == 1, content.marks.isEmpty, other.content.marks.isEmpty, content.tint == other.content.tint,
+        guard content.spans.count == 1, other.content.spans.count == 1, content.marks.isEmpty, other.content.marks.isEmpty, content.quotes.isEmpty, other.content.quotes.isEmpty, content.tint == other.content.tint,
               content.backgrounds.map(\.color) == other.content.backgrounds.map(\.color) else { return false }
         var span = content.spans[0]
         span.text = other.content.spans[0].text

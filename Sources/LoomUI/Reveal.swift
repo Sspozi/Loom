@@ -1,41 +1,6 @@
 import LoomCore
 
-struct LoomMinimalRevealAlignment {
-    typealias Edge = LoomRevealEdge
-
-    let row: Element
-    let scroll: Element
-    let edge: LoomRevealEdge
-    let previous: Element?
-    let presentedOffset: CGFloat?
-
-    func animationStart() -> (offset: CGFloat, near: Bool)? {
-        LoomMinimalRevealMath.animationStart(
-            presentedOffset: presentedOffset,
-            target: scroll.scrollOffset.y,
-            viewportHeight: scroll.frame.height,
-            maxScrollOffset: scroll.maxScrollOffset
-        )
-    }
-
-    func target(in view: LoomView) -> (offset: CGFloat, canAnimate: Bool) {
-        let frame = view.absoluteFrame(row)
-        let viewport = view.absoluteFrame(scroll)
-        return LoomMinimalRevealMath.targetOffset(
-            rowMinY: frame.minY,
-            rowHeight: frame.height,
-            viewportMinY: viewport.minY,
-            viewportHeight: viewport.height,
-            scrollOffsetY: scroll.scrollOffset.y,
-            contentSizeHeight: scroll.contentSize.height,
-            insetTop: scroll.contentInsetTop,
-            insetBottom: scroll.contentInsetBottom,
-            maxScrollOffset: scroll.maxScrollOffset,
-            edge: edge,
-            previousHeight: previous?.frame.height ?? 0
-        )
-    }
-}
+extension LoomView: LoomPendingRevealHost {}
 
 extension LoomView {
     static var revealSerial = 0
@@ -121,13 +86,9 @@ extension LoomView {
         )
     }
 
-    private func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
+    func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
         updateForMinimalReveal()
-        guard let row = element(id: id), !row.style.hidden, let scroll = LoomRevealFlashGeometry.scrollAncestor(row) else { return }
-        let frame = absoluteFrame(row)
-        let viewport = absoluteFrame(scroll)
-        let geometry = LoomRevealGeometry(viewport: viewport.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: 1)
-        if geometry.shows(rowY: frame.minY - viewport.minY, rowHeight: frame.height, offset: scroll.scrollOffset.y) { return }
+        guard let row = element(id: id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: row) else { return }
 
         if let previous, element(id: previous) == nil, runtime.realizeRow(withId: previous) != nil { updateNow() }
         let previousRow = previous.flatMap { element(id: $0) }
@@ -135,8 +96,7 @@ extension LoomView {
         let startPosition = layer?.content.position.y ?? 0
         let presented = layer.map { scroll.scrollOffset.y + $0.residualOffsetY() }
         let alignment = LoomMinimalRevealAlignment(row: row, scroll: scroll, edge: edge, previous: previousRow, presentedOffset: presented)
-        let target = alignment.target(in: self).offset
-        guard target != scroll.scrollOffset.y else { return }
+        guard let target = alignment.nextOffset else { return }
 
         layer?.cancelReveal(keepMotion: true)
         releaseHeldPositionForNavigation(scroll)
@@ -175,45 +135,6 @@ extension LoomView {
         }
         pendingReveal = LoomPendingReveal(id: id, mode: .minimal(edge: edge, previous: previous), placementCompletion: placementCompletion)
         schedulePendingReveal()
-    }
-
-    func cancelPendingMinimalReveal() {
-        if pendingReveal?.isMinimal == true { pendingReveal = nil }
-    }
-
-    func recheckPendingMinimalReveal() {
-        guard let pending = pendingReveal else { return }
-        if !pending.recheck(canPlace: element(id: pending.id) != nil || runtime.realizeRow(withId: pending.id) != nil) { pendingReveal = nil }
-    }
-
-    func schedulePendingReveal() {
-        guard !pendingRevealScheduled, let pending = pendingReveal, pending.isDue(isPresent: element(id: pending.id) != nil) else { return }
-        pendingRevealScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let wasPlacing = self.isPlacingMinimalReveal
-            defer { self.isPlacingMinimalReveal = wasPlacing }
-            if self.pendingReveal === pending, pending.isMinimal {
-                self.isPlacingMinimalReveal = true
-                self.updateForMinimalReveal()
-            }
-            self.pendingRevealScheduled = false
-            let current = self.pendingReveal
-            switch pending.step(replacedBy: current, isPresent: self.element(id: pending.id) != nil, realizes: self.runtime.realizeRow(withId: pending.id) != nil) {
-            case .reschedule:
-                self.schedulePendingReveal()
-            case .wait:
-                break
-            case let .center(flash):
-                self.pendingReveal = nil
-                if !self.reveal(id: pending.id, flash: flash), self.pendingReveal == nil { self.pendingReveal = current }
-            case let .place(edge, previous):
-                let placementCompletion = pending.takePlacementCompletion()
-                self.pendingReveal = nil
-                self.revealMinimally(id: pending.id, edge: edge, previous: previous)
-                placementCompletion?()
-            }
-        }
     }
 
     @discardableResult

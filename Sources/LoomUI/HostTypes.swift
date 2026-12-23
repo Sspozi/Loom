@@ -12,6 +12,29 @@ import LoomCore
 @_exported import protocol LoomCore.LoomInputEvent
 @_exported import struct LoomCore.LoomModifierFlags
 
+final class LoomRendererHost {
+    weak var view: NSView?
+    weak var mediaView: NSView?
+}
+
+extension Renderer {
+    var hostView: NSView? {
+        get { nativeHost.view }
+        set { nativeHost.view = newValue }
+    }
+
+    var mediaVisibilityView: NSView? {
+        get { nativeHost.mediaView }
+        set { nativeHost.mediaView = newValue }
+    }
+
+    var mediaOwnerView: NSView? { mediaVisibilityView ?? hostView }
+}
+
+extension CALayer {
+    var isHostFlipped: Bool? { (delegate as? NSView)?.isFlipped }
+}
+
 extension LoomFont {
     func width(of text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: self]).width }
 }

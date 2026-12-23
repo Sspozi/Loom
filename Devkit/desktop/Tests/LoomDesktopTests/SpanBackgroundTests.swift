@@ -103,4 +103,28 @@ final class SpanBackgroundTests: XCTestCase {
         XCTAssertEqual(rect.minX, CGFloat(last), accuracy: 0.5)
         XCTAssertEqual(rect.width, CGFloat(words) + 8, accuracy: 0.5)
     }
+
+    func testABackgroundInsideAQuoteStaysUnderItsLetters() throws {
+        func span(_ text: String, _ background: String = "") -> String { "[\"text\": \"\(text)\", \"quote\": [\"id\": \"q\", \"header\": \"Swift\"]\(background)]" }
+        for (shape, before, after) in [("", 4.0, 0.0), (", \"badge\": true", 0, 3)] {
+            let background = ", \"background\": \"red\"" + shape
+            for align in ["start", "center", "end"] {
+                let spans = ["[\"text\": \"before\\n\"]", span("one "), span("two", background), span("\\n"), span("three", background)].joined(separator: ", ")
+                let placed = try laidOut("Text(spans: [\(spans)]).textAlign(\"\(align)\").fillWidth()").placed, name = align + shape
+                let quote = try XCTUnwrap(placed.block.quotes.first).frame.offsetBy(dx: placed.corner.x, dy: placed.corner.y)
+                let boxes = placed.backgrounds.compactMap { if case let .rounded(rect, _) = $0.figure { rect.offsetBy(dx: placed.origin.x, dy: placed.origin.y) } else { nil } }
+                let letters = placed.rects(11..<14) + placed.rects(15..<20)
+                XCTAssertEqual(boxes.count, 2, name)
+                XCTAssertEqual(letters.count, 2, name)
+                for (box, letters) in zip(boxes, letters) {
+                    XCTAssertEqual(Double(box.minX), Double(letters.minX) - before, accuracy: 0.01, name)
+                    XCTAssertEqual(Double(box.maxX), Double(letters.maxX) + after, accuracy: 0.01, name)
+                    XCTAssertEqual(box.minY, letters.minY - 1, accuracy: 0.01, name)
+                    XCTAssertEqual(box.maxY, letters.maxY + 1, accuracy: 0.01, name)
+                    XCTAssertTrue(quote.contains(box), "\(name) \(box) \(quote)")
+                }
+                XCTAssertEqual(Double(try XCTUnwrap(boxes.last).minX), Double(quote.minX) + 8 - before, accuracy: 0.01, name)
+            }
+        }
+    }
 }

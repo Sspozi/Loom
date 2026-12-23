@@ -124,26 +124,13 @@ struct GPUIMirrorSpace {
         let base = projection?.base ?? local
         if transformLayer { next.projection = GPUIProjection(full, base: base) }
         next.local = Self.flattened(full, around: CGPoint(x: bounds.midX, y: bounds.midY)).concatenating(base)
-        let facesAway = !layer.isDoubleSided && Self.facesAway(full)
+        let facesAway = !layer.isDoubleSided && full.facesAway
         return (next, facesAway)
     }
 
     static func flattened(_ m: LoomTransform3D, around point: CGPoint) -> CGAffineTransform {
-        let w = m.m14 * point.x + m.m24 * point.y + m.m44
-        guard m.m14 != 0 || m.m24 != 0 || m.m44 != 1, abs(w) > 1e-9 else {
-            return CGAffineTransform(a: m.m11, b: m.m12, c: m.m21, d: m.m22, tx: m.m41, ty: m.m42)
-        }
-        let x = (m.m11 * point.x + m.m21 * point.y + m.m41) / w
-        let y = (m.m12 * point.x + m.m22 * point.y + m.m42) / w
-        let a = (m.m11 - x * m.m14) / w, b = (m.m12 - y * m.m14) / w
-        let c = (m.m21 - x * m.m24) / w, d = (m.m22 - y * m.m24) / w
-        return CGAffineTransform(a: a, b: b, c: c, d: d, tx: x - a * point.x - c * point.y, ty: y - b * point.x - d * point.y)
-    }
-
-    static func facesAway(_ m: LoomTransform3D) -> Bool {
-        let normal = m.m11 * m.m22 - m.m12 * m.m21
-        let determinant = m.m11 * (m.m22 * m.m33 - m.m23 * m.m32) - m.m12 * (m.m21 * m.m33 - m.m23 * m.m31) + m.m13 * (m.m21 * m.m32 - m.m22 * m.m31)
-        return normal * (determinant < 0 ? -1 : 1) < 0
+        let flat = m.flattened(around: point)
+        return CGAffineTransform(a: flat.a, b: flat.b, c: flat.c, d: flat.d, tx: flat.tx, ty: flat.ty)
     }
 }
 

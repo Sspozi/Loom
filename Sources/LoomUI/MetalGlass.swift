@@ -1196,18 +1196,15 @@ final class LoomMetalGlassPipelines {
     }
 
     func field(_ path: CGPath, rect: CGRect, scale: Double, distances: (zero: Double, one: Double)? = nil, dark: Bool = false, commandBuffer cb: MTLCommandBuffer) -> MTLTexture? {
-        guard let (w, h) = MetalGlassPathSDF.pixelSize(width: Double(rect.width), height: Double(rect.height), scale: scale) else { return nil }
-        let box = path.boundingBoxOfPath
-        let m = Double(min(box.width, box.height))
-        let distances = distances ?? (MetalGlassPathSDF.margin(m: m, dark: dark), -m / 2)
-        let key = "\(box.minX)/\(box.minY)/\(box.width)/\(box.height)/\(rect.minX)/\(rect.minY)/\(w)x\(h)/\(scale)/\(distances)"
-        if let t = fields[key]?.first(where: { $0.path == path })?.texture { return t }
+        guard let plan = MetalGlassFieldPlan(rect: rect, scale: scale, bounds: path.boundingBoxOfPath, distances: distances, dark: dark) else { return nil }
+        let w = plan.width, h = plan.height
+        if let t = fields[plan.cacheKey]?.first(where: { $0.path == path })?.texture { return t }
         let od = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
         od.usage = [.shaderRead, .renderTarget]
         od.storageMode = .private
         guard let out = device.makeTexture(descriptor: od), let dist = cached("field.dist", w, h, .r32Float),
               let tmp = cached("field.tmp", w, h, .r16Float), let blurred = cached("field.blur", w, h, .r16Float) else { return nil }
-        if let outline = MetalGlassPathSDF.segments(LoomMetalGlassPipelines.steps(path, rect: rect)), MetalGlassPathSDF.affordable(width: w, height: h, segments: outline.count / 4),
+        if let outline = MetalGlassPathSDF.segments(LoomMetalGlassPipelines.steps(path, rect: rect)), plan.allowsAnalyticPath(segmentCount: outline.count / 4),
            let buffer = device.makeBuffer(bytes: outline, length: outline.count * 4, options: .storageModeShared) {
             guard fieldPass(cb, "sdf_gen_path", into: dist, textures: [], floats: [Float(1 / scale), Float(outline.count / 4)], buffer: buffer) else { return nil }
         } else if !flood(path, rect: rect, scale: scale, width: w, height: h, into: dist, commandBuffer: cb) {
@@ -1216,10 +1213,10 @@ final class LoomMetalGlassPipelines {
         let sigma = Float(MetalGlassPathSDF.normalSigmaPixels)
         guard fieldPass(cb, "sdf_gen_blur", into: tmp, textures: [dist], floats: [1, 0, sigma]),
               fieldPass(cb, "sdf_gen_blur", into: blurred, textures: [tmp], floats: [0, 1, sigma]),
-              fieldPass(cb, "sdf_gen_gradients", into: out, textures: [dist, blurred], floats: [1, 0, 1, 0, Float(distances.zero), Float(distances.one)]) else { return nil }
+              fieldPass(cb, "sdf_gen_gradients", into: out, textures: [dist, blurred], floats: [1, 0, 1, 0, Float(plan.distances.zero), Float(plan.distances.one)]) else { return nil }
         let held = fields.values.joined().reduce((count: 0, pixels: 0)) { ($0.count + 1, $0.pixels + $1.texture.width * $1.texture.height) }
-        if held.count >= MetalGlassPathSDF.cachedFields || held.pixels + w * h > MetalGlassPathSDF.cachedFieldPixels { fields.removeAll() }
-        fields[key, default: []].append((path, out))
+        if plan.shouldClearCache(heldFields: held.count, heldPixels: held.pixels) { fields.removeAll() }
+        fields[plan.cacheKey, default: []].append((path, out))
         return out
     }
 

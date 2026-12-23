@@ -1,5 +1,6 @@
 import Foundation
-import LoomCore
+import LoomCompiler
+@testable import LoomCore
 @testable import LoomUI
 import XCTest
 
@@ -76,5 +77,57 @@ final class SecretFieldPortableTests: XCTestCase {
         XCTAssertEqual(input.secretText, "pa55!")
         input.submitSecretText()
         XCTAssertEqual(submitted, ["pa55!"])
+    }
+
+    func testANewSecretReachesOnlyTheTextsThatShowIt() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        VStack {
+            Text("").secretText("word").id("first")
+            HStack {
+                Text("word").id("plain")
+                Text("").secretText("word", format: "2. %@").id("second")
+            }
+            Text("").secretText("words").id("other")
+            TextField("Word").secretField("word").id("field")
+        }
+        """), trust: .app)
+        var ids: [String] = [], reshaped: [String] = []
+        runtime.root.forEachDescendant {
+            $0.textStamp = $0.styleStamp
+            ids.append($0.style.id)
+        }
+        XCTAssertEqual(ids.filter { !$0.isEmpty }, ["first", "plain", "second", "other", "field"])
+        XCTAssertTrue(LoomSecretText.change("word", in: runtime.root, stored: true) { reshaped.append($0.style.id) })
+        XCTAssertEqual(reshaped, ["first", "second"])
+        runtime.root.forEachDescendant { XCTAssertEqual($0.textStamp != $0.styleStamp, reshaped.contains($0.style.id), $0.style.id) }
+    }
+
+    func testOnlyATextShowsASecretEvenAsTheRoot() {
+        for (kind, shows) in [(NodeKind.text, true), (.textField, false), (.vstack, false)] {
+            let root = Element(node: 0, kind: kind, scope: .empty)
+            root.storedStyle.secretText = "word"
+            var reshaped = 0
+            XCTAssertEqual(LoomSecretText.change("word", in: root, stored: true) { _ in reshaped += 1 }, shows)
+            XCTAssertEqual(reshaped, shows ? 1 : 0)
+        }
+    }
+
+    func testASecretThatStaysTheSameOrHasNoNameChangesNothing() {
+        let root = Element(node: 0, kind: .vstack, scope: .empty), plain = Element(node: 1, kind: .text, scope: .empty), word = Element(node: 2, kind: .text, scope: .empty)
+        word.storedStyle.secretText = "word"
+        root.children = [plain, word]
+        var asked: [String] = [], reshaped = 0
+        func change(_ name: String, stores: Bool) -> Bool {
+            func store() -> Bool { asked.append(name); return stores }
+            return LoomSecretText.change(name, in: root, stored: store()) { _ in reshaped += 1 }
+        }
+        XCTAssertFalse(change("", stores: true))
+        XCTAssertEqual(asked, [])
+        XCTAssertFalse(change("word", stores: false))
+        XCTAssertFalse(change("nobody shows it", stores: true))
+        XCTAssertEqual(asked, ["word", "nobody shows it"])
+        XCTAssertEqual(reshaped, 0)
+        XCTAssertTrue(change("word", stores: true))
+        XCTAssertEqual(reshaped, 1)
     }
 }

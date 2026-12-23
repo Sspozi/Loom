@@ -1,6 +1,7 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomCoreAnimation
+import LoomCoreAnimationCA
 
 struct LoomListRowCrossfade {
     let outgoing: Element?
@@ -175,23 +176,12 @@ final class Renderer {
     var walkedControls = Set<ObjectIdentifier>()
     private static let defaultNativeKinds: Set<NodeKind> = [.searchField, .tokenField]
     var nativeKinds = Renderer.defaultNativeKinds {
-        didSet {
-            nativeKindsMask = Renderer.kindMask(nativeKinds)
-            cullGeneration = cullGeneration >= 1 << 14 ? 1 : cullGeneration + 1
-        }
+        didSet { plainViews.host(nativeKinds) }
     }
-    private var nativeKindsMask = Renderer.kindMask(Renderer.defaultNativeKinds)
+    private var plainViews = LoomPlainViews(hosting: Renderer.defaultNativeKinds)
 
-    private static func kindMask(_ kinds: Set<NodeKind>) -> UInt64 {
-        kinds.reduce(0) { $0 | (UInt64(1) << $1.rawValue) }
-    }
+    @inline(__always) private func hostsNative(_ kind: NodeKind) -> Bool { plainViews.hosts(kind) }
 
-    @inline(__always) private func hostsNative(_ kind: NodeKind) -> Bool {
-        let bit = UInt64(1) << kind.rawValue
-        return bit != 0 ? (nativeKindsMask & bit) != 0 : nativeKinds.contains(kind)
-    }
-
-    private var cullGeneration: UInt16 = 1
     var composer: LoomTransformComposer? {
         didSet {
             guard (composer == nil) != (oldValue == nil) else { return }
@@ -245,7 +235,6 @@ final class Renderer {
     private var rowLevel: Bool { rowContentID != nil }
     private var shiftedLayers = Set<ObjectIdentifier>()
     weak var selectionHolder: Element?
-    private var cullBudget = 0
     var scrolls: [ObjectIdentifier: Element] = [:]
     var prefersSharedTextRasters = false
     weak var images: LoomImageSource? {
@@ -361,11 +350,9 @@ final class Renderer {
     }
     var textSystem: TextSystem?
     var pointerTransforms: LoomPointerTransforms?
-    weak var hostView: NSView?
+    let nativeHost = LoomRendererHost()
     lazy var sampled = LoomSampledKeyframes(renderer: self)
-    weak var mediaVisibilityView: NSView?
     var onMediaPlaybackEvent: ((Element, Value) -> Void)?
-    var mediaOwnerView: NSView? { mediaVisibilityView ?? hostView }
     var scrollerInsets = NSEdgeInsets()
     weak var hoverTarget: Element?
     weak var pressTarget: Element?
@@ -1997,61 +1984,10 @@ final class Renderer {
         for c in e.children { setPinnedZ(c, z) }
     }
 
-    private func isCullCandidate(_ e: Element) -> Bool {
-        let k = e.layoutParentKind
-        return k == .list || k == .hlist || k == .scroll || k == .hscroll
-    }
-
-    @inline(__always) private func placesChildren(_ e: Element) -> Bool {
-        switch e.kind {
-        case .vstack, .hstack, .grid, .wrap: return composer == nil
-        default: return false
-        }
-    }
-
-    @inline(never) private func cullsChildren(_ e: Element, visible v: CGRect, chained: Bool) -> Bool {
-        let f = e.frame
-        if f.origin.x >= v.origin.x && f.origin.y >= v.origin.y && f.origin.x + f.size.width <= v.origin.x + v.size.width && f.origin.y + f.size.height <= v.origin.y + v.size.height { return false }
-        return (chained || e.layoutParentKind?.isScroll == true) && e.style.drawsInFrame
-    }
-
-    @inline(__always) private static func touches(_ f: CGRect, _ v: CGRect) -> Bool {
-        f.origin.x <= v.origin.x + v.size.width && v.origin.x <= f.origin.x + f.size.width && f.origin.y <= v.origin.y + v.size.height && v.origin.y <= f.origin.y + f.size.height
-    }
-
     @inline(never) private func cullable(_ e: Element) -> Bool {
-        let cached = e.cullPlain
-        let plain: Bool
-        if cached >> 1 == cullGeneration {
-            plain = cached & 1 == 1
-        } else {
-            cullBudget = 64
-            plain = plainSubtree(e)
-            e.cullPlain = cullGeneration << 1 | (plain ? 1 : 0)
-        }
-        return plain && !holdsSelection(e)
-    }
-
-    private func holdsSelection(_ e: Element) -> Bool {
-        var x = selectionHolder
-        while let y = x {
-            if y === e { return true }
-            x = y.parent
-        }
-        return false
-    }
-
-    private func plainSubtree(_ e: Element) -> Bool {
-        cullBudget -= 1
-        let k = e.kind
-        if cullBudget < 0 || k == .textField || k.isScroll || k == .list || k == .hlist || k == .particles || hostsNative(k) || !e.style.drawsInFrame { return false }
-        let children = e.children
-        var i = 0
-        while i < children.count {
-            if !plainSubtree(children[i]) { return false }
-            i += 1
-        }
-        return true
+        guard plainViews.isPlain(e) else { return false }
+        guard let holder = selectionHolder else { return true }
+        return holder !== e && !holder.isDescendant(of: e)
     }
 
     static let residualPrefix = "loom.residual."
@@ -2322,7 +2258,7 @@ final class Renderer {
                 if restack { Renderer.restack(children, in: host) }
                 e.touched = false
                 e.dirty = Dirty(rawValue: 0)
-                e.walkStatic = !e.isLazy && pin == nil && staticSelf(e) && staticChildren(e)
+                e.walkStatic = !e.isLazy && pin == nil && rests(e)
             }
             if pin != nil || e.pinnedRow != nil, let v = visible { applyPin(e, pin, host: host, offset: offset, visible: v, forced: forced) }
             return
@@ -2335,18 +2271,20 @@ final class Renderer {
         var shallow = shallow
         var candidate = false
         if let v = visible {
-            candidate = isCullCandidate(e) || (cull && !Renderer.touches(e.frame, v) && cullable(e))
+            candidate = LoomCulling.isCandidate(e) || (cull && !LoomCulling.touches(e.frame, v) && cullable(e))
         }
         if candidate, let v = visible {
-            if !e.frame.intersects(v.insetBy(dx: -keepMargin, dy: -keepMargin)) {
+            let window = drawnRows(activeCreateMargin)
+            switch window.place(of: e.frame, drawn: e.rendered, in: v) {
+            case .kept:
+                break
+            case .gone:
                 if e.rendered { detach(e) }
                 return
-            }
-            if !e.rendered {
-                guard e.frame.intersects(v.insetBy(dx: -activeCreateMargin, dy: -activeCreateMargin)) else {
-                    if activeCreateMargin < keepMargin && !prefetchWanted && e.frame.intersects(v.insetBy(dx: prefetchSlack - keepMargin, dy: prefetchSlack - keepMargin)) { prefetchWanted = true }
-                    return
-                }
+            case .waiting:
+                if !prefetchWanted, window.projects(e.frame, in: v) { prefetchWanted = true }
+                return
+            case .entering:
                 forced = true
                 shallow = false
                 if !reattaching && !e.dirty.contains(.created) && Renderer.isLazyRow(e) {
@@ -2363,7 +2301,7 @@ final class Renderer {
             let children = e.children
             let childVisible = visible.map { $0.offsetBy(dx: -e.frame.minX, dy: -e.frame.minY) }
             var childCull = false
-            if let v = visible, placesChildren(e) { childCull = cullsChildren(e, visible: v, chained: cull) }
+            if let v = visible, LoomCulling.placesChildren(e), composer == nil { childCull = LoomCulling.cullsChildren(e, in: v, chained: cull) }
             let l = e.renderObject as! CALayer
             let savedInsideRow = insideRow
             if rowLevel { insideRow = true }
@@ -2375,7 +2313,7 @@ final class Renderer {
             insideRow = savedInsideRow
             if e.style.mask == LoomRasterSpace.group, let group = l as? LoomLayer { applyGroup(e, group) }
             e.touched = false
-            e.walkStatic = !candidate && staticSelf(e) && staticChildren(e)
+            e.walkStatic = !candidate && rests(e)
             return
         }
         if candidate && revisit && !forced && !e.touched && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) && !nestedWindowMoves(e, visible) { return }
@@ -2459,7 +2397,7 @@ final class Renderer {
             let s = e.style
             if let t = l as? TextLayer {
                 t.placedOffset = offset
-                t.placedAlone = !rowLevel && !walkingLifted && !walkingPin && !pinning && activePresentation == nil && (visible == nil || (!cull && !isCullCandidate(e)))
+                t.placedAlone = !rowLevel && !walkingLifted && !walkingPin && !pinning && activePresentation == nil && (visible == nil || (!cull && !LoomCulling.isCandidate(e)))
             }
             let flip = s.contentTransition == "flipOrFade" && l.superlayer !== host ? LoomCardFlip.running(on: l) : nil
             let keepsFlip = flip?.containsHost(in: host, frame: frame) == true
@@ -2663,9 +2601,9 @@ final class Renderer {
             childShallow = !hard
         }
         var childCull = false
-        if let v = visible, childVisible != nil, placesChildren(e) {
+        if let v = visible, childVisible != nil, LoomCulling.placesChildren(e), composer == nil {
             if !childRevisit && (forced || e.dirty.rawValue != 0) { childRevisit = true }
-            childCull = cullsChildren(e, visible: v, chained: cull)
+            childCull = LoomCulling.cullsChildren(e, in: v, chained: cull)
         }
         let children = e.kind == .scene3D && e.style.scene3d != .null ? panels3D(e) : e.children
         let fits = e.kind == .fits
@@ -2714,7 +2652,7 @@ final class Renderer {
         e.touched = false
         e.dirty = Dirty(rawValue: 0)
         e.rendered = true
-        e.walkStatic = !candidate && staticSelf(e) && staticChildren(e)
+        e.walkStatic = !candidate && rests(e)
     }
 
     private func skipsRevisit(_ e: Element, forced: Bool, revisit: Bool, cull: Bool) -> Bool {
@@ -2723,31 +2661,10 @@ final class Renderer {
             && !routesRaised && lowered.isEmpty && presentations.isEmpty
     }
 
-    private func staticSelf(_ e: Element) -> Bool {
-        switch e.kind {
-        case .vstack, .hstack, .zstack, .text, .image, .spacer, .divider, .rect, .circle, .grid, .wrap, .svg, .button, .conditional, .forEach, .group, .bind, .waveform, .radialProgress, .progress:
-            break
-        case .media:
-            if e.renderObject == nil { return false }
-        default:
-            return false
-        }
-        if e.hasDynamicRows { return false }
-        let s = e.style
-        if e.hasExtendedStyle, s.aboveNatives || s.belowNatives || s.zIndex != 0 || s.cube != .null || s.glassGroup >= 0 || s.hasSurface || s.maskContent
-            || !s.blend.isEmpty || s.mask != .null { return false }
+    private func rests(_ e: Element) -> Bool {
+        guard LoomStillViews.mayRest(e) else { return false }
         if let l = e.renderObject as? LoomLayer, l.surface != nil || l.zIndexed || l.shader != nil || l.sampledTrack != nil { return false }
-        return true
-    }
-
-    private func staticChildren(_ e: Element) -> Bool {
-        let children = e.children
-        var i = 0
-        while i < children.count {
-            if !children[i].walkStatic { return false }
-            i += 1
-        }
-        return true
+        return LoomStillViews.childrenRest(e)
     }
 
     private func applyGroup(_ e: Element, _ l: LoomLayer) {
@@ -3623,7 +3540,7 @@ extension Renderer {
         var flipped = false
         var current: CALayer? = l
         while let layer = current {
-            if let view = layer.delegate as? NSView { return view.isFlipped != flipped }
+            if let hostFlipped = layer.isHostFlipped { return hostFlipped != flipped }
             if layer.isGeometryFlipped { flipped.toggle() }
             current = layer.superlayer
         }

@@ -20,12 +20,12 @@ final class TextLineGeometryTests: XCTestCase {
 
     #if canImport(AppKit) && canImport(CoreText)
     private let font = LoomFont.systemFont(ofSize: 13)
-    private func breaker(_ text: String) -> LoomLineBreaking {
+    private func breaker(_ text: String) -> LoomTypesetter.Breaker {
         LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font])), length: text.utf16.count)
     }
     #else
     private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
-    private func breaker(_ text: String) -> LoomLineBreaking { content(text).breaker() }
+    private func breaker(_ text: String) -> LoomClusterBreaker { content(text).breaker() }
     #endif
 
     private func content(_ text: String) -> LoomClusterText {
@@ -141,7 +141,7 @@ final class TextLineGeometryTests: XCTestCase {
 
     func testAQuoteHeaderAddsItsSpaceAndLinesOfAQuoteShareABox() {
         let text = "one two three four"
-        func layout(header: String?) -> TextQuoteLayout {
+        func layout(header: String?) -> TextQuoteLayout<LoomShapedLine> {
             var quote = LoomQuote(id: "q", color: .token("accent"))
             quote.header = header
             let breaker = breaker(text)
@@ -152,9 +152,29 @@ final class TextLineGeometryTests: XCTestCase {
         XCTAssertGreaterThan(bare.lines.count, 1)
         XCTAssertEqual(bare.boxes.count, 1)
         XCTAssertTrue(bare.origins.allSatisfy { $0.x == 8 })
-        XCTAssertEqual(headed.height, bare.height + TextQuoteLayout.headerSpace)
+        XCTAssertEqual(headed.height, bare.height + TextQuoteMetrics.headerSpace)
         XCTAssertEqual(headed.lines.count, bare.lines.count)
         XCTAssertFalse(bare.truncated)
+    }
+
+    func testTheStripesOfAQuoteBarFollowItsColors() {
+        let bar = CGRect(x: 0, y: 10, width: 3, height: 37)
+        func tops(_ secondaryAlpha: CGFloat, hasTertiary: Bool) -> [[CGFloat]] {
+            let stripes = TextQuoteStripes(secondaryAlpha: secondaryAlpha, hasTertiary: hasTertiary)
+            XCTAssertEqual(stripes.isMonochrome, secondaryAlpha == 0.2)
+            return [stripes.tops(in: bar)] + (hasTertiary ? [stripes.tops(in: bar, isTertiary: true)] : [])
+        }
+        XCTAssertEqual(tops(1, hasTertiary: false), [[15, 33, 51]])
+        XCTAssertEqual(tops(0.2, hasTertiary: false), [[6, 24, 42]])
+        XCTAssertEqual(tops(1, hasTertiary: true), [[10, 28, 46], [16, 34, 52]])
+        XCTAssertEqual(tops(0.2, hasTertiary: true), [[8, 26, 44], [14, 32, 50]])
+        XCTAssertEqual(TextQuoteStripes(secondaryAlpha: 1, hasTertiary: false).tops(in: CGRect(x: 0, y: 0, width: 3, height: CGFloat.infinity)), [])
+    }
+
+    func testTheIconOfAQuoteSitsInItsCornerOrInItsHeader() {
+        let box = CGRect(x: 10, y: 20, width: 100, height: 60), size = CGSize(width: 12, height: 8)
+        XCTAssertEqual(TextQuoteMetrics.icon(size, in: box, hasHeader: false), CGRect(x: 94, y: 24, width: 12, height: 8))
+        XCTAssertEqual(TextQuoteMetrics.icon(size, in: box, hasHeader: true), CGRect(x: 95, y: 27, width: 12, height: 8))
     }
 
     func testPackedGlyphsStayInsideAndApart() {

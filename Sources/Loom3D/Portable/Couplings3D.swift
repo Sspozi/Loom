@@ -1,3 +1,4 @@
+import Foundation
 import LoomCore
 import Loom3DPhysics
 import LoomSIMD

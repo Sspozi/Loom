@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 public enum LoomRevealEdge: String, Equatable {
     case top
@@ -25,6 +26,10 @@ public final class LoomPendingReveal {
     public func takePlacementCompletion() -> (() -> Void)? {
         defer { placementCompletion = nil }
         return placementCompletion
+    }
+
+    func leave(for next: LoomPendingReveal?) {
+        if next !== self { takePlacementCompletion()?() }
     }
 
     enum Step: Equatable {
@@ -104,5 +109,53 @@ public enum LoomMinimalRevealMath {
         let addition = edge == .top ? -insetTop : 0
         let offset = clippedY + addition + insetTop
         return (min(max(0, offset), maxScrollOffset), offset >= 0)
+    }
+}
+
+struct LoomMinimalRevealAlignment {
+    let row: Element
+    let scroll: Element
+    let edge: LoomRevealEdge
+    let previous: Element?
+    let presentedOffset: CGFloat?
+
+    static func scroll(hiding row: Element) -> Element? {
+        guard !row.style.hidden, let scroll = LoomRevealFlashGeometry.scrollAncestor(row) else { return nil }
+        let frame = LoomFocusTraversal.absoluteFrame(row)
+        let viewport = LoomFocusTraversal.absoluteFrame(scroll)
+        let geometry = LoomRevealGeometry(viewport: viewport.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: 1)
+        return geometry.shows(rowY: frame.minY - viewport.minY, rowHeight: frame.height, offset: scroll.scrollOffset.y) ? nil : scroll
+    }
+
+    func animationStart() -> (offset: CGFloat, near: Bool)? {
+        LoomMinimalRevealMath.animationStart(
+            presentedOffset: presentedOffset,
+            target: scroll.scrollOffset.y,
+            viewportHeight: scroll.frame.height,
+            maxScrollOffset: scroll.maxScrollOffset
+        )
+    }
+
+    var target: (offset: CGFloat, canAnimate: Bool) {
+        let frame = LoomFocusTraversal.absoluteFrame(row)
+        let viewport = LoomFocusTraversal.absoluteFrame(scroll)
+        return LoomMinimalRevealMath.targetOffset(
+            rowMinY: frame.minY,
+            rowHeight: frame.height,
+            viewportMinY: viewport.minY,
+            viewportHeight: viewport.height,
+            scrollOffsetY: scroll.scrollOffset.y,
+            contentSizeHeight: scroll.contentSize.height,
+            insetTop: scroll.contentInsetTop,
+            insetBottom: scroll.contentInsetBottom,
+            maxScrollOffset: scroll.maxScrollOffset,
+            edge: edge,
+            previousHeight: previous?.frame.height ?? 0
+        )
+    }
+
+    var nextOffset: CGFloat? {
+        let offset = target.offset
+        return offset == scroll.scrollOffset.y ? nil : offset
     }
 }

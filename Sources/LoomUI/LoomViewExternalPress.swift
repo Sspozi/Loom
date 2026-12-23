@@ -1,11 +1,7 @@
 import LoomCore
 import LoomGeometry
 
-public enum LoomGlassPressMotion: Equatable {
-    case immediate
-    case liftOn
-    case liftOff
-
+extension LoomGlassPressMotion {
     var spring: LoomSpring? {
         switch self {
         case .immediate: return nil
@@ -37,41 +33,25 @@ final class LoomHostedSubviewPress {
 
 extension LoomView {
     func glassElement(id: String) -> Element? {
-        var first: Element?
-        var glass: Element?
-        func visit(_ e: Element) {
-            if glass != nil { return }
-            if e.style.id == id {
-                if first == nil { first = e }
-                if (e.renderObject as? LoomLayer)?.surface?.hostedGlass != nil || LoomGlassTouch.isInteractive(e) {
-                    glass = e
-                    return
-                }
-            }
-            e.children.forEach(visit)
+        LoomExternalGlassPress.element(id: id, in: runtime.root) {
+            ($0.renderObject as? LoomLayer)?.surface?.hostedGlass != nil
         }
-        visit(runtime.root)
-        return glass ?? first
     }
 
     @discardableResult
     public func pressScale(_ e: Element, on: Bool) -> Bool {
-        guard e.style.pressScale != 1, let l = e.appKitLayer else { return false }
-        if on && !Self.allowsPressScaling { return true }
-        if LoomView.pressScale(l, e.style.pressScale, on) { followPress(of: e, layer: l) }
-        return true
+        LoomExternalGlassPress.scale(e.style.pressScale, on: on, layer: e.appKitLayer, allowed: Self.allowsPressScaling) { layer in
+            if LoomView.pressScale(layer, e.style.pressScale, on) { followPress(of: e, layer: layer) }
+        }
     }
 
     public func hostedGlassFrame(id: String) -> CGRect? {
         guard let root = layer, let e = element(id: id), let l = e.renderObject as? LoomLayer else { return nil }
         let slot = l.surface?.hostedGlass
-        guard let target = (slot?.group == nil ? nil : slot?.placedLayers.first) ?? e.appKitLayer, let parent = target.superlayer else { return nil }
-        let frame: CGRect
-        if target.animationKeys()?.isEmpty == false, let presentation = target.presentation() {
-            frame = presentation.frame
-        } else {
-            frame = target.frame
-        }
+        let target = LoomExternalGlassPress.target(grouped: slot?.group != nil, placed: slot?.placedLayers.first, own: l)
+        guard let parent = target.superlayer else { return nil }
+        let frame = LoomExternalGlassPress.frame(animated: target.animationKeys()?.isEmpty == false,
+                                                 presentation: target.presentation()?.frame, model: target.frame)
         return parent.convert(frame, to: root)
     }
 
