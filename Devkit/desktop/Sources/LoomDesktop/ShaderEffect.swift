@@ -4,13 +4,18 @@ import LoomCore
 import LoomGeometry
 
 enum ShaderEffect: String {
-    case grayscale, tint, shimmer, noise, wave, ripple, pixellate, mosaic, glow
+    case grayscale, tint, shimmer, noise, wave, ripple, pixellate, mosaic, glow, identity
 
     init?(_ e: Element) {
         let shader = e.style.shader, fields = shader.fields
-        guard Self.covers(e), fields?["fill"]?.isTruthy != true, fields?["instances"] ?? .null == .null, fields?["passes"] ?? .null == .null,
-              let name = shader.asString ?? fields?["value"]?.asString else { return nil }
+        guard Self.covers(e), fields?["fill"]?.isTruthy != true, fields?["instances"] ?? .null == .null, let passes = Self.passes(of: shader),
+              let name = shader.asString ?? fields?["value"]?.asString, name != "identity" || !passes.isEmpty else { return nil }
         self.init(rawValue: name)
+    }
+
+    fileprivate static func passes(of shader: Value) -> [LoomShaderPass]? {
+        let value = shader.fields?["passes"] ?? .null
+        return value == .null ? [] : LoomShaderPass.list(value, trusted: false) { _ in [] }
     }
 
     static func covers(_ e: Element) -> Bool {
@@ -35,13 +40,14 @@ enum ShaderEffect: String {
         case .pixellate: return 6
         case .mosaic: return 7
         case .glow: return 8
+        case .identity: return 10
         }
     }
 
     fileprivate var moves: Bool {
         switch self {
         case .shimmer, .noise, .wave, .ripple, .mosaic: return true
-        case .grayscale, .tint, .pixellate, .glow: return false
+        case .grayscale, .tint, .pixellate, .glow, .identity: return false
         }
     }
 
@@ -51,7 +57,7 @@ enum ShaderEffect: String {
             return value > 0 ? value : fallback
         }
         switch self {
-        case .grayscale, .tint, .shimmer, .noise: return 0
+        case .grayscale, .tint, .shimmer, .noise, .identity: return 0
         case .wave: return number(0, 4)
         case .ripple: return number(1, 12)
         case .pixellate: return number(0, 6)
@@ -75,6 +81,7 @@ struct EffectShade {
     private let starts: [Float]
     private let columns: Int
     private let end: Double
+    private let passes: [LoomShaderPass]
 
     static func layers(of e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ visible: Area, in painter: Painter) -> [EffectShade] {
         guard look.isShaded, c.t.isStraight, bounds.width > 0, bounds.height > 0 else { return [] }
@@ -101,6 +108,7 @@ struct EffectShade {
         starts = []
         columns = 0
         end = .infinity
+        passes = []
     }
 
     private init?(_ effect: ShaderEffect, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area, in painter: Painter) {
@@ -111,9 +119,11 @@ struct EffectShade {
         size = bounds.size
         animated = moves && !painter.reducesMotion
         arguments = ShaderArguments(fields?["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
-        if effect == .grayscale, arguments.values[0].x <= 0 { return nil }
+        passes = ShaderEffect.passes(of: e.style.shader) ?? []
+        if effect == .grayscale, passes.isEmpty, arguments.values[0].x <= 0 { return nil }
         area = c.t.area(bounds)
-        reach = effect.reach(arguments, size) * max(c.t.a, c.t.d)
+        let spread = passes.contains { $0.within != nil } ? Double(max(size.width, size.height)) : passes.reduce(0) { $0 + 3 * Double(max($1.radius, $1.radiusY)) }
+        reach = (effect.reach(arguments, size) + spread) * max(c.t.a, c.t.d)
         self.visible = Self.area(area, visible, reach)
         var starts = [Float](), columns = 0
         if effect == .mosaic, painter.trusted, let input = fields?["textures"]?.asList?.first?.fields,
@@ -136,6 +146,10 @@ struct EffectShade {
     func finish(_ e: Element, in painter: Painter) -> Bool {
         let seconds = moves ? painter.effectSeconds(e, running: animated) : 0
         for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
+        for pass in passes {
+            let band = pass.within ?? .zero
+            loom_effect_pass(pass.radius, pass.radiusY, (pass.extendsEdges ? 1 : 0) | (pass.linearLight ? 2 : 0) | (pass.within == nil ? 0 : 4), band.x, band.y, band.z, band.w)
+        }
         _ = loom_effect_finish(
             code, Float(min(seconds, end).truncatingRemainder(dividingBy: 3600)),
             Float(area.left), Float(area.top), Float(area.width), Float(area.height), Float(size.width), Float(size.height),

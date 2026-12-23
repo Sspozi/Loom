@@ -230,6 +230,7 @@ static inline bool loom_bend_finish(float height, float fade, float above, const
     return loom_bend_end(height, fade, above, (LoomBendValues){geometry, count}, (LoomBendValues){alphas, stops});
 }
 void loom_effect_begin(float x, float y, float w, float h, float reach);
+void loom_effect_pass(float across, float down, uint32_t flags, float x, float y, float w, float h);
 bool loom_effect_end(uint32_t kind, float time, float x, float y, float w, float h, float across, float down, LoomBendValues starts, uint32_t columns);
 static inline bool loom_effect_finish(uint32_t kind, float time, float x, float y, float w, float h, float across, float down, const float *_Nonnull starts, size_t count, uint32_t columns) {
     return loom_effect_end(kind, time, x, y, w, h, across, down, (LoomBendValues){starts, count}, columns);

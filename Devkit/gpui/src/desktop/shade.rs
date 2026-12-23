@@ -1,4 +1,5 @@
 use super::{
+    passes,
     shader::{Arguments, Color, mix, number, positive, premultiplied},
     silhouette,
 };
@@ -22,12 +23,13 @@ pub enum Kind {
     Mosaic,
     Glow,
     Silhouette,
+    Identity,
 }
 
 impl Kind {
     pub fn new(index: u32) -> Option<Self> {
         use Kind::*;
-        [Grayscale, Tint, Shimmer, Noise, Wave, Ripple, Pixellate, Mosaic, Glow, Silhouette].get(index as usize).copied()
+        [Grayscale, Tint, Shimmer, Noise, Wave, Ripple, Pixellate, Mosaic, Glow, Silhouette, Identity].get(index as usize).copied()
     }
 }
 
@@ -38,6 +40,7 @@ pub struct Shade<'a> {
     pub arguments: Arguments,
     pub starts: &'a [f32],
     pub columns: usize,
+    pub passes: &'a [f32],
 }
 
 pub struct Content<'a> {
@@ -118,8 +121,8 @@ impl Shade<'_> {
     }
 
     pub fn sign(&self, key: &mut Vec<u32>) {
-        key.extend([self.kind as u32, self.time.to_bits(), self.columns as u32, self.starts.len() as u32]);
-        key.extend(self.size.iter().chain(self.arguments.as_flattened()).chain(self.starts).map(|v| v.to_bits()));
+        key.extend([self.kind as u32, self.time.to_bits(), self.columns as u32, self.starts.len() as u32, self.passes.len() as u32]);
+        key.extend(self.size.iter().chain(self.arguments.as_flattened()).chain(self.starts).chain(self.passes).map(|v| v.to_bits()));
     }
 
     pub fn moves(&self) -> bool {
@@ -127,9 +130,10 @@ impl Shade<'_> {
     }
 
     pub fn finest(&self) -> f32 {
+        let blurred = passes::finest(&passes::read(self.passes), self.kind != Kind::Identity);
         match self.kind {
             Kind::Silhouette => silhouette::finest(&self.arguments),
-            _ => f32::INFINITY,
+            _ => blurred,
         }
     }
 
@@ -138,7 +142,7 @@ impl Shade<'_> {
         if !usable || !content.density.iter().chain(&self.size).all(|v| v.is_finite() && *v > 0.) || !content.origin.iter().all(|v| v.is_finite()) {
             return None;
         }
-        Some(match self.kind {
+        let shaded = match self.kind {
             Kind::Grayscale => {
                 let amount = self.arguments[0][0].clamp(0., 1.);
                 content.each(|_, [r, g, b, a]| {
@@ -171,7 +175,13 @@ impl Shade<'_> {
             Kind::Mosaic => self.mosaic(content),
             Kind::Glow => self.glow(content),
             Kind::Silhouette => silhouette::draw(content, &self.arguments),
-        })
+            Kind::Identity => content.pixels.as_flattened().to_vec(),
+        };
+        let passes = passes::read(self.passes);
+        if passes.is_empty() {
+            return Some(shaded);
+        }
+        Some(passes::draw(shaded.as_chunks().0, content.columns, content.origin, content.density, self.size, &passes))
     }
 
     fn shimmer(&self, content: &Content<'_>) -> Vec<u8> {
@@ -290,7 +300,7 @@ mod tests {
     fn draw(kind: Kind, time: f32, given: &[[f32; 4]], starts: &[f32], side: usize, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Vec<[u8; 4]> {
         let pixels: Vec<_> = (0..side * side).map(|i| pixel(i % side, i / side)).collect();
         let content = Content { pixels: &pixels, columns: side, rows: side, origin: [0.; 2], density: [1.; 2] };
-        let shade = Shade { kind, time, size: [side as f32; 2], arguments: arguments(given), starts, columns: starts.len() };
+        let shade = Shade { kind, time, size: [side as f32; 2], arguments: arguments(given), starts, columns: starts.len(), passes: &[] };
         shade.draw(&content).unwrap().as_chunks::<4>().0.to_vec()
     }
 
@@ -378,13 +388,13 @@ mod tests {
                 assert!(shown.iter().all(|[r, g, b, a]| r.max(g).max(b) <= a), "{index} {value}");
             }
         }
-        assert!(Kind::new(10).is_none());
+        assert!(Kind::new(11).is_none());
     }
 
     #[test]
     fn unusable_content_is_refused() {
         let pixels = [RED; 4];
-        let shade = Shade { kind: Kind::Tint, time: 0., size: [2.; 2], arguments: arguments(&[]), starts: &[], columns: 0 };
+        let shade = Shade { kind: Kind::Tint, time: 0., size: [2.; 2], arguments: arguments(&[]), starts: &[], columns: 0, passes: &[] };
         let content = |columns, density: f32, origin: f32| Content { pixels: &pixels, columns, rows: 2, origin: [origin; 2], density: [density; 2] };
         assert!(shade.draw(&content(2, 1., 0.)).is_some());
         for (columns, density, origin) in [(0, 1., 0.), (3, 1., 0.), (2, 0., 0.), (2, f32::NAN, 0.), (2, 1., f32::INFINITY)] {

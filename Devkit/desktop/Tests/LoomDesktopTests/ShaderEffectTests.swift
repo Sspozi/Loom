@@ -68,8 +68,22 @@ final class ShaderEffectTests: XCTestCase {
             XCTAssertFalse(seen.contains(shown), effect)
             seen.append(shown)
         }
-        for effect in ["shader(\"identity\")", "colorEffect(\"grayscale\", 0)", "layerEffect(\"identity\", passes: [[\"blur\": 4]])"] {
+        for effect in ["shader(\"identity\")", "colorEffect(\"grayscale\", 0)", "layerEffect(\"identity\", passes: [])"] {
             XCTAssertEqual(plain, try shot("\(view).\(effect)"), effect)
+        }
+    }
+
+    func testBlurPassesRunAfterTheEffect() throws {
+        let view = "HStack { \(square) }.frame(width: 100, height: 60)", blue = view.replacingOccurrences(of: "#FF0000", with: "#0000FF")
+        func blurred(_ view: String, _ pass: String, _ effect: String = "\"identity\"") -> String { "\(view).layerEffect(\(effect), passes: [[\(pass)]])" }
+        XCTAssertEqual(try shot(blurred(view, "\"blur\": 4", "\"tint\", \"#0000FF\"")), try shot(blurred(blue, "\"blur\": 4")))
+        XCTAssertEqual(try shot(blurred(square, "\"blur\": [6, 3], \"edge\": \"extend\"")), try shot(square))
+        XCTAssertEqual(try shot(blurred(square, "\"blur\": 6, \"within\": [0, 10, 60, 5]")), try shot(square))
+        var seen = [try shot(view)]
+        for pass in ["\"blur\": 4", "\"blur\": [4, 0]", "\"blur\": [0, 4]", "\"blur\": 4, \"within\": [0, 0, 60, 60]"] {
+            let shown = try shot(blurred(view, pass))
+            XCTAssertFalse(seen.contains(shown), pass)
+            seen.append(shown)
         }
     }
 

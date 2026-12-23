@@ -1,24 +1,21 @@
-import Foundation
-import LoomCore
+public struct LoomShaderPass: Hashable {
+    public var name: String?
+    public var radius: Float
+    public var radiusY: Float
+    public var args: [Float]
+    public var scale: Float
+    public var scaleY: Float
+    public var extendsEdges: Bool
+    public var within: SIMD4<Float>?
+    public var linearLight = false
+    public var pointerSlot: Int?
 
-struct LoomShaderPass: Hashable {
-    var name: String?
-    var radius: Float
-    var radiusY: Float
-    var args: [Float]
-    var scale: Float
-    var scaleY: Float
-    var extendsEdges: Bool
-    var within: SIMD4<Float>?
-    var linearLight = false
-    var pointerSlot: Int?
+    public static let maxCount = 8
+    public static let maxRadius: Float = 100
+    public static let minScale: Float = 0.125
+    public static let fields: Set<String> = ["blur", "shader", "args", "scale", "edge", "within", "linear", "pointer"]
 
-    static let maxCount = 8
-    static let maxRadius: Float = 100
-    static let minScale: Float = 0.125
-    static let fields: Set<String> = ["blur", "shader", "args", "scale", "edge", "within", "linear", "pointer"]
-
-    static func list(_ value: Value, trusted: Bool, pack: ([Value]) -> [Float]) -> [LoomShaderPass]? {
+    public static func list(_ value: Value, trusted: Bool, pack: ([Value]) -> [Float]) -> [LoomShaderPass]? {
         guard case let .list(items) = value, items.count <= maxCount else { return nil }
         var out: [LoomShaderPass] = []
         out.reserveCapacity(items.count)
@@ -29,7 +26,7 @@ struct LoomShaderPass: Hashable {
         return out
     }
 
-    init(name: String?, radius: Float, radiusY: Float? = nil, args: [Float], scale: Float, scaleY: Float? = nil, extendsEdges: Bool = false, within: SIMD4<Float>? = nil, linearLight: Bool = false) {
+    public init(name: String?, radius: Float, radiusY: Float? = nil, args: [Float], scale: Float, scaleY: Float? = nil, extendsEdges: Bool = false, within: SIMD4<Float>? = nil, linearLight: Bool = false) {
         self.name = name
         self.radius = radius
         self.radiusY = radiusY ?? radius
@@ -41,7 +38,7 @@ struct LoomShaderPass: Hashable {
         self.linearLight = linearLight
     }
 
-    static func rect(_ value: Value?) -> SIMD4<Float>?? {
+    public static func rect(_ value: Value?) -> SIMD4<Float>?? {
         guard let value else { return .some(nil) }
         guard case let .list(items) = value, items.count == 4 else { return nil }
         let numbers = items.compactMap(\.asDouble)
@@ -49,7 +46,7 @@ struct LoomShaderPass: Hashable {
         return .some(SIMD4(Float(numbers[0]), Float(numbers[1]), Float(numbers[2]), Float(numbers[3])))
     }
 
-    static func axes(_ value: Value?, fallback: Double) -> (Double, Double)? {
+    public static func axes(_ value: Value?, fallback: Double) -> (Double, Double)? {
         guard let value else { return (fallback, fallback) }
         if case let .list(items) = value {
             guard items.count == 2, let x = items[0].asDouble, let y = items[1].asDouble, x.isFinite, y.isFinite else { return nil }
@@ -59,7 +56,7 @@ struct LoomShaderPass: Hashable {
         return (d, d)
     }
 
-    init?(_ value: Value, trusted: Bool, pack: ([Value]) -> [Float]) {
+    public init?(_ value: Value, trusted: Bool, pack: ([Value]) -> [Float]) {
         guard case let .record(fields) = value else { return nil }
         for key in fields.keys where !LoomShaderPass.fields.contains(key) { return nil }
         guard let requestedScale = LoomShaderPass.axes(fields["scale"], fallback: 1) else { return nil }
@@ -104,7 +101,7 @@ struct LoomShaderPass: Hashable {
         }
     }
 
-    static func inject(_ value: SIMD4<Float>, into passes: inout [LoomShaderPass]) -> Bool {
+    public static func inject(_ value: SIMD4<Float>, into passes: inout [LoomShaderPass]) -> Bool {
         var changed = false
         for i in passes.indices {
             guard let slot = passes[i].pointerSlot, passes[i].args.count >= slot * 4 + 4 else { continue }
@@ -118,12 +115,12 @@ struct LoomShaderPass: Hashable {
         return changed
     }
 
-    func sameShape(_ other: LoomShaderPass) -> Bool {
+    public func sameShape(_ other: LoomShaderPass) -> Bool {
         name == other.name && scale == other.scale && scaleY == other.scaleY && extendsEdges == other.extendsEdges && linearLight == other.linearLight
             && (within == nil) == (other.within == nil) && args.count == other.args.count
     }
 
-    static func mix(_ a: [LoomShaderPass], _ b: [LoomShaderPass], _ t: Float) -> [LoomShaderPass] {
+    public static func mix(_ a: [LoomShaderPass], _ b: [LoomShaderPass], _ t: Float) -> [LoomShaderPass] {
         guard a.count == b.count else { return b }
         var out = b
         for i in out.indices where a[i].sameShape(b[i]) {
@@ -133,9 +130,5 @@ struct LoomShaderPass: Hashable {
             for j in out[i].args.indices { out[i].args[j] = a[i].args[j] + (b[i].args[j] - a[i].args[j]) * t }
         }
         return out
-    }
-
-    static func blurTaps(sigma: Float) -> [Float] {
-        LoomBlurKernel.taps(sigma: sigma)
     }
 }
