@@ -191,7 +191,7 @@ impl Group {
                         }
                     }
                 }
-                Shape::Shadow(..) | Shape::Image(_) | Shape::Glass(_) => return None,
+                Shape::Shadow(..) | Shape::Image(_) | Shape::Glass(_) | Shape::Blend(..) => return None,
             }
             if group.parts.len() > MAX_PARTS {
                 return None;
@@ -414,7 +414,7 @@ pub fn loom_blur_end(sigma: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        STAGE, begin, loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad,
+        STAGE, begin, loom_blend, loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad,
         loom_shadow, reset,
     };
     use super::*;
@@ -509,6 +509,11 @@ mod tests {
         loom_shadow(10., 10., 40., 40., 0., 0., 0., 0., 0., 2., 4., 0., false, 0x000000ff);
         assert!(!loom_blur_end(4.));
         assert_eq!((count(), images().len()), (2, 0));
+        loom_blur_begin();
+        loom_blend(1, false);
+        square(10., 10.);
+        assert!(!loom_blur_end(4.));
+        assert_eq!((count(), images().len()), (3, 0));
         for sigma in [0., -1., f32::NAN, f32::INFINITY] {
             loom_blur_begin();
             square(10., 10.);
@@ -517,7 +522,7 @@ mod tests {
         loom_blur_begin();
         assert!(!loom_blur_end(4.));
         assert!(!loom_blur_end(4.));
-        assert_eq!((count(), held()), (6, 0));
+        assert_eq!((count(), held()), (7, 0));
         reset();
     }
 

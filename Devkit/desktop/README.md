@@ -34,7 +34,7 @@ The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a vi
 
 ## Blur
 
-`.blur(radius)` softens text, icons, shapes, paths and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains a shadow, an emoji, glass, or a picture that is not the blurred view itself is drawn sharp, and a changed radius is not animated.
+`.blur(radius)` softens text, icons, shapes, paths and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains a shadow, an emoji, glass, a `.blend(...)`, or a picture that is not the blurred view itself is drawn sharp, and a changed radius is not animated.
 
 ## Telegram screens
 
