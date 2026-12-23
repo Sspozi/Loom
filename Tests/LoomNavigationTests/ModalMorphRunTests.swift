@@ -24,6 +24,12 @@ final class ModalMorphRunTests: XCTestCase {
         XCTAssertFalse(starts(modal: CGRect(x: 0, y: 0, width: 20, height: 0)))
     }
 
+    func testOnlyContentWithAVisiblePointMovesIntoTheMorph() {
+        XCTAssertTrue(ModalMorphRun.movesContent(of: CGSize(width: 1, height: 1)))
+        XCTAssertFalse(ModalMorphRun.movesContent(of: CGSize(width: 0.5, height: 40)))
+        XCTAssertFalse(ModalMorphRun.movesContent(of: CGSize(width: 40, height: 0)))
+    }
+
     func testAnOpeningMorphFinishesOnceAndShowsTheModal() {
         var run = ModalMorphRun(opening: true, landsLive: false)
         let generation = run.play(motion())

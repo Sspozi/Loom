@@ -426,6 +426,20 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.role), [.text, .text, .text, .text])
     }
 
+    func testControlsWithTheSameNameAreReadWithTheTextBeforeThem() throws {
+        let screen = try open("""
+        VStack {
+            Text("SOUND")
+            Text("Edit").onTap { emit("sound") }
+            Text("Photos")
+            Text("Edit").onTap { emit("photos") }
+            Text("Finish")
+            Text("Done").onTap { emit("done") }
+        }
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["SOUND", "Sound, Edit", "Photos", "Photos, Edit", "Finish", "Done"])
+    }
+
     func testSensitiveTextStaysOutOfTheRowAroundIt() throws {
         let screen = try open("""
         VStack {

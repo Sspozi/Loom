@@ -1629,8 +1629,7 @@ final class LoomShaderTicker: NSObject {
     private func eligible(_ s: LoomShaderState) -> Bool {
         guard s.owner != nil, !systemPaused else { return false }
         if LoomShaders.ignoresVisibility { return true }
-        guard let w = s.window, w.isVisible, w.occlusionState.contains(.visible) else { return false }
-        return true
+        return LoomLayerWindow.isShown(s.owner)
     }
 
     func wake() {

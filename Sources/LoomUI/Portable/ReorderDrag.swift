@@ -127,7 +127,25 @@ enum ReorderMove: CaseIterable {
         }
     }
 
+    struct Action {
+        let name: String
+        let offset: Int
+    }
+
+    static func actions(from index: Int, in range: ClosedRange<Int>, horizontal: Bool, localize: (String) -> String?) -> [Action] {
+        available(from: index, in: range).map { move in
+            let title = move.title(horizontal: horizontal)
+            let name = localize(title.key) ?? title.key
+            return Action(name: name == title.key ? title.fallback : name, offset: move.offset)
+        }
+    }
+
     static func available(from index: Int, in range: ClosedRange<Int>) -> [ReorderMove] {
-        allCases.filter { range.contains(index + $0.offset) }
+        allCases.filter { destination(from: index, by: $0.offset, in: range) != nil }
+    }
+
+    static func destination(from index: Int, by offset: Int, in range: ClosedRange<Int>) -> Int? {
+        let target = index + offset
+        return range.contains(target) ? target : nil
     }
 }

@@ -1,6 +1,7 @@
 import Foundation
 @testable import LoomUI
 import XCTest
+import LoomGeometry
 
 final class InterfaceScaleModelTests: XCTestCase {
     func testPercentIsClampedAndBadBackingFallsBackToOne() {

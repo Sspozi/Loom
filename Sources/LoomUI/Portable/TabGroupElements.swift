@@ -51,13 +51,4 @@ extension Element {
     var hasSegmentsDescendant: Bool {
         children.contains { $0.kind == .segments || $0.hasSegmentsDescendant }
     }
-
-    func isDescendant(of ancestor: Element) -> Bool {
-        var p = parent
-        while let x = p {
-            if x === ancestor { return true }
-            p = x.parent
-        }
-        return false
-    }
 }

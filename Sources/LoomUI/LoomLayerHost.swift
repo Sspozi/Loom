@@ -143,7 +143,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public weak var mediaVisibilityView: LoomHost? {
         didSet {
             guard mediaVisibilityView !== oldValue else { return }
-            renderer.mediaVisibilityView = mediaVisibilityView?.appKitView
+            renderer.mediaVisibilityView = mediaVisibilityView
             renderer.rehostMedia(under: content)
         }
     }

@@ -1,5 +1,5 @@
 import Foundation
-@testable import LoomUI
+import LoomCore
 import XCTest
 
 final class SpoilerDustPlanTests: XCTestCase {

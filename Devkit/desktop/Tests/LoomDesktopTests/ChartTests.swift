@@ -75,10 +75,14 @@ final class ChartTests: XCTestCase {
 
     private func preview(_ fraction: Double) -> CGPoint { CGPoint(x: 16 + 368 * fraction, y: 274) }
 
-    private func chip(_ index: Int) throws -> CGPoint {
+    private func chipFrame(_ index: Int) throws -> CGRect {
         let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
-        let frame = type.chips(["Joined", "Left"], width: size.width).frames[index]
-        return CGPoint(x: frame.midX, y: 298 + frame.midY)
+        return type.chips(["Joined", "Left"], width: size.width).frames[index].offsetBy(dx: 0, dy: 298)
+    }
+
+    private func chip(_ index: Int) throws -> CGPoint {
+        let frame = try chipFrame(index)
+        return CGPoint(x: frame.midX, y: frame.midY)
     }
 
     func testRightHandleResizesTheRangeAndKeepsMinRange() throws {
@@ -146,6 +150,23 @@ final class ChartTests: XCTestCase {
         XCTAssertEqual(events.count, 2)
     }
 
+    func testAChipIsHeldWhileThePointerStaysOnIt() throws {
+        let frame = try chipFrame(1), start = CGPoint(x: frame.minX + 1, y: frame.midY)
+        let inside = CGPoint(x: frame.midX, y: frame.midY), outside = CGPoint(x: frame.minX - 1.5, y: frame.midY)
+        for (move, held, released) in [(inside, ["y1"], ["y1"]), (outside, nil, ["y0"])] as [(CGPoint, [String]?, [String])] {
+            events = []
+            let screen = try open()
+            screen.down(start, button: 0, clicks: 1, modifiers: 0)
+            screen.move(move, held: true)
+            screen.move(start, held: true)
+            screen.frame(size, scale: 1, time: 5)
+            XCTAssertEqual(visible, held)
+            screen.up(start, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(visible, released)
+            XCTAssertEqual(events.count, 1)
+        }
+    }
+
     func testClickingAZoomableChartFiresOnZoomWithXAndIndex() throws {
         let screen = try open(chart: ["zoomable: true"])
         tap(screen, CGPoint(x: 200, y: 100))
@@ -196,6 +217,7 @@ final class ChartTests: XCTestCase {
     func testDraggingAcrossTheChartDoesNotZoom() throws {
         let screen = try open(chart: ["zoomable: true"])
         drag(screen, from: CGPoint(x: 100, y: 100), through: [CGPoint(x: 200, y: 100), CGPoint(x: 300, y: 100)])
+        drag(screen, from: CGPoint(x: 200, y: 100), through: [CGPoint(x: 300, y: 100), CGPoint(x: 200, y: 100)])
         XCTAssertEqual(events, [])
     }
 

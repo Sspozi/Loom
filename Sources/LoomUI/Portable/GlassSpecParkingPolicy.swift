@@ -15,8 +15,7 @@ struct LoomGlassSpecPolicy {
     init(_ value: Value, cornerRadius: CGFloat, backgroundLightness: @autoclosure () -> CGFloat) {
         let fields: LoomRecord?
         if case let .record(r) = value { fields = r } else { fields = nil }
-        let explicitRadius = fields?["radius"]?.asDouble ?? fields?["cornerRadius"]?.asDouble
-        radius = explicitRadius.map { CGFloat($0) } ?? (cornerRadius > 0 ? cornerRadius : 16)
+        radius = Self.radius(fields, cornerRadius: cornerRadius)
         let alpha = fields?["tintAlpha"]?.asDouble.map { CGFloat($0) }
         tint = fields?["tint"].flatMap { $0 == .null ? nil : $0 }
         customTint = tint != nil && fields?["customTint"]?.isTruthy == true
@@ -35,6 +34,11 @@ struct LoomGlassSpecPolicy {
         shadow = enabled("shadow")
         border = enabled("border")
         forceBlur = fields?["forceBlur"]?.isTruthy == true
+    }
+
+    static func radius(_ fields: LoomRecord?, cornerRadius: CGFloat) -> CGFloat {
+        let explicit = fields?["radius"]?.asDouble ?? fields?["cornerRadius"]?.asDouble
+        return explicit.map { CGFloat($0) } ?? (cornerRadius > 0 ? cornerRadius : 16)
     }
 
     enum Tint: Equatable {

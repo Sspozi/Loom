@@ -91,12 +91,17 @@ final class ReorderTests: XCTestCase {
         XCTAssertFalse(reorder.isMoving(at: time + 1))
     }
 
-    func testAMoveInsideTheRowStaysATap() throws {
+    func testAMoveInsideTheRowDoesNotLiftIt() throws {
         let screen = try open(Self.list)
         press(screen, 100, 5)
         drag(screen, 150, 35)
         XCTAssertEqual(screen.reorder?.isLifted, false)
         release(screen, 150, 35)
+        settle(screen)
+        XCTAssertEqual(events, [])
+        press(screen, 100, 5)
+        drag(screen, 102, 5)
+        release(screen, 102, 5)
         settle(screen)
         XCTAssertEqual(events, ["tap a"])
     }

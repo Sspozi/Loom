@@ -1,6 +1,5 @@
 import XCTest
 import LoomGeometry
-@testable import LoomUI
 
 final class MagnifyViewPlanTests: XCTestCase {
     func testGeometryAndZoomMath() {

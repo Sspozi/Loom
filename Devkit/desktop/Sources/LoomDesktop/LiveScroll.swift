@@ -8,7 +8,7 @@ extension Screen: DocumentEventHost {
     func updateNow() { loom_host_redraw() }
 
     func scrollLive(_ step: ScrollStep, on e: Element, precise: Bool) {
-        guard step.axis == .vertical, runtime.hasHandler(Self.liveScrollHandler) else { return apply(step, to: e) }
+        guard step.axis == .vertical, e.kind == .scroll, runtime.hasHandler(Self.liveScrollHandler) else { return apply(step, to: e) }
         if documentLiveScroll !== e {
             endLiveScroll()
             reportLiveScroll(e, started: true)

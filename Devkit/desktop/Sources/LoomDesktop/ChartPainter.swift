@@ -110,10 +110,8 @@ extension Painter {
     }
 
     private func pie(_ plot: ChartPlot, _ state: ChartState, _ c: Canvas) {
-        let pops = state.motion.piePop, layout = ChartPieLayout(size: plot.area.size), reach = Double(layout.sliceRadius)
-        for (i, slice) in plot.slices.enumerated() {
-            let sector = layout.sector(slice, sliceCount: plot.slices.count, pop: i < pops.count ? pops[i] : 0)
-            let x = Double(sector.center.x), y = Double(sector.center.y)
+        for slice in ChartPiePlot.pieces(plot.slices, size: plot.area.size, pops: state.motion.piePop) {
+            let x = Double(slice.center.x), y = Double(slice.center.y), reach = Double(slice.radius)
             let count = max(1, Int(((slice.endAngle - slice.startAngle) / (.pi / 4)).rounded(.up))), turn = (slice.endAngle - slice.startAngle) / Double(count), k = 4 / 3 * tan(turn / 4) * reach
             loom_path_begin()
             c.move(x, y)
@@ -124,9 +122,9 @@ extension Painter {
             }
             loom_path_close()
             loom_path_fill(ink(state.data.series[slice.seriesIndex], slice.seriesIndex).faded(c.alpha).packed, false)
-            guard let place = sector.label else { continue }
-            let text = label(slice.percentText, Double(place.fontSize), "bold", Ink(1, 1, 1))
-            put(text, c, x: place.center.x - text.size.width / 2, y: place.center.y - text.size.height / 2)
+            guard let place = slice.label else { continue }
+            let text = label(place.text, Double(place.fontSize), "bold", Ink(1, 1, 1)), origin = place.origin(size: text.size)
+            put(text, c, x: origin.x, y: origin.y)
         }
     }
 

@@ -829,6 +829,22 @@ final class GameCoreTests: XCTestCase {
         XCTAssertNotNil(physics.game.tilemaps[0].chunks[19]?.layer.contents)
     }
 
+    func testChunkLayersKeepPixelArtSharpAndDoNotAnimate() throws {
+        let (_, physics) = try view("""
+        import p2d
+        \(GameCoreTests.art)
+        tilemap board(tileset: "tiles", tile: 8, legend: ["#": 0], data: "#")
+        Physics(paused: true, bounds: false) { Tilemap("board") }.frame(width: 100, height: 100)
+        """, size: CGSize(width: 100, height: 100))
+        let layer = try XCTUnwrap(physics.game.tilemaps[0].chunks[0]?.layer)
+        XCTAssertEqual(layer.magnificationFilter, .nearest)
+        XCTAssertEqual(layer.minificationFilter, .nearest)
+        XCTAssertEqual(layer.contentsGravity, .resize)
+        for key in ["contents", "position", "bounds", "onOrderIn", "onOrderOut"] {
+            XCTAssertTrue(layer.actions?[key] is NSNull, key)
+        }
+    }
+
     func testCompilerRejectsAssetValuesOutsideTheRuntimeLimits() throws {
         let art = "pixels t(palette: [\"a\": \"#ff0000\"], size: [2, 4], data: \"aa\\naa\\naa\\naa\")\n"
         func sheet(_ arguments: String) -> String {

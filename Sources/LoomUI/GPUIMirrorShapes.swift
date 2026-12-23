@@ -1,5 +1,5 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
-import AppKit
+import Foundation
 import LoomCoreAnimation
 
 struct GPUIMirrorNode {
@@ -11,8 +11,8 @@ struct GPUIMirrorNode {
     var bounds: CGRect { state.geometry.bounds }
     var rect: CGRect { space.rect(bounds) }
     var radii: GPUIRadii {
-        if kind == .material, #available(macOS 26.0, *), let glass = layer.delegate as? NSGlassEffectView {
-            return space.radii(glass.cornerRadius, corners: .init(rawValue: 15), size: bounds.size)
+        if kind == .material, case let .glass(_, cornerRadius)? = LoomNativeMaterial(layer) {
+            return space.radii(cornerRadius, corners: .init(rawValue: 15), size: bounds.size)
         }
         return space.radii(state.cornerRadius, corners: state.maskedCorners, size: bounds.size,
                            continuousExpansion: state.isContinuous ? CALayer.loomContinuousCornerExpansion : nil)
@@ -45,13 +45,8 @@ private func material(_ layer: CALayer) -> (base: CGColor, tint: CGColor?, flat:
         if backdrop.isSettled(theme: theme?.colors["background"], opaque: ancestor.backgroundColor.flatMap { $0.alpha == 1 ? $0 : nil }) { break }
         node = ancestor.superlayer
     }
-    var base = backdrop.color
-    if #available(macOS 11, *), base == nil, let effect = layer.delegate as? NSVisualEffectView {
-        effect.effectiveAppearance.performAsCurrentDrawingAppearance {
-            base = NSColor.windowBackgroundColor.cgColor
-        }
-    }
-    return tinted(layer, over: base ?? NSColor.windowBackgroundColor.cgColor)
+    let base = backdrop.color ?? LoomNativeMaterial(layer)?.windowBackground
+    return tinted(layer, over: base ?? LoomNativeMaterial.windowBackground)
 }
 
 private func tinted(_ layer: CALayer, over base: CGColor) -> (base: CGColor, tint: CGColor?, flat: CGColor) {
@@ -73,11 +68,6 @@ private func tinted(_ layer: CALayer, over base: CGColor) -> (base: CGColor, tin
     return (base, tint, CGColor(colorSpace: LoomRasterSpace.sRGB, components: mixed) ?? base)
 }
 
-private func isDark(_ appearance: NSAppearance) -> Bool {
-    guard #available(macOS 10.14, *) else { return false }
-    return appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-}
-
 private extension GPUIGlassLook {
     init(_ look: GPUIMaterialLook) {
         switch look {
@@ -90,24 +80,16 @@ private extension GPUIGlassLook {
 }
 
 private func look(_ layer: CALayer, base: CGColor) -> (GPUIGlassLook, isLinear: Bool)? {
-    if let filters = layer.backgroundFilters, !filters.isEmpty {
+    if let filters = LoomBackdropFilters(layer) {
         var look = GPUIGlassLook()
-        for case let filter as CIFilter in filters {
-            func value(_ key: String) -> Float { (filter.value(forKey: key) as? NSNumber)?.floatValue ?? 0 }
-            if filter.name == "CIGaussianBlur" { look.blur = value(kCIInputRadiusKey) }
-            if filter.name == "CIColorControls" {
-                look.chroma = value(kCIInputSaturationKey)
-                look.level = value(kCIInputBrightnessKey)
-            }
-        }
+        look.blur = filters.blur ?? look.blur
+        look.chroma = filters.chroma ?? look.chroma
+        look.level = filters.level ?? look.level
         return (look, true)
     }
-    if let visual = layer.delegate as? NSVisualEffectView {
-        guard visual.blendingMode == .withinWindow else { return nil }
-        return (GPUIGlassLook(GPUIMaterialLook(dark: isDark(visual.effectiveAppearance), blursOnly: true, hasSystemGlass: false)), false)
-    }
-    if #available(macOS 26.0, *), let glass = layer.delegate as? NSGlassEffectView {
-        return (GPUIGlassLook(GPUIMaterialLook(dark: isDark(glass.effectiveAppearance), blursOnly: false, hasSystemGlass: true)), false)
+    if let material = LoomNativeMaterial(layer) {
+        guard material.isWithinWindow else { return nil }
+        return (GPUIGlassLook(GPUIMaterialLook(dark: material.isDark, blursOnly: !material.isGlass, hasSystemGlass: material.isGlass)), false)
     }
     var dark = Renderer.lightness(base) < 0.5, blursOnly = false, hasSystemGlass = false
     let surface = (layer.superlayer as? LoomLayer)?.surface

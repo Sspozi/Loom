@@ -1583,10 +1583,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
 extension LoomPhysicsPlugin {
     // MARK: joints
 
-    func vec(_ v: Value?) -> V2? {
-        guard let l = v?.asList, l.count == 2, let x = l[0].asDouble, let y = l[1].asDouble, x.isFinite, y.isFinite else { return nil }
-        return V2(Float(max(-20_000, min(20_000, x))), Float(max(-20_000, min(20_000, y))))
-    }
+    func vec(_ v: Value?) -> V2? { P2Spec.vec(v) }
 
     var jointLimit: Int {
         min(Loom2D.maxJointsPerWorld[view?.trust ?? .untrusted] ?? 100, view?.effectBudget?.joints ?? .max)

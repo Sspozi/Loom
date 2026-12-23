@@ -91,46 +91,33 @@ final class GlassRenderer {
     private static func imageRect(_ r: [Double]) -> CGRect { CGRect(x: r[0], y: r[1], width: r[2], height: r[3]) }
 
     static func build(_ members: [GlassMember], spacing: Double?, opacity: Double) -> [UInt8]? {
-        let look = members[0].look
+        var look = members[0].look
+        look.contentLensing = false
         let scale = GlassHost.scale
-        let smoothness = spacing.map { $0 >= 0 ? $0 : 8 } ?? 8
-        let union = members.dropFirst().reduce(members[0].path?.box ?? members[0].rect) { $0.union($1.path?.box ?? $1.rect) }
-        let combined = members.count > 1 && members.contains { $0.path != nil }
-        var frames: [(frame: [Double], cornerRadius: Double)] = members.map { m in
-            if let path = m.path { return (list(path.box), 0) }
-            return (list(m.rect), radius(m))
+        let hasPath = members.contains { $0.path != nil }
+        var layout = GlassSceneLayout(look: look, spacing: CGFloat(spacing ?? -1), single: members.count == 1)
+        for member in members {
+            if let path = member.path { layout.add(path.box) }
+            else { layout.add(member.rect, radius: member.look.radius * CGFloat(member.press?.scale ?? 1)) }
         }
-        if combined { frames = [(list(union), 0)] }
-        let layerScale = members.count == 1 ? members[0].press?.scale ?? 1 : 1
-        var scene = look.recipe(smoothness: smoothness).scene(canvas: canvas, scale: scale, elements: frames, layerScale: layerScale)
-        scene.renderOptions.targetGamma = gamma
-        if combined { scene.tuneGroup(innerMinimum: members.map { Double(min(($0.path?.box ?? $0.rect).width, ($0.path?.box ?? $0.rect).height)) }.min() ?? 0) }
-        if look.clip, members.contains(where: { $0.path != nil }) {
-            for name in ["ShadowOpacity", "RingShadowOpacity"] where scene.inputs.numbers[name] != nil { scene.inputs.numbers[name] = 0 }
+        guard let (plan, group) = layout.plan(size: GlassHost.size, scale: scale, gamma: gamma, pressScale: members[0].press?.scale ?? 1,
+                                             members: hasPath ? members.count : 0, clipPath: look.clip && hasPath, groupLimit: groupLimit) else {
+            return layout.union.insetBy(dx: -64, dy: -64).intersects(visible) ? nil : []
         }
-        guard let plan = MetalGlassPlan(scene: scene, pad: 8) else { return union.insetBy(dx: -64, dy: -64).intersects(visible) ? nil : [] }
         let origin = CGPoint(x: plan.canvas[0], y: plan.canvas[1])
         var shape = GlassProgramShape.analytic
-        if combined {
-            let m = Double(min(union.width, union.height))
+        if hasPath && !layout.single {
+            guard let group else { return nil }
             var parts: [GlassProgramMember] = []
-            var total = CGRect.null
-            for member in members {
-                let box = member.path?.box ?? member.rect
-                let image = imageRect(MetalGlassPathSDF.groupImageRect(box: list(box), m: m, spacing: smoothness, dark: look.dark))
-                total = total.union(image)
-                let local = image.offsetBy(dx: -origin.x, dy: -origin.y)
+            for (member, box) in zip(members, group.rects) {
                 if let path = member.path {
-                    parts.append(.path(path.outline(rect: image, origin: origin, scale: scale)))
+                    parts.append(.path(path.outline(rect: imageRect(box), origin: origin, scale: scale)))
                 } else {
-                    var element = MetalGlassElement(frame: list(member.rect.offsetBy(dx: -origin.x, dy: -origin.y)), cornerRadius: radius(member))
-                    element.gradientOvalization = scene.elements[0].gradientOvalization
-                    parts.append(.rounded(element, rect: list(local)))
+                    let element = MetalGlassElement(frame: list(member.rect), cornerRadius: radius(member))
+                    parts.append(.rounded(plan.roundedMember(element), rect: list(plan.localRect(box))))
                 }
             }
-            guard Double(total.width) * scale <= groupLimit, Double(total.height) * scale <= groupLimit else { return nil }
-            shape = .group(parts, rect: list(total.offsetBy(dx: -origin.x, dy: -origin.y)), smoothness: smoothness,
-                           clamp: MetalGlassPathSDF.groupClamp(m: m, spacing: smoothness, dark: look.dark))
+            shape = .group(parts, rect: list(plan.localRect(group.rect)), smoothness: layout.smoothness, clamp: group.clamp)
         } else if members.count == 1, let path = members[0].path {
             let image = imageRect(MetalGlassPathSDF.imageRect(box: list(path.box), dark: look.dark))
             guard Double(image.width) * scale <= groupLimit, Double(image.height) * scale <= groupLimit else { return nil }

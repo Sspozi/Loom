@@ -91,8 +91,8 @@ final class ScrubTests: XCTestCase {
 
     func testATrackSliderWithoutLinearOptionsEndsBeforeItsLastChange() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3)")
-        screen.down(at(50), button: 0, clicks: 1, modifiers: 0)
-        screen.up(at(50), button: 0, clicks: 1, modifiers: 0)
+        screen.down(at(46), button: 0, clicks: 1, modifiers: 0)
+        screen.up(at(46), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(take(), ["hover 25", "start null", "end null", "change 25"])
     }
 
@@ -106,13 +106,13 @@ final class ScrubTests: XCTestCase {
 
     func testHoverFollowsThePointerAndLeavesOnce() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3)", below: "Rect().frame(width: 216, height: 20)")
-        screen.move(at(50), held: false)
-        screen.move(at(50, 30), held: false)
+        screen.move(at(46), held: false)
+        screen.move(at(46, 30), held: false)
         screen.move(at(100), held: false)
         screen.move(at(100, 50), held: false)
         screen.move(at(90, 50), held: false)
         XCTAssertEqual(take(), ["hover 25", "hover 50", "hover null"])
-        screen.move(at(50), held: false)
+        screen.move(at(46), held: false)
         screen.exit()
         XCTAssertEqual(take(), ["hover 25", "hover null"])
     }

@@ -3,7 +3,7 @@ import Foundation
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus {
+public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus {
     private typealias Listeners<Value> = [UInt32: (handle: String, handler: (Value) -> Void)]
 
     private static let lock = NSLock()
@@ -21,7 +21,11 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private var losses: [UInt32: () -> Void] = [:]
     private var readers: [UInt32: (PortalAppearanceSnapshot?) -> Void] = [:]
     private var observers: [UInt32: (PortalAppearanceSignal) -> Void] = [:]
+    private var bindings: Listeners<PortalShortcutResponse> = [:]
+    private var signals: [UInt32: (PortalShortcutSignal) -> Void] = [:]
     private var uris: [String] = []
+    private var shortcuts: [PortalBoundShortcut] = []
+    private var answer: (session: String?, shortcuts: [PortalBoundShortcut]?)
     private var isConnected = false
 
     private init() {}
@@ -44,7 +48,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     }
 
     public var uniqueName: String { lock.withLock { name } }
-    public var observationCount: Int { lock.withLock { responses.count + answers.count + places.count + closures.count + losses.count } }
+    public var observationCount: Int { lock.withLock { responses.count + answers.count + places.count + closures.count + losses.count + bindings.count + signals.count } }
 
     public func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation {
         listen(\.responses, handle, handler)
@@ -60,6 +64,20 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
 
     public func onSessionClosed(session: String, _ handler: @escaping () -> Void) -> PlatformObservation {
         listen(\.closures, session, handler)
+    }
+
+    public func onResponse(handle: String, _ handler: @escaping (PortalShortcutResponse) -> Void) -> PlatformObservation {
+        listen(\.bindings, handle, handler)
+    }
+
+    public func onSignal(_ handler: @escaping (PortalShortcutSignal) -> Void) -> PlatformObservation {
+        let (id, isConnected) = lock.withLock {
+            let id = nextID()
+            if self.isConnected { signals[id] = handler }
+            return (id, self.isConnected)
+        }
+        if !isConnected { handler(.serviceLost) }
+        return PlatformBlockObservation { [weak self] in self?.lock.withLock { self?.signals[id] = nil } }
     }
 
     public func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation {
@@ -107,6 +125,20 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         loom_portal_access_camera(id, token)
     }
 
+    public func makeGlobalShortcuts(sessionEvents: DesktopSessionEvents) -> PortalGlobalShortcuts {
+        PortalGlobalShortcuts(bus: self, sessionEvents: sessionEvents, deliver: HostMainQueue.async)
+    }
+
+    public func createSession(token: String, sessionToken: String, reply: @escaping (String?) -> Void) {
+        guard let id = expect(reply) else { return reply(nil) }
+        loom_portal_create_shortcuts(id, token, sessionToken)
+    }
+
+    public func bind(session: String, shortcut: PortalShortcut, parent: String, token: String, reply: @escaping (String?) -> Void) {
+        guard let id = expect(reply) else { return reply(nil) }
+        loom_portal_bind_shortcut(id, session, shortcut.id, shortcut.description, shortcut.preferredTrigger ?? "", parent, token)
+    }
+
     public func read(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) {
         let id: UInt32? = lock.withLock {
             guard isConnected else { return nil }
@@ -130,6 +162,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     }
 
     public func close(handle: String) { loom_portal_close(handle) }
+    public func close(request: String) { loom_portal_close(request) }
     public func close(session: String) { loom_portal_close_session(session) }
 
     public func openURI(_ uri: String) -> Bool { loom_portal_open_uri(uri) }
@@ -174,6 +207,17 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         lock.withLock { self[keyPath: listeners].values.filter { $0.handle == handle }.map(\.handler) }.forEach { $0(value) }
     }
 
+    private func signal(_ signal: PortalShortcutSignal) {
+        lock.withLock { Array(signals.values) }.forEach { $0(signal) }
+    }
+
+    private func takeShortcuts() -> [PortalBoundShortcut] {
+        lock.withLock {
+            defer { shortcuts = [] }
+            return shortcuts
+        }
+    }
+
     private func finish(_ id: UInt32, _ snapshot: PortalAppearanceSnapshot?) {
         lock.withLock { readers.removeValue(forKey: id) }?(snapshot)
     }
@@ -196,11 +240,29 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             }
             notify(\.responses, text, PortalFileChooserResponse(code: code, uris: uris))
         case 5:
+            let answer = lock.withLock {
+                defer { self.answer = (nil, nil) }
+                return self.answer
+            }
             notify(\.answers, text, code)
+            notify(\.bindings, text, PortalShortcutResponse(code: code, session: answer.session, shortcuts: answer.shortcuts))
         case 6:
             notify(\.closures, text, ())
+            signal(.closed(session: text))
         case 7:
             lock.withLock { Array(observers.values) }.forEach { $0(.changed) }
+        case 8:
+            lock.withLock { shortcuts.append(PortalBoundShortcut(id: text, triggerDescription: nil)) }
+        case 9:
+            lock.withLock { shortcuts.popLast().map { shortcuts.append(PortalBoundShortcut(id: $0.id, triggerDescription: text)) } }
+        case 10:
+            let shortcuts = takeShortcuts()
+            lock.withLock { answer = (text.isEmpty ? nil : text, code == 1 ? shortcuts : nil) }
+        case 11:
+            guard let id = takeShortcuts().first?.id else { return }
+            signal(code == 1 ? .activated(session: text, id: id) : .deactivated(session: text, id: id))
+        case 12:
+            signal(.changed(session: text, shortcuts: takeShortcuts()))
         default:
             let (handlers, unanswered) = lock.withLock {
                 guard id == 1 else { return (Array(losses.values), [(String?) -> Void]()) }
@@ -209,6 +271,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
                 return (Array(losses.values), Array(replies.values))
             }
             handlers.forEach { $0() }
+            signal(.serviceLost)
             unanswered.forEach { $0(nil) }
             guard id == 1 else { return }
             let (readers, observers) = lock.withLock {

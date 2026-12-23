@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 import LoomLayoutPlans
 
 struct ModalContainerLayout: Equatable {
@@ -34,7 +35,7 @@ struct ModalContainerLayout: Equatable {
     }
 
     static func centered(_ size: CGSize, in bounds: CGSize) -> CGRect {
-        CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        size.centered(in: bounds)
     }
 
     static func sheet(_ size: CGSize, in bounds: CGSize, edge: String) -> CGRect {

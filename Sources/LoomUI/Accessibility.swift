@@ -329,7 +329,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         guard mountedRowProxy != false, link == nil, let view = view, let element = element else { return nil }
-        let actions = view.moveActions(for: element) + view.swipeActions(for: element) + view.sliderActions(for: element) + view.segmentActions(for: element) + view.chartActions(for: element) + view.namedActions(for: element)
+        let actions = view.moveActions(for: element).map(\.appKitAction) + view.swipeActions(for: element) + view.sliderActions(for: element) + view.segmentActions(for: element) + view.chartActions(for: element) + view.namedActions(for: element)
         if view.runtime.hasBusy {
             for action in actions {
                 let handler = action.handler
@@ -659,7 +659,7 @@ extension LoomView {
         let proxyPolicy = trust == .app ? accessibilityRowProxyPolicy?() : nil
         func collect(_ elements: [Element], parent: LoomAccessibilityElement?) -> [Any] {
             var out: [Any] = []
-            var leaves: [(LoomAccessibilityElement, Int)] = []
+            var controls: [Int] = []
             func visit(_ e: Element) {
                 if e.style.hidden || e.style.accessibilityRole == "none" { return }
                 if e.kind == .segments, e.style.overlapping, let layer = e.renderObject as? SegmentsLayer {
@@ -747,7 +747,7 @@ extension LoomView {
                     ax.prefix = ""
                     let exposesChildren = LoomAccessibilityRole.exposesChildren(named: e.style.accessibilityRole) && !ax.isVirtualRowProxy
                     ax.groupChildren = exposesChildren ? collect(e.children, parent: ax) : nil
-                    if role != .staticText && role != .link && role != .group { leaves.append((ax, out.count)) }
+                    if role != .staticText && role != .link && role != .group { controls.append(out.count) }
                     out.append(ax)
                     return
                 }
@@ -758,27 +758,11 @@ extension LoomView {
                 for c in e.children where e.hostsChosenAlternative(c) { visit(c) }
             }
             elements.forEach(visit)
-            guard leaves.count > 1 else { return out }
-            var candidates: [(leaf: Int, heading: Element)] = []
-            for (i, (_, index)) in leaves.enumerated() where index > 0 {
-                guard let header = out[index - 1] as? LoomAccessibilityElement, let heading = header.element,
-                      heading.kind == .text else { continue }
-                candidates.append((i, heading))
-            }
-            guard !candidates.isEmpty else { return out }
-            var labels: [String] = []
-            var counts: [String: Int] = [:]
-            for (ax, _) in leaves {
-                let l = ax.element.map { label(for: $0) } ?? ""
-                labels.append(l)
-                if !l.isEmpty { counts[l, default: 0] += 1 }
-            }
-            for (i, heading) in candidates where counts[labels[i], default: 0] > 1 {
-                guard accessibilityRole(for: heading) == .staticText else { continue }
-                let title = text(of: heading)
-                guard !title.isEmpty else { continue }
-                leaves[i].0.prefix = title == title.uppercased() ? title.localizedCapitalized : title
-            }
+            func element(_ index: Int) -> Element? { (out[index] as? LoomAccessibilityElement)?.element }
+            let headings = LoomSpokenHeadings.find(for: controls, isText: { element($0)?.kind == .text }, label: { index in element(index).map { label(for: $0) } ?? "" }, text: { index in
+                element(index).flatMap { accessibilityRole(for: $0) == .staticText ? text(of: $0) : nil }
+            })
+            for (index, heading) in headings { (out[index] as? LoomAccessibilityElement)?.prefix = heading }
             return out
         }
         let out = collect([runtime.root], parent: nil)

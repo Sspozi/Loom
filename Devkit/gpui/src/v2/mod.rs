@@ -18,9 +18,10 @@ use std::{
     panic::AssertUnwindSafe,
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 fn dimensions(w: u32, h: u32) -> Result<Size<DevicePixels>> {
@@ -31,9 +32,28 @@ fn dimensions(w: u32, h: u32) -> Result<Size<DevicePixels>> {
     Ok(size(DevicePixels(w as i32), DevicePixels(h as i32)))
 }
 
+/// Whether the last frame handed to the display has left its queue.
+#[derive(Default)]
+struct Shown(Mutex<bool>, Condvar);
+
+impl Shown {
+    const LIMIT: Duration = Duration::from_millis(50);
+
+    fn set(&self) {
+        *self.0.lock().unwrap() = true;
+        self.1.notify_all();
+    }
+
+    fn wait(&self) {
+        let shown = self.0.lock().unwrap();
+        drop(self.1.wait_timeout_while(shown, Self::LIMIT, |shown| !*shown));
+    }
+}
+
 struct Surface {
     renderer: MetalRenderer,
     resize_frames: u8,
+    shown: Option<Arc<Shown>>,
     viewport: Size<DevicePixels>,
     scale: f32,
     resources: Resources,
@@ -80,6 +100,7 @@ impl Surface {
         let mut surface = Self {
             renderer,
             resize_frames: 0,
+            shown: None,
             viewport: Default::default(),
             scale,
             resources: Default::default(),
@@ -105,14 +126,13 @@ impl Surface {
         if viewport != self.viewport
             && let Some(layer) = self.renderer.layer()
         {
-            let large = w * h >= 4 * 1024 * 1024;
-            if large && self.viewport == Default::default() {
+            if self.viewport == Default::default() {
                 layer.setMaximumDrawableCount(2);
             } else {
                 if layer.maximumDrawableCount() != 3 {
                     layer.setMaximumDrawableCount(3);
                 }
-                self.resize_frames = if large { 12 } else { 0 };
+                self.resize_frames = 12;
             }
         }
         self.viewport = viewport;
@@ -194,6 +214,19 @@ impl Surface {
                 self.pending = Damage::Full;
             }
         }
+        // A layer limited to two drawables still makes a third one, and keeps
+        // it, when it is asked for the next before the last frame was shown.
+        let limited = self
+            .renderer
+            .layer()
+            .is_some_and(|layer| layer.maximumDrawableCount() == 2);
+        if let Some(shown) = self.shown.take()
+            && limited
+        {
+            shown.wait();
+        }
+        let shown = Arc::new(Shown::default());
+        let shown_signal = shown.clone();
         let encoded = Arc::new(AtomicBool::new(false));
         let previous = self.renderer.observer.take();
         let forwarded = previous.clone();
@@ -211,7 +244,7 @@ impl Surface {
                 FrameEvent::Completed { started, ended } => {
                     meter.seconds(Track::Gpu, ended - started)
                 }
-                FrameEvent::Presented(_) => {}
+                FrameEvent::Presented(_) => shown_signal.set(),
             }
             if let Some(observer) = &forwarded {
                 observer(event);
@@ -224,6 +257,7 @@ impl Surface {
             .draw_damaged(&self.scene, self.pending_bounds());
         self.renderer.observer = previous;
         self.pending = if encoded.load(Ordering::Acquire) {
+            self.shown = Some(shown);
             Damage::None
         } else {
             Damage::Full

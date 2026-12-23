@@ -1,4 +1,5 @@
-@testable import LoomUI
+import LoomCore
+import LoomGeometry
 import XCTest
 
 final class WindowPopsTests: XCTestCase {

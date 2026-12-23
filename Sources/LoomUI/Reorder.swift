@@ -1,5 +1,5 @@
-import AppKit
 import LoomCore
+import LoomCoreAnimationCA
 
 final class LoomLift {
     let host: LoomRaisedView
@@ -421,30 +421,20 @@ extension LoomView {
         }
     }
 
-    func moveActions(for e: Element) -> [NSAccessibilityCustomAction] {
-        guard reorder == nil, let (fe, group) = reorderItem(containing: e), let index = reorderIndex(fe, group), let range = moveRange(fe, around: index) else { return [] }
+    func reorderActions(for e: Element) -> (group: Element, actions: [ReorderMove.Action])? {
+        guard reorder == nil, let (fe, group) = reorderItem(containing: e), let index = reorderIndex(fe, group), let range = moveRange(fe, around: index) else { return nil }
         let horizontal = group.layoutChildren.first?.layoutParent.map(LoomView.lineIsHorizontal) ?? false
-        return ReorderMove.available(from: index, in: range).map { move in
-            let title = move.title(horizontal: horizontal)
-            return NSAccessibilityCustomAction(name: localizedMove(title.key, title.fallback), handler: { [weak self, weak group] in
-                guard let self, let group else { return false }
-                return self.accessibilityMove(group, by: move.offset)
-            })
-        }
-    }
-
-    private func localizedMove(_ key: String, _ fallback: String) -> String {
-        let s = runtime.environment?.localized(key) ?? key
-        return s == key ? fallback : s
+        let actions = ReorderMove.actions(from: index, in: range, horizontal: horizontal) { runtime.environment?.localized($0) }
+        return (group, actions)
     }
 
     func accessibilityMove(_ group: Element, by offset: Int) -> Bool {
         guard reorder == nil, let fe = group.parent, fe.kind == .forEach, fe.style.onMove != nil, let from = reorderIndex(fe, group) else { return false }
-        let to = from + offset
-        guard let range = moveRange(fe, around: from), range.contains(to), runtime.moveRow(fe, from: from, to: to) else { return false }
+        guard let range = moveRange(fe, around: from), let to = ReorderMove.destination(from: from, by: offset, in: range),
+              runtime.moveRow(fe, from: from, to: to) else { return false }
         updateForReorder(animation: 0, curve: nil)
         runtime.performMove(fe, from: from, to: to)
-        NSAccessibility.post(element: self, notification: .layoutChanged)
+        postLayoutChange()
         return true
     }
 }

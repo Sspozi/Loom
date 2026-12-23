@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
@@ -71,37 +71,35 @@ package final class LoomFollowTargets {
     }
 }
 
+package protocol LoomFollowingView: AnyObject {
+    var layer: CALayer? { get }
+}
+
 package final class LoomFollowedOpacity {
-    private let values = NSMapTable<NSView, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
+    private let values = NSMapTable<AnyObject, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
 
     package init() {}
 
-    package func apply(_ value: Float, to view: NSView) {
+    package func apply(_ value: Float, to view: LoomFollowingView) {
         guard let layer = view.layer else { return }
         var previous = values.object(forKey: view)?.floatValue
         Self.apply(value, to: layer, previous: &previous)
         if let previous { values.setObject(NSNumber(value: previous), forKey: view) } else { values.removeObject(forKey: view) }
     }
 
-    package func reset(_ view: NSView) {
+    package func reset(_ view: LoomFollowingView) {
         guard values.object(forKey: view) != nil else { return }
-        values.removeObject(forKey: view)
-        guard let layer = view.layer, layer.opacity != 1 else { return }
-        Self.set(1, on: layer)
+        apply(1, to: view)
+        forget(view)
     }
 
-    package func forget(_ view: NSView) { values.removeObject(forKey: view) }
+    package func forget(_ view: LoomFollowingView) { values.removeObject(forKey: view) }
 
     package static func apply(_ value: Float, to layer: CALayer, previous: inout Float?) {
-        guard value != 1 || previous != nil else { return }
-        if layer.opacity != value { set(value, on: layer) }
-        previous = value == 1 ? nil : value
-    }
-
-    private static func set(_ value: Float, on layer: CALayer) {
+        guard let next = LoomOpacityFollow.next(value, shown: layer.opacity, held: &previous) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.opacity = value
+        layer.opacity = next
         CATransaction.commit()
     }
 }

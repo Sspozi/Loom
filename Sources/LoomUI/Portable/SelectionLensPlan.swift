@@ -127,3 +127,16 @@ struct LoomSelectionLensPlan {
         hasDrop = false
     }
 }
+
+struct LoomSelectionLensMode {
+    private(set) var isEnabled: Bool?
+
+    mutating func update(permitted: Bool, available: @autoclosure () -> Bool, enabled: @autoclosure () -> Bool) -> Bool {
+        let next = permitted && available() && enabled()
+        guard next != isEnabled else { return false }
+        isEnabled = next
+        return true
+    }
+
+    static func pillOpacity(hasLens: Bool) -> Float { hasLens ? 0 : 1 }
+}

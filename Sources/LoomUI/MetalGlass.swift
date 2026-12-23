@@ -1009,16 +1009,15 @@ final class LoomMetalGlassPipelines {
         return t
     }
 
-    func lossyTexture(_ w: Int, _ h: Int, mips: Int) -> MTLTexture? {
-        let key = "lossy/\(w)x\(h)/\(mips)"
-        if let t = textures.value(key) { return t }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: mips > 1)
-        d.mipmapLevelCount = mips
+    func lossyTexture(_ plan: MetalGlassLossyTexture) -> MTLTexture? {
+        if let t = textures.value(plan.key) { return t }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: plan.width, height: plan.height, mipmapped: plan.mips > 1)
+        d.mipmapLevelCount = plan.mips
         d.usage = [.shaderRead, .renderTarget]
         d.storageMode = .private
-        if #available(macOS 12.5, *) { d.compressionType = .lossy }
+        if #available(macOS 12.5, *), device.supportsFamily(.apple8) { d.compressionType = .lossy }
         guard let t = device.makeTexture(descriptor: d) else { return nil }
-        _ = textures.insert(key, t, bytes: t.allocatedSize)
+        _ = textures.insert(plan.key, t, bytes: t.allocatedSize)
         return t
     }
 
@@ -1035,7 +1034,7 @@ final class LoomMetalGlassPipelines {
             pipelines[key] = p
             state = p
         }
-        guard let state, let back = compute("lg_lossy_cap_back"), let lossy = lossyTexture((w + 63) / 64 * 64, (h + 63) / 64 * 64, mips: 1) else { return false }
+        guard let state, let back = compute("lg_lossy_cap_back"), let lossy = lossyTexture(.capture(width: w, height: h)) else { return false }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = lossy
         rp.colorAttachments[0].loadAction = .dontCare
@@ -1609,7 +1608,7 @@ final class LoomMetalGlassPipelines {
             enc.setBytes(p, length: p.count * 4, index: 0)
             dispatch(enc, size.width, size.height)
         }
-        let lossy = plan.compressesLevels(ro) ? lossyTexture(stored[0], stored[1], mips: plan.mips) : nil
+        let lossy = plan.compressesLevels(ro) ? lossyTexture(MetalGlassLossyTexture(width: stored[0], height: stored[1], mips: plan.mips)) : nil
         var open: MTLComputeCommandEncoder? = enc
         if let lossy {
             enc.endEncoding()
@@ -1782,7 +1781,7 @@ extension Renderer {
             let center = NotificationCenter.default
             for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
                 metalGlass.observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                    guard let self, let w = note.object as? NSWindow, w === self.hostView?.window else { return }
+                    guard let self, let w = note.object as? NSWindow, w === self.hostView?.owningWindow else { return }
                     self.refreshMetalGlassKeyState()
                 })
             }
@@ -1808,7 +1807,7 @@ extension Renderer {
     }
 
     var metalGlassKeyWindow: Bool {
-        guard let w = hostView?.window else { return true }
+        guard let w = hostView?.appKitView?.window else { return true }
         return w.isKeyWindow || w.isMainWindow
     }
 
@@ -1833,7 +1832,7 @@ extension Renderer {
     }
 
     func metalGlassSpace(still: Bool) -> LoomMetalGlassSpace {
-        LoomMetalGlassSpace.of(LoomMetalGlass.workingSpace ?? (still ? nil : hostView?.window?.colorSpace?.cgColorSpace))
+        LoomMetalGlassSpace.of(LoomMetalGlass.workingSpace ?? (still ? nil : hostView?.appKitView?.window?.colorSpace?.cgColorSpace))
     }
 
     func drawMetalControl(_ c: LoomGlassSegmentedControl?) {
