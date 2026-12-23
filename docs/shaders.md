@@ -60,9 +60,11 @@ Call `LoomShaders.register(bundle: .module)` once before a screen uses it, then 
 
 GPUI gives a host no way to run its own shaders on Windows, so LoomDesktop draws the built-in `MetalView` fills on the CPU on every desktop system. `gradient`, `aurora` and `meshGradient` are evaluated on a 128 × 128 grid that GPUI scales to the view, within 2 levels of the shader's colours. `blob` is a path. A frame evaluates at most 16 such grids; further views start with 16 × 16 points, and those that stay still sharpen in the next frames.
 
-`clock:`, `passes:` and `animatesArgs:` are ignored. An animated fill runs at normal speed, also in Low Power Mode, and stands still with Reduce Motion. With `.mask(image:)` a fill is not drawn. `atlas`, `quad` and custom Metal are not drawn: the view stays plain.
+On a fill, `clock:`, `passes:` and `animatesArgs:` are ignored. An animated fill runs at normal speed, also in Low Power Mode, and stands still with Reduce Motion. With `.mask(image:)` a fill is not drawn. `atlas`, `quad` and custom Metal are not drawn: the view stays plain.
 
 The built-in shaders over a view's content (`grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic`, `glow`) also run on the CPU. The host draws the view into a bitmap at the window's scale and applies the shader's formula to it. The view's own shadow and `.blur` stay outside the effect, and a shadow with `path: false` has the shape of the effect's result.
+
+Blur passes run after the shader over a view's content, also after `identity`, with `edge`, `within` and `linear`. The bitmap has fewer pixels when the blur is wide, and `scale` is ignored. A changed radius jumps. A chain with a custom pass is not drawn: the view stays plain.
 
 - A still effect is computed once and kept while neither the content nor the arguments change. A moving one keeps the bitmap and computes only its pixels in each frame. Its bitmap has at most half a megapixel, so a larger moving view gets softer. One megapixel takes from 6 ms (`tint`) to 55 ms (`ripple`).
 - The effect is drawn only where the view is visible, with a margin for the pixels that it moves. In a turned view and under a shadow with `path: false` it is drawn whole.

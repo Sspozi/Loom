@@ -96,6 +96,7 @@ pub(super) struct Layers {
     canvases: HashMap<Vec<u32>, Canvas>,
     sources: Sources,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
+    passes: Vec<f32>,
 }
 
 impl Layers {
@@ -1068,15 +1069,21 @@ pub fn loom_effect_begin(x: f32, y: f32, w: f32, h: f32, reach: f32) {
 }
 
 #[ffi_export]
+pub fn loom_effect_pass(across: f32, down: f32, flags: u32, x: f32, y: f32, w: f32, h: f32) {
+    stage(|s| s.layers.passes.extend([across, down, flags as f32, x, y, w, h].map(finite)));
+}
+
+#[ffi_export]
 pub fn loom_effect_end(kind: u32, time: f32, x: f32, y: f32, w: f32, h: f32, across: f32, down: f32, starts: c_slice::Ref<'_, f32>, columns: u32) -> bool {
     let arguments = shader::arguments();
     stage(|s| {
+        let passes = std::mem::take(&mut s.layers.passes);
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
             return false;
         }
         let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return false };
         let region = std::mem::replace(&mut s.clips, outer).first().copied().unwrap_or_default();
-        let shade = Kind::new(kind).map(|kind| Shade { kind, time: finite(time), size: [finite(across), finite(down)], arguments, starts: &starts, columns: columns as usize });
+        let shade = Kind::new(kind).map(|kind| Shade { kind, time: finite(time), size: [finite(across), finite(down)], arguments, starts: &starts, columns: columns as usize, passes: &passes });
         if let Some(shade) = shade
             && !region.is_empty()
             && paint_layer(s, start, Effect::Shade(shade, rect(x, y, w, h), region))
@@ -1802,7 +1809,7 @@ mod tests {
         loom_blend(0, false);
         loom_effect_begin(100., 100., 40., 40., 0.);
         square(100., 100.);
-        assert!(!effect(10, 0., [100., 100., 40., 40.], &[]));
+        assert!(!effect(11, 0., [100., 100., 40., 40.], &[]));
         loom_effect_begin(300., 300., 40., 40., 0.);
         square(300., 300.);
         assert!(!effect(1, 0., [300., 300., 40., 40.], &[]));
