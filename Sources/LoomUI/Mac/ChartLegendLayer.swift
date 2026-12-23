@@ -13,8 +13,8 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
             sheen.masksToBounds = true
             sheen.startPoint = CGPoint(x: 0.5, y: 0)
             sheen.endPoint = CGPoint(x: 0.5, y: 1)
-            sheen.colors = [LoomTheme.rgb(0xFFFFFF, LoomChartLegendLayerPlan.sheenTopAlpha), LoomTheme.rgb(0xFFFFFF, LoomChartLegendLayerPlan.sheenBottomAlpha)]
-            sheen.locations = LoomChartLegendLayerPlan.sheenLocations.map { NSNumber(value: $0) }
+            sheen.colors = ChartLegendChip.Sheen.stops.map { LoomTheme.rgb(0xFFFFFF, CGFloat($0.alpha)) }
+            sheen.locations = ChartLegendChip.Sheen.stops.map { NSNumber(value: $0.at) }
             box.addSublayer(sheen)
             box.addSublayer(label)
         }
@@ -50,7 +50,7 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
     }
 
     private static func measureTitle(_ title: String) -> CGFloat {
-        ChartTextCache.measureWidth(title, size: LoomChartLegendLayerPlan.titleFontSize, weight: .medium)
+        ChartTextCache.measureWidth(title, size: ChartLegendChipLayout.fontSize, weight: .medium)
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {

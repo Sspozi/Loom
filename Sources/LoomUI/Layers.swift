@@ -3831,7 +3831,7 @@ final class ScrollLayer: LoomLayer {
 
     override func configure(_ e: Element, theme: LoomTheme) {
         let style = LoomScrollIndicator.style
-        indicator.backgroundColor = (theme.isDark ? style?.night : style?.day) ?? theme.color(nil, default: "secondary").copy(alpha: 0.6)
+        indicator.backgroundColor = (theme.isDark ? style?.night : style?.day) ?? LoomTheme.faded(theme.color(nil, default: "secondary"), to: 0.6)
         if !indicatorExpanded, indicator.cornerRadius != restingRadius { indicator.cornerRadius = restingRadius }
     }
 

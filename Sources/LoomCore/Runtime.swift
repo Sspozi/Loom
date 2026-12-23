@@ -1416,7 +1416,6 @@ public final class LoomRuntime {
 
     public func refreshEnvironment() {
         guard !isPreparingLazyRowResource else { return }
-        lazyRowRetirementChanges?.refreshedEnvironment = true
         refreshing = true
         let saved = beginMarks()
         update(root, changed: SlotSet(), localsChanged: false)
@@ -1681,7 +1680,6 @@ public final class LoomRuntime {
     public var lazyAllowed = true
     public var rowHeightHint: ((_ list: Element, _ item: Value) -> CGFloat?)?
     private var lazyRowResources: LazyRowResources?
-    private var lazyRowRetirementChanges: (slots: SlotSet, refreshedEnvironment: Bool)?
     private var lazyLists: [Element] = []
     private enum LazyRowStructure: Equatable {
         case bits(count: UInt8, mask: UInt64)
@@ -1767,7 +1765,7 @@ public final class LoomRuntime {
     }
 
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
-    package var hasPendingLazyRowRemovals: Bool { lazyRowResources?.removals.isEmpty == false }
+    package var hasPendingLazyRowRemovals: Bool { lazyRowResources?.awaitsRetirement == true }
     package var isPreparingLazyRowResource: Bool { lazyRowResources?.preparing == true }
 
     package func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,
@@ -1825,18 +1823,16 @@ public final class LoomRuntime {
     }
 
     package func finishLazyRowRemovals(_ removed: [Element]) {
-        guard let resources = lazyRowResources, !resources.removals.isEmpty, !removed.isEmpty else { return }
+        guard let resources = lazyRowResources, resources.awaitsRetirement else { return }
         precondition(Thread.isMainThread)
-        let retiring = removed.compactMap { resources.removals.removeValue(forKey: ObjectIdentifier($0)) }
+        let retiring = resources.takeRetiring(removed)
         guard !retiring.isEmpty else { return }
         resources.retiringBatches += 1
         defer {
             resources.retiringBatches -= 1
             if lazyRowResources === resources, !resources.isActive { lazyRowResources = nil }
         }
-        for removal in retiring {
-            for lease in removal.leases { lease.end() }
-        }
+        for lease in retiring { lease.end() }
     }
 
     @discardableResult
@@ -1846,9 +1842,7 @@ public final class LoomRuntime {
         lazyRowResources = nil
         detach(root)
         for removal in resources.removals.values { detach(removal.root) }
-        for removal in resources.removals.values {
-            for lease in removal.leases { lease.end() }
-        }
+        for lease in resources.takeRetiring(resources.removals.values.map(\.root)) { lease.end() }
         for lease in resources.live.values { lease.end() }
         return true
     }
@@ -2044,7 +2038,7 @@ public final class LoomRuntime {
               let entry = parkedLazyRows[id]?.remove(at: match) else { return nil }
         if parkedLazyRows[id]?.isEmpty == true { parkedLazyRows[id] = nil }
         let row = entry.row
-        guard retireParkedLazyRowResources(row), !row.subtreeDeps.intersects(activeSlotChanges),
+        guard !row.subtreeDeps.intersects(activeSlotChanges),
               !row.subtreeDeps.intersects(changedSlots) else {
             discardNestedParkedLazyRows(row)
             return nil
@@ -2061,6 +2055,7 @@ public final class LoomRuntime {
     }
 
     private func rebindLazyRow(_ row: Element, elementCount: Int, list: Element, node: Node, item: Value, index: Int) {
+        lazyRowResources?.recycle(row)
         dropPendingRemoved(row)
         liveElements += elementCount
         prepareReboundLazyRow(row)
@@ -2097,20 +2092,6 @@ public final class LoomRuntime {
         resources.preparing = true
         binding.prepare(lifetime, item)
         resources.preparing = false
-    }
-
-    private func retireParkedLazyRowResources(_ row: Element) -> Bool {
-        guard let resources = lazyRowResources, let removal = resources.removals.removeValue(forKey: ObjectIdentifier(row)) else { return true }
-        let outerChanges = lazyRowRetirementChanges
-        lazyRowRetirementChanges = (SlotSet(), false)
-        for lease in removal.leases { lease.end() }
-        if lazyRowResources === resources, !resources.isActive { lazyRowResources = nil }
-        let changes = lazyRowRetirementChanges
-        lazyRowRetirementChanges = outerChanges
-        guard let changes else { return true }
-        lazyRowRetirementChanges?.slots.formUnion(changes.slots)
-        if changes.refreshedEnvironment { lazyRowRetirementChanges?.refreshedEnvironment = true }
-        return !changes.refreshedEnvironment && !row.subtreeDeps.intersects(changes.slots)
     }
 
     private func dropPendingRemoved(_ row: Element) {
@@ -4598,7 +4579,6 @@ public final class LoomRuntime {
             let saved = beginMarks()
             let outerChanges = activeSlotChanges
             activeSlotChanges.formUnion(changed)
-            lazyRowRetirementChanges?.slots.formUnion(changed)
             update(root, changed: changed, localsChanged: false)
             runSelectors(changed)
             activeSlotChanges = outerChanges

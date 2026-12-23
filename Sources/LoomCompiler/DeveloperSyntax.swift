@@ -150,7 +150,9 @@ public struct LoomFixtureExpression {
         case let .ident(name, _), let .binding(name, _):
             return try resolve("state", [.string(name)])
         case let .call(name, args, l):
-            if !functions.contains(name), Builtin.named(name) == nil, EachOp.named(name) != nil {
+            var readsField = false
+            if args.count == 2, case .literal(.string) = args[1] { readsField = true }
+            if !functions.contains(name), let op = EachOp.named(name), Builtin.named(name) == nil || (readsField && (op == .count || op == .find)) {
                 throw CompileError(message: "\(name) takes a lambda (x => …), which a test expression cannot hold; count matching records with count(where(list, \"field\", value)). \(allowed)", line: l.line, column: l.column)
             }
             let values = try args.map(evaluate)

@@ -571,12 +571,12 @@ final class PreparedTextSharingTests: XCTestCase {
         let storage = built.label.bridged
         for emoji in rich.emojis {
             let attrs = storage.attributes(at: emoji.range.location, effectiveRange: nil)
-            XCTAssertEqual(attrs[.foregroundColor] as? NSColor, NSColor.clear)
+            XCTAssertEqual(LoomCoreTextBackend.foregroundColor(attrs as NSDictionary), .clear)
             XCTAssertNil(attrs[LoomCoreTextBackend.inkKey])
             XCTAssertEqual((attrs[.font] as? NSFont)?.pointSize, font.pointSize)
         }
         let plainAttrs = storage.attributes(at: 0, effectiveRange: nil)
-        XCTAssertNotNil(plainAttrs[.foregroundColor])
+        XCTAssertEqual(LoomCoreTextBackend.foregroundColor(plainAttrs as NSDictionary), theme.colors["text"])
         XCTAssertEqual(plainAttrs[LoomCoreTextBackend.inkKey] as? Int, 0)
 
         var styledEmoji = LoomRun(location: 0, length: 2)
@@ -586,9 +586,91 @@ final class PreparedTextSharingTests: XCTestCase {
         let styledRich = LoomRichText(string: "🔥x", runs: [styledEmoji])
         let styledBuilt = LoomCoreTextBackend.richLabel(styledRich, key, style, font, theme: theme, scale: 2)
         let styledAttrs = styledBuilt.label.bridged.attributes(at: 0, effectiveRange: nil)
-        XCTAssertEqual(styledAttrs[.foregroundColor] as? NSColor, NSColor.clear)
+        XCTAssertEqual(LoomCoreTextBackend.foregroundColor(styledAttrs as NSDictionary), .clear)
         XCTAssertNil(styledAttrs[LoomCoreTextBackend.inkKey])
         XCTAssertEqual(styledAttrs[LoomCoreTextBackend.underlineKey] as? Bool, true)
+    }
+
+    func testColouredRunsDrawLikeNativeColoursWithoutMakingAColourPerRun() throws {
+        var light = LoomTheme.light
+        light.colors["accent"] = CGColor(colorSpace: try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)), components: [0.1234567, 0.4, 0.9, 0.7])
+        light.colors["link"] = CGColor(gray: 0.4, alpha: 0.6)
+        let colors: [Value] = [.null, .null, "accent", "red", "text@0.3", "accent@0.35", "#12345678", "#2e73b8", "clear"]
+        let font = FontSpec(size: 13)
+        for (index, theme) in [light, LoomTheme.dark].enumerated() {
+            let base = theme.font(font), style = LoomCoreTextBackend.Style(font: base)
+            for step in 0..<60 {
+                let spans = Value.list((0..<6).map { word in
+                    let pick = step * 7 + word * 5 + index
+                    var span: [String: Value] = ["text": .string(["Aa ", "fi ", "Щ ", "שלום ", "12 ", "🔥"][(step + word) % 6]), "color": colors[pick % colors.count]]
+                    if pick % 11 == 0 { span["link"] = "x" }
+                    if pick % 13 == 0 { span["emoji"] = "5" }
+                    if pick % 5 == 0 { span["weight"] = "bold" }
+                    if pick % 4 == 0 { span["strike"] = true }
+                    return .record(LoomRecord(span))
+                })
+                let key = TextKey(text: "", font: font, lineLimit: 0, align: .start, strike: false, underline: false, ink: .token("accent"), spans: spans)
+                let label = LoomCoreTextBackend.richLabel(TextSystem.spanText(spans, markdown: "", boldInk: nil), key, style, base, theme: theme, scale: 2).label
+                let native = NSMutableAttributedString(attributedString: label.bridged)
+                label.bridged.enumerateAttributes(in: NSRange(location: 0, length: label.length)) { attributes, range, _ in
+                    guard let color = LoomCoreTextBackend.foregroundColor(attributes as NSDictionary) else { return }
+                    XCTAssertTrue(color === LoomCoreTextBackend.foregroundColor(attributes as NSDictionary), "a run hands out one colour, not a new one each time")
+                    XCTAssertNil(attributes[.foregroundColor])
+                    native.removeAttribute(LoomCoreTextBackend.colorKey, range: range)
+                    native.addAttribute(.foregroundColor, value: color.native, range: range)
+                }
+                XCTAssertEqual(try pixels(label.line), try pixels(CTLineCreateWithAttributedString(native)), "\(spans)")
+            }
+        }
+    }
+
+    private func pixels(_ line: CTLine) throws -> Data {
+        let context = try XCTUnwrap(LoomRasterSpace.context(width: 400, height: 40, space: LoomRasterSpace.sRGB))
+        context.scaleBy(x: 2, y: 2)
+        context.textPosition = CGPoint(x: 2, y: 5)
+        CTLineDraw(line, context)
+        return try XCTUnwrap(context.makeImage()?.dataProvider?.data as Data?)
+    }
+
+    func testRichLabelsNameTheirInksHiddenBackgroundsAndPicturePlaceholders() throws {
+        var theme = LoomTheme.light
+        theme.colors["wash"] = LoomTheme.rgb(0xff0000, 0)
+        let font = FontSpec(size: 13), base = theme.font(font), style = LoomCoreTextBackend.Style(font: base)
+        func built(_ spans: [[String: Value]]) -> (label: LoomCoreTextBackend.Label, inks: [TextInk], used: Set<Int>, hidden: Bool) {
+            let spans = Value.list(spans.map { .record(LoomRecord($0)) })
+            let key = TextKey(text: "", font: font, lineLimit: 0, align: .start, strike: false, underline: false, ink: .token("text"), spans: spans)
+            let made = LoomCoreTextBackend.richLabel(TextSystem.spanText(spans, markdown: "", boldInk: nil), key, style, base, theme: theme, scale: 2)
+            var used = Set<Int>()
+            made.label.collectInks(&used, limit: made.inks.count)
+            return (made.label, made.inks, used, made.hiddenBackground)
+        }
+        for (background, hidden) in [("wash", true), ("#ff000000", false), ("red", false)] {
+            XCTAssertEqual(built([["text": "a", "background": .string(background)]]).hidden, hidden, background)
+        }
+        let coloured = built([["text": "ab", "color": "red"], ["text": "c", "color": "blue"]])
+        XCTAssertEqual(Set(coloured.used.map { coloured.inks[$0].ref }), [.token("red"), .token("blue")])
+        let picture = built([["text": "#", "image": "none"], ["text": "c", "color": "blue"]])
+        XCTAssertEqual(LoomCoreTextBackend.foregroundColor(picture.label.bridged.attributes(at: 0, effectiveRange: nil) as NSDictionary), .clear)
+
+        let key = TextKey(text: "", font: font, lineLimit: 0, align: .start, strike: false, underline: false, markdown: "bold", ink: .token("text"), boldInk: .token("red"))
+        var inks: [TextInk] = []
+        let bold = LoomCoreTextBackend.markdown(LoomMarkdown.parse("a **b**"), key: key, style: style, theme: theme, inks: &inks).bridged.attributes(at: 2, effectiveRange: nil)
+        XCTAssertEqual(LoomCoreTextBackend.foregroundColor(bold as NSDictionary), theme.colors["red"])
+        XCTAssertEqual((bold[LoomCoreTextBackend.inkKey] as? Int).map { inks[$0].ref }, .token("red"))
+    }
+
+    func testANewForegroundReplacesEitherKindOfColour() throws {
+        let font = NSFont.systemFont(ofSize: 20), all = NSRange(location: 0, length: 2)
+        let marked = NSAttributedString.Key("mark")
+        for key in [NSAttributedString.Key.foregroundColor, LoomCoreTextBackend.colorKey] {
+            let label = LoomCoreTextBackend.Label(input: NSAttributedString(string: "Ab", attributes: [
+                .font: font, key: key == .foregroundColor ? NSColor.red as Any : CGColor.red, marked: NSColor.blue,
+            ]))
+            let blue = NSAttributedString(string: "Ab", attributes: [.font: font, .foregroundColor: NSColor.blue])
+            XCTAssertEqual(try pixels(label.replacingForeground(.blue).line), try pixels(CTLineCreateWithAttributedString(blue)))
+            XCTAssertEqual(try pixels(label.replacingForeground(withAttribute: "mark").line), try pixels(CTLineCreateWithAttributedString(blue)))
+            XCTAssertFalse(try pixels(label.hidingGlyphs(in: [all]).line).contains { $0 != 0 })
+        }
     }
 
     func testLabelFastASCIIAndNewlinePredicates() {
@@ -601,6 +683,11 @@ final class PreparedTextSharingTests: XCTestCase {
         XCTAssertTrue(LoomCoreTextBackend.Label("Line 1\nLine 2", font: font).containsNewline)
         XCTAssertTrue(LoomCoreTextBackend.Label("Line 1\rLine 2", font: font).containsNewline)
         XCTAssertTrue(LoomCoreTextBackend.Label("Line 1\u{2028}Line 2", font: font).containsNewline)
+        for unit in (UInt16(0)...0x3000).filter({ $0 < 0x100 || $0 > 0x2000 }) + [0xFEFF, 0xFFFF] {
+            guard let scalar = Unicode.Scalar(unit) else { continue }
+            XCTAssertEqual(LoomCoreTextBackend.Label("a\(scalar)b", font: font).containsNewline, CharacterSet.newlines.contains(scalar), "\(unit)")
+        }
+        XCTAssertFalse(LoomCoreTextBackend.Label("a\u{1000A}😀b", font: font).containsNewline)
         XCTAssertFalse(LoomCoreTextBackend.Label("", font: font).containsNewline)
     }
 

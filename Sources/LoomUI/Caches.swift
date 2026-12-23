@@ -8,6 +8,7 @@ public enum LoomCaches {
     public static var imageBytes: Int {
         ImageLayer.cache.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
             + RadialRaster.cache.bytes + BarLayer.knobs.bytes + LoomStoryRingImage.cache.bytes + ChartTextCache.labels.bytes
+            + WaveformLayer.Bars.masks.bytes
     }
     public static var vectorBytes: Int { LoomVectorRender.cache.bytes + LoomIconRaster.shared.statistics.bytes }
 
@@ -25,6 +26,7 @@ public enum LoomCaches {
         BarLayer.knobs.removeAll()
         LoomStoryRingImage.cache.removeAll()
         ChartTextCache.clear()
+        WaveformLayer.Bars.masks.removeAll()
         SpinnerLayer.purgeFrames()
         LoomWallpaperGradient.purgeImages()
         FireTimerPainter.masks.removeAll()

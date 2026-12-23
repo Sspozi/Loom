@@ -34,4 +34,14 @@ final class FramePacingModeTests: XCTestCase {
         XCTAssertFalse(sample.paced)
         XCTAssertFalse(sample.capped)
     }
+
+    func testNonFiniteAndExtremeRatesDoNotTrap() {
+        XCTAssertNil(LoomFrameRateMode(setting: "inf"))
+        XCTAssertNil(LoomFrameRateMode(setting: "nan"))
+        XCTAssertEqual(LoomFrameRateMode(setting: "1e-20")?.divisor(top: 120), LoomFramePacer.lowest)
+        XCTAssertEqual(LoomFrameRateMode(setting: "1e-320")?.divisor(top: 120), LoomFramePacer.lowest)
+        XCTAssertEqual(LoomFrameRateMode.fixed(0).divisor(top: 120), 1)
+        XCTAssertEqual(LoomFrameRateMode.fixed(.nan).divisor(top: 120), 1)
+        XCTAssertEqual(LoomFrameRateMode.fixed(60).divisor(top: .infinity), 1)
+    }
 }

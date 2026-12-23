@@ -55,3 +55,33 @@ package protocol LoomFieldPartTarget: AnyObject {
     func focus(_ index: Int)
     func adjust(_ index: Int, up: Bool) -> Bool
 }
+
+extension LoomKeyFieldTarget {
+    package var canTakeKeyFocus: Bool { acceptsFocus && !isPassivePreview }
+}
+
+extension LoomKeyEntryTarget {
+    package func route(_ command: String, otherwise forward: () -> Void) {
+        if !perform(command: command) { forward() }
+    }
+
+    package func copySelection(to write: (String) -> Void) {
+        let value = selectedText
+        if !value.isEmpty { write(value) }
+    }
+
+    package func cutSelection(to write: (String) -> Void) {
+        guard let finish = cut() else { return }
+        copySelection(to: write)
+        finish()
+    }
+}
+
+package enum LoomKeyEntryChange {
+    case value, selection
+
+    package static func post(text: Bool, selection: Bool, notify: (Self) -> Void) {
+        if text { notify(.value) }
+        if text || selection { notify(.selection) }
+    }
+}

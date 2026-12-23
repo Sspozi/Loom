@@ -33,7 +33,7 @@ final class HostSounds: WindowsSoundHost {
 
 extension HostSounds: WindowsCursorHost {
     func applyCursor(_ resource: WindowsCursorResource) {}
-    func setCursorVisible(_ visible: Bool) {}
+    func setCursorVisible(_ visible: Bool) { loom_cursor_visible(visible) }
 }
 
 private final class HostSound: WindowsSoundPlayback {

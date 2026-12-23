@@ -8,6 +8,8 @@ public struct ChartLegendChip: Equatable {
     }
 
     public struct Sheen: Equatable {
+        public static let stops: [(at: Double, alpha: Double)] = [(0, 0.24), (0.6, 0), (1, 0)]
+
         public let frame: CGRect
         public let cornerRadius: CGFloat
     }

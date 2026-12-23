@@ -101,6 +101,39 @@ final class ThemeColourTests: XCTestCase {
         XCTAssertEqual(rgba(light.color(.alpha(.token("nope"), 0.5), default: "red")), [0xff, 0x3b, 0x30, 255])
     }
 
+    func testAColourIsMadeOnceAndEqualsAFreshOne() throws {
+        XCTAssertTrue(LoomTheme.rgb(0x123456) === LoomTheme.rgb(0x123456))
+        for theme in [LoomTheme.light, LoomTheme.dark] {
+            for text in ["accent@0.5", "accent@=0.3", "#12345678", "#ffffff|#1c1c1e@0.4", "#102030@0.5|text@=0.2"] {
+                let ref = try XCTUnwrap(ColorRef(string: text)), color = try XCTUnwrap(theme.resolve(ref))
+                XCTAssertTrue(theme.resolve(ref) === color, text)
+            }
+        }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        DispatchQueue.concurrentPerform(iterations: 6) { _ in
+            for _ in 0..<400 {
+                let hex = UInt32.random(in: 0...0xffffff), alpha = Bool.random() ? 1 : CGFloat.random(in: 0...1), part = CGFloat.random(in: 0...1)
+                let fresh = CGColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+                XCTAssertEqual(LoomTheme.rgb(hex, alpha), fresh)
+                var theme = LoomTheme.light
+                theme.colors["a"] = Bool.random() ? fresh : CGColor(colorSpace: space, components: [part, 1 - part, 0.5, alpha])
+                theme.colors["b"] = CGColor(gray: part, alpha: alpha)
+                for name in ["a", "b"] {
+                    XCTAssertEqual(theme.resolve(.alpha(.token(name), Double(part))), theme.colors[name]?.copy(alpha: alpha * part))
+                    XCTAssertEqual(theme.resolve(.fixed(.token(name), Double(part))), theme.colors[name]?.copy(alpha: part))
+                }
+            }
+        }
+    }
+
+    func testRememberedColoursAreLetGoWhenThereAreMany() {
+        let color = LoomTheme.rgb(0x314159, 0.265), faded = LoomTheme.faded(color, to: 0.1)
+        for step in 0..<UInt32(1024) { _ = LoomTheme.faded(LoomTheme.rgb(step, 0.123), to: 0.2) }
+        XCTAssertFalse(LoomTheme.rgb(0x314159, 0.265) === color)
+        XCTAssertFalse(LoomTheme.faded(color, to: 0.1) === faded)
+        XCTAssertEqual(LoomTheme.rgb(0x314159, 0.265), color)
+    }
+
     func testThemeSwitchPicksTheOtherSide() throws {
         let doc = try Document(data: LoomCompiler.compile("VStack { Text(\"Hello\").color(light: \"#000000\", dark: \"#ffffff\"); Rect().frame(width: 20, height: 20).background(.accent, opacity: 0.25).id(\"r\") }").encoded())
         let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 200, height: 100))

@@ -635,7 +635,7 @@ final class RichSpanTests: XCTestCase {
                     for run in CTLineGetGlyphRuns(line) as! [CTRun] {
                         let r = CTRunGetStringRange(run)
                         guard range.location >= r.location, range.location < r.location + r.length else { continue }
-                        return ((CTRunGetAttributes(run) as NSDictionary)[NSAttributedString.Key.foregroundColor] as? NSColor)?.usingColorSpace(.sRGB)
+                        return LoomCoreTextBackend.foregroundColor(CTRunGetAttributes(run) as NSDictionary)?.native.usingColorSpace(.sRGB)
                     }
                 }
                 return nil
@@ -663,14 +663,14 @@ final class RichSpanTests: XCTestCase {
             view.updateNow()
             let box = try XCTUnwrap(texts(view).first?.textLayout as? TextBox)
             let location = box.string.range(of: "screen").location
-            var found: NSColor?
+            var found: CGColor?
             for line in box.lines {
                 for run in CTLineGetGlyphRuns(line) as! [CTRun] {
                     let r = CTRunGetStringRange(run)
-                    if location >= r.location, location < r.location + r.length { found = (CTRunGetAttributes(run) as NSDictionary)[NSAttributedString.Key.foregroundColor] as? NSColor }
+                    if location >= r.location, location < r.location + r.length { found = LoomCoreTextBackend.foregroundColor(CTRunGetAttributes(run) as NSDictionary) }
                 }
             }
-            let color = try XCTUnwrap(found?.usingColorSpace(.sRGB))
+            let color = try XCTUnwrap(found?.native.usingColorSpace(.sRGB))
             XCTAssertEqual(color.greenComponent, CGFloat(0xAA) / 255, accuracy: 0.01)
             XCTAssertEqual(color.blueComponent, CGFloat(0x33) / 255, accuracy: 0.01)
         }

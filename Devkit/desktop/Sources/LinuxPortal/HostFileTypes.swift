@@ -5,53 +5,75 @@ struct HostFileTypes {
         let weight: Int
         let length: Int
         let type: String
-        let isExact: Bool
+        let database: Int
+
+        static func best(_ first: Rule?, _ second: Rule?) -> Rule? {
+            guard let first else { return second }
+            guard let second else { return first }
+            return (first.weight, first.length, -first.database) < (second.weight, second.length, -second.database) ? second : first
+        }
     }
 
-    private var names: [String: Rule] = [:]
-    private var suffixes: [String: Rule] = [:]
-    private var patterns: [(glob: String, rule: Rule)] = []
+    private struct Index {
+        var names: [String: Rule] = [:]
+        var suffixes: [String: Rule] = [:]
+        var patterns: [(glob: String, rule: Rule)] = []
+
+        mutating func add(_ glob: String, _ rule: Rule) {
+            let isWild = { (text: Substring) in text.contains { "*?[".contains($0) } }
+            if !isWild(glob[...]) {
+                names[glob] = Rule.best(names[glob], rule)
+            } else if glob.hasPrefix("*."), !isWild(glob.dropFirst()) {
+                let suffix = String(glob.dropFirst())
+                suffixes[suffix] = Rule.best(suffixes[suffix], rule)
+            } else {
+                patterns.append((glob, rule))
+            }
+        }
+
+        func bestGlob(for name: String) -> Rule? {
+            var found: Rule?
+            for dot in name.indices where name[dot] == "." {
+                found = Rule.best(found, suffixes[String(name[dot...])])
+            }
+            for (glob, rule) in patterns where fnmatch(glob, name, 0) == 0 {
+                found = Rule.best(found, rule)
+            }
+            return found
+        }
+    }
+
+    private var sensitive = Index()
+    private var insensitive = Index()
 
     init(databases: [String]) {
-        for database in databases {
+        for (order, database) in databases.enumerated() {
             guard let text = try? String(contentsOfFile: database + "/mime/globs2", encoding: .utf8) else { continue }
+            var previousSensitive: ArraySlice<Substring>?
             for line in text.split(separator: "\n") where !line.hasPrefix("#") {
-                add(line.split(separator: ":", omittingEmptySubsequences: false).map(String.init))
+                let fields = line.split(separator: ":", omittingEmptySubsequences: false)
+                let caseSensitive = fields.count > 3 && fields[3].split(separator: ",").contains("cs")
+                let unflaggedTwin = fields.count == 3 && fields.prefix(3) == previousSensitive
+                previousSensitive = caseSensitive ? fields.prefix(3) : nil
+                if fields.count >= 3, !unflaggedTwin { add(fields, database: order, caseSensitive: caseSensitive) }
             }
         }
     }
 
     func type(forFileName name: String) -> String? {
-        let found = best(name, isExact: true) ?? best(name.lowercased(), isExact: false)
-        return found?.type
+        let folded = name.lowercased()
+        if let literal = Rule.best(sensitive.names[name], insensitive.names[folded]) { return literal.type }
+        return Rule.best(sensitive.bestGlob(for: name), insensitive.bestGlob(for: folded))?.type
     }
 
-    private mutating func add(_ fields: [String]) {
-        guard fields.count >= 3, let weight = Int(fields[0]), !fields[2].isEmpty, fields[2] != "__NOGLOBS__" else { return }
-        let glob = fields[2]
-        let rule = Rule(weight: weight, length: glob.count, type: fields[1], isExact: fields.dropFirst(3).contains { $0.split(separator: ",").contains("cs") })
-        let isWild = { (text: Substring) in text.contains { "*?[".contains($0) } }
-        if !isWild(glob[...]) {
-            keep(rule, at: glob, in: \.names)
-        } else if glob.hasPrefix("*."), !isWild(glob.dropFirst()) {
-            keep(rule, at: String(glob.dropFirst()), in: \.suffixes)
+    private mutating func add(_ fields: [Substring], database: Int, caseSensitive: Bool) {
+        guard let weight = Int(fields[0]), !fields[2].isEmpty, fields[2] != "__NOGLOBS__" else { return }
+        let glob = String(fields[2])
+        let rule = Rule(weight: weight, length: glob.count, type: String(fields[1]), database: database)
+        if caseSensitive {
+            sensitive.add(glob, rule)
         } else {
-            patterns.append((glob, rule))
+            insensitive.add(glob.lowercased(), rule)
         }
-    }
-
-    private mutating func keep(_ rule: Rule, at key: String, in rules: WritableKeyPath<HostFileTypes, [String: Rule]>) {
-        if let known = self[keyPath: rules][key], known.weight >= rule.weight { return }
-        self[keyPath: rules][key] = rule
-    }
-
-    private func best(_ name: String, isExact: Bool) -> Rule? {
-        var found: [Rule] = []
-        if let rule = names[name] { found.append(rule) }
-        for dot in name.indices where name[dot] == "." {
-            if let rule = suffixes[String(name[dot...])] { found.append(rule) }
-        }
-        found += patterns.filter { fnmatch($0.glob, name, 0) == 0 }.map(\.rule)
-        return found.filter { isExact || !$0.isExact }.max { ($0.weight, $0.length) < ($1.weight, $1.length) }
     }
 }

@@ -1,6 +1,6 @@
 # Loom developer CLI
 
-On Linux, `swift run loomc new screen screens/demo.send` creates a screen, test and mock data. The Linux command supports `new` for screens, components and plugins. The generated Swift plugin still needs a macOS LoomView host.
+On Linux and Windows, `swift build --product loomc` builds the portable CLI, which compiles `.loom` documents (`-o`, `--dump`, `--skip-modules`, `--profile`, `--prelude`, `--library`), exports host profiles (`export-profile`), searches embedded docs (`docs`), and scaffolds files (`new screen|component|plugin`). The generated Swift plugin still needs a macOS LoomView host.
 
 `loomc`: compile, check, test, screenshot, inspect, profile and replay Loom documents without a host app, plus fixture tests and mock scenarios. Read it to verify a document from a terminal or CI, or to write tests for a screen. The editor's matching panes are in [editor.md](editor.md).
 

@@ -46,7 +46,6 @@ public final class WindowsPlatform: PlatformServicing {
         base = Platform.current
         self.secrets = secrets ?? base.secrets
         self.notifications = notifications ?? base.notifications
-        cursor = HostCursor(over: base.cursor)
         input = idle.map { [base] in HostInput(base: base.input, idle: $0) } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
         application = items == nil && appearance == nil && taskbar == nil ? base.application
@@ -62,8 +61,10 @@ public final class WindowsPlatform: PlatformServicing {
         network = WindowsNetwork(source: HostNetwork())
         capturePermissions = WindowsCapturePermissions(host: HostCapture(), deliver: Self.onMain)
         location = WindowsLocation(host: HostLocation(), onMain: Self.onMain)
-        sounds = WindowsFeedback(cursorHost: HostSounds(), soundHost: HostSounds())
         processUsage = WindowsProcessUsage(times: HostProcessUsage.times, privateBytes: HostProcessUsage.privateBytes)
+        let feedback = WindowsFeedback(cursorHost: HostSounds(), soundHost: HostSounds())
+        sounds = feedback
+        cursor = HostCursor(over: feedback)
         #else
         workspace = base.workspace
         screens = base.screens
@@ -74,6 +75,7 @@ public final class WindowsPlatform: PlatformServicing {
         location = base.location
         sounds = base.sounds
         processUsage = base.processUsage
+        cursor = HostCursor(over: base.cursor)
         #endif
     }
 

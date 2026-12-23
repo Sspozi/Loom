@@ -1,4 +1,5 @@
 import XCTest
+import LoomCore
 @testable import LoomUI
 
 final class ModalClosingTests: XCTestCase {

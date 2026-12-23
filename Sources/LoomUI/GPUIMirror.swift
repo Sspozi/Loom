@@ -971,6 +971,14 @@ final class GPUIMirror {
         let state = node.state
         let isGlass = node.kind == .material || state.isGlassContainer
         if isGlass || state.isHostedGlass { volatile += 1 }
+        if node.kind == .plain, !isGlass, !state.masksToBounds, state.shadowOpacity == 0,
+           state.background == 0, state.borderWidth == 0, state.contents == nil, state.drawing == nil,
+           !state.checksBlend || sublayers.isEmpty {
+            let first = items.count
+            if !sublayers.isEmpty { children(of: node, sublayers: sublayers) }
+            if items.count > first { statistics.drawn += 1 }
+            return
+        }
         let glassTint = isGlass ? glass(node) : 0
         let rect = node.rect
         if node.kind == .native {

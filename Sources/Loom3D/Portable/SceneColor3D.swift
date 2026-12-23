@@ -7,7 +7,7 @@ enum SceneColor3D {
         if let i = v.asInt, i >= 0, i <= 0xFFFFFF { rgb = i }
         if case var .string(s) = v {
             if s.hasPrefix("#") { s.removeFirst() }
-            if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
+            if s.count == 3, s.allSatisfy({ $0.isASCII && $0.isHexDigit }) { s = s.map { "\($0)\($0)" }.joined() }
             if s.count == 6 || s.count == 8, let n = UInt32(s, radix: 16) {
                 if s.count == 8 {
                     let r = (n >> 24) & 255, g = (n >> 16) & 255, b = (n >> 8) & 255, a = n & 255

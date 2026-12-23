@@ -167,19 +167,20 @@ The scale pivots on the checkmark's bottom-right corner (translate(w/2, h/2) · 
 
 ### SVG support
 
-`Svg(…)` takes constant SVG text (starting with `<`) or a file name. The compiler looks next to the `.loom` source (`loomc`) or uses the host resolver (main bundle by default). Names must be relative and contain no `..`.
-Compilation parses and validates SVG and stores each distinct drawing once in the `.loomb`, with no runtime parsing. A one-axis `frame` (including a percentage) preserves the drawing's aspect ratio.
+`Svg(…)` takes literal SVG (`<…>`) or a relative path without `..`, resolved beside the `.loom` file by `loomc` or by the host (default: main bundle).
+Each drawing is validated and compiled once per `.loomb`. A one-axis `frame`, even in percent, keeps its aspect ratio.
 
 - **Drawn:** `path` (the whole grammar;
   arcs become cubics), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `transform-origin`, `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
   `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `pathLength`, `paint-order`, `fill-rule`, `clip-rule`, `opacity`, `fill-opacity`, `stroke-opacity`, `color`/`currentColor`, `display`, `visibility`, `linearGradient` and `radialGradient` (`gradientUnits`, `gradientTransform`, `spreadMethod`, focal points, stops with `stop-opacity`, `href` inheritance),
   `clipPath` (both units, also clipped itself) and the same properties inside `style="…"` and `<style>` sheets. Colours: hex, `rgb()`/`rgba()`, `hsl()`/`hsla()` and the CSS names. Lengths take `px`, `pt`, `mm`, `cm`, `in`, `em` and `%`.
-- **Ignored with a compile warning:** `script` (never run), `on…` event attributes, external references (`href`/`url()` outside the document), `foreignObject`, `image`, `filter`, `mask`, `pattern`, `marker`, `text`, CSS variables, SMIL animations, `clip-path` on one of several clip shapes. Only XML entities and character references are expanded.
+- **Markers.** Set `marker-start`, `marker-mid`, `marker-end` or `marker` to `url(#id)`. `orient` accepts angles, `auto` and `auto-start-reverse`. Only solid `context-fill` and `context-stroke` work. Gradient context paints and markers under `objectBoundingBox` clips are skipped with a warning.
+- **Ignored with a compile warning:** `script` (never run), `on…` event attributes, external references (`href`/`url()` outside the document), `foreignObject`, `image`, `filter`, `mask`, `pattern`, `text`, CSS variables, SMIL animations, `clip-path` on one of several clip shapes. Only XML entities and character references are expanded.
 - **`<style>` selectors:** type, `*`, `.class`, `#id`, `[name]`, `[name=value]` and `:root`, joined by a space or `>`. Others, `transform` and `@media` conditions warn.
 - **`switch`:** draws the first supported child with no `requiredExtensions`.
 - **Limits.** App and user documents: 50,000 elements, 1,000,000 path points, 256 stops per gradient, nesting 48, `use` depth 8, 8 MB of SVG. Untrusted: 2,000 elements, 40,000 points, 32 stops, nesting 24, `use` depth 4, 256 KB. Expanded `use` copies count as elements. Decoding a `.loomb` checks these limits and every index, range and number again.
-- **Rendering.** A layer-mode drawing is one CAShapeLayer per fill or stroke and a masked CAGradientLayer per gradient paint, built once per size and colours. A bitmap is drawn with Core Graphics once per size, backing scale, `currentColor` and tint, and shared by every view showing it (a bounded cache, purged on memory pressure); a theme switch draws it again.
-  Inside a flattened list row an `Svg` is drawn into the row's bitmap. `tint(.token)` recolours the whole drawing (a template icon).
+- **Rendering.** Layer mode uses one CAShapeLayer per fill or stroke and a masked CAGradientLayer per gradient. Views share a bounded Core Graphics bitmap cache keyed by size, scale, `currentColor` and tint. Memory pressure purges it.
+  Flattened rows draw `Svg` into their bitmap. `tint(.token)` recolours the whole drawing.
 
 ## Layout
 

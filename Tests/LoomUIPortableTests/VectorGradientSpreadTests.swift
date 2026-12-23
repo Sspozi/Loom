@@ -88,4 +88,13 @@ final class VectorGradientSpreadTests: XCTestCase {
         XCTAssertEqual(spread.start, CGPoint(x: 300, y: 0))
         XCTAssertEqual(spread.end, CGPoint(x: 301, y: 0))
     }
+
+    func testAGradientTooShortToCountItsPeriodsStillGetsOne() throws {
+        let away = CGRect(x: 600, y: 0, width: 100, height: 100)
+        for end: Float in [1e-18, -1e-18] {
+            let spread = try XCTUnwrap(VectorGradientSpread(gradient([0, 0, end, 0], spread: 2), covering: away))
+            check(spread.offsets, [0, 1])
+            XCTAssertEqual(spread.colors, [red, blue])
+        }
+    }
 }

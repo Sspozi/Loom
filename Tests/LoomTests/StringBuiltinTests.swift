@@ -330,6 +330,21 @@ final class StringBuiltinTests: XCTestCase {
         }
     }
 
+    func testContainsSurvivesAPartThatEndsInNUL() throws {
+        for letter in ["й", "é", "日", "👍", "ß", "a"] {
+            for tail in ["\0", "\0\0", "\0a"] {
+                XCTAssertFalse(LoomText.contains(letter, letter + tail), letter)
+                XCTAssertFalse(LoomText.contains("5 " + letter, letter + tail), letter)
+                XCTAssertTrue(LoomText.contains("5 " + letter + tail + "!", letter + tail), letter)
+            }
+        }
+        XCTAssertTrue(LoomText.contains("a\0й", "\0"))
+        let source = "state result = nil\non go() { result = contains(\"й\", jsonParse(\"\\\"й\\\\u0000\\\"\")) }\nText(\"\")"
+        let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .untrusted), trust: .untrusted)
+        _ = runtime.handle("go")
+        XCTAssertEqual(runtime.value(of: "result"), .bool(false))
+    }
+
     func testContainsMatchesTheStandardLibraryAroundGraphemeAndSpellingEdges() {
         let pieces = ["a", "e", "s", "k", "K", " ", ";", "`", "<", "\r", "\n", "п", "р", "и", "й", "е", "ё", "Я", "é", "ß", "\u{301}", "\u{306}", "\u{308}", "\u{338}", "\u{200D}",
                       "\u{FE0F}", "\u{600}", "\u{93C}", "\u{903}", "\u{212A}", "\u{37E}", "\u{1FEF}", "\u{AD}", "\u{85}", "👍", "🏽", "🇺", "🇦", "ا", "ل", "日", "ᄀ", "ᅡ", "क", "\u{94D}", "—", "…"]

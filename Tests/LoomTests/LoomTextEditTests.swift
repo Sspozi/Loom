@@ -339,4 +339,31 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(field.text, "xe\u{301}b")
         XCTAssertEqual(field.utf16Selection, LoomUTF16Range(start: 3, end: 3))
     }
+
+    func testReplacingAPartOfTheDraftKeepsTheLimitAndTheFilter() {
+        var limited = LoomTextEdit("12", limit: 3)
+        limited.mark(with: "abcd")
+        XCTAssertTrue(limited.replace(2..<3, with: "x"))
+        XCTAssertNil(limited.marked)
+        XCTAssertEqual(limited.text, "12x")
+
+        var digits = LoomTextEdit("")
+        digits.allow = "[0-9]"
+        digits.mark(with: "ab")
+        XCTAssertTrue(digits.replace(0..<1, with: "1"))
+        XCTAssertNil(digits.marked)
+        XCTAssertEqual(digits.text, "1")
+
+        var ended = LoomTextEdit("")
+        ended.allow = "[0-9]"
+        ended.mark(with: "ab")
+        XCTAssertTrue(ended.replace(2..<2, with: ""))
+        XCTAssertNil(ended.marked)
+        XCTAssertEqual(ended.text, "")
+
+        var whole = LoomTextEdit("12", limit: 4)
+        whole.mark(with: "abcd")
+        XCTAssertTrue(whole.replace(with: "xy"))
+        XCTAssertEqual(whole.text, "12xy")
+    }
 }

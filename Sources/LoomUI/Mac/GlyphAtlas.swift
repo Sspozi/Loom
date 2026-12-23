@@ -84,6 +84,7 @@ struct LoomGlyphAtlas {
         if let font { hash = Int(bitPattern: UInt(CFHash(font))) }
         if let ink {
             hash = hash &* 31 &+ Int(bitPattern: UInt(CFHash(ink as CFTypeRef)))
+            hash = hash &* 31 &+ (LoomCoreTextBackend.color(ink)?.components ?? []).hashValue
         }
         return hash
     }

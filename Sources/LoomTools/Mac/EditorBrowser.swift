@@ -2,7 +2,7 @@ import AppKit
 import LoomCore
 import LoomUI
 
-public struct LoomEditorBrowserItem {
+public struct LoomEditorBrowserItem: EditorBrowserEntry {
     public var title: String
     public var subtitle: String
     public var section: String
@@ -34,18 +34,9 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     public private(set) var openTabs: [Int] = []
     public private(set) var isSidebarVisible: Bool
     public private(set) var hoveredSidebarRow: Int?
-    public var filterQuery: String { currentFilterQuery }
+    public var filterQuery: String { sidebar.filterQuery }
 
-    private let items: [LoomEditorBrowserItem]
-    private var shown: [Int]
-    private var rows: [Row] = []
-    private var collapsedSections: Set<String> = []
-    private var currentFilterQuery = ""
-
-    private enum Row {
-        case header(String, Int)
-        case item(Int)
-    }
+    private var sidebar: EditorBrowserModel<LoomEditorBrowserItem>
 
     private let split = NSSplitView()
     private let sidebarEffect = NSVisualEffectView()
@@ -89,15 +80,13 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     private var sidebarBeforeFocus: Bool?
 
     public init(items: [LoomEditorBrowserItem], selected: Int = 0, frame: NSRect = NSRect(x: 0, y: 0, width: 1440, height: 820), warmCapacity: Int = 4, cacheIdentity: (() -> AnyHashable?)? = nil, layoutStore: LoomEditorLayoutStore = .shared) {
-        self.items = items
-        self.shown = Array(items.indices)
+        sidebar = EditorBrowserModel(items: items)
         self.warmCapacity = max(0, warmCapacity)
         self.cacheIdentity = cacheIdentity
         self.identity = cacheIdentity?()
         self.layoutStore = layoutStore
         self.isSidebarVisible = !layoutStore.sidebarCollapsed
         super.init(frame: frame)
-        rebuildRows()
         build()
         applySidebarAppearance()
         layoutSubtreeIfNeeded()
@@ -136,7 +125,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
 
     private func refreshVisibleRowsAppearance() {
         let dark = isDark
-        for rowIndex in 0..<rows.count {
+        for rowIndex in 0..<sidebar.rows.count {
             if let rowView = list.rowView(atRow: rowIndex, makeIfNecessary: false) as? SidebarRowView {
                 rowView.isDark = dark
                 rowView.needsDisplay = true
@@ -180,7 +169,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         sidebarTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         sidebarCount.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         sidebarCount.setContentCompressionResistancePriority(.required, for: .horizontal)
-        sidebarCount.stringValue = "\(items.count)"
+        sidebarCount.stringValue = "\(sidebar.items.count)"
 
         sidebarToggleButton.bezelStyle = .regularSquare
         sidebarToggleButton.isBordered = false
@@ -414,7 +403,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
 
     public func setHoveredSidebarRow(_ row: Int?) {
         let valid = row.flatMap { r -> Int? in
-            guard r >= 0, r < rows.count, case .item = rows[r] else { return nil }
+            guard r >= 0, r < sidebar.rows.count, case .item = sidebar.rows[r] else { return nil }
             return r
         }
         guard valid != hoveredSidebarRow else { return }
@@ -426,19 +415,19 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     }
 
     public func sidebarRowHeight(forItemIndex index: Int) -> CGFloat? {
-        guard let r = row(of: index) else { return nil }
+        guard let r = sidebar.row(of: index) else { return nil }
         return tableView(list, heightOfRow: r)
     }
 
     public func sidebarRowRectInWindow(forItemIndex index: Int) -> NSRect? {
-        guard isSidebarVisible, let r = row(of: index), r >= 0, r < rows.count else { return nil }
+        guard isSidebarVisible, let r = sidebar.row(of: index), r >= 0, r < sidebar.rows.count else { return nil }
         let rect = list.rect(ofRow: r)
         guard !rect.isEmpty else { return nil }
         return list.convert(rect.insetBy(dx: 8, dy: 1), to: nil)
     }
 
     public func sidebarRowShowsSecondaryText(forItemIndex index: Int) -> Bool {
-        guard let r = row(of: index),
+        guard let r = sidebar.row(of: index),
               let cell = list.view(atColumn: 0, row: r, makeIfNecessary: true) as? SidebarItemCellView else {
             return false
         }
@@ -446,7 +435,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     }
 
     private func updateRowVisualState(_ rowIndex: Int) {
-        guard rowIndex >= 0, rowIndex < rows.count else { return }
+        guard rowIndex >= 0, rowIndex < sidebar.rows.count else { return }
         let selected = list.selectedRow == rowIndex
         let hovered = hoveredSidebarRow == rowIndex
         if let rowView = list.rowView(atRow: rowIndex, makeIfNecessary: false) as? SidebarRowView {
@@ -537,7 +526,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
 
     public func openQuickOpen() {
         guard let window else { return }
-        let entries: [EditorPaletteEntry] = items.enumerated().map { idx, item in
+        let entries: [EditorPaletteEntry] = sidebar.items.enumerated().map { idx, item in
             let sectionLabel = item.section.isEmpty ? item.subtitle : (item.subtitle.isEmpty ? item.section : "\(item.section) · \(item.subtitle)")
             return EditorPaletteEntry(id: "\(idx)", title: item.title, subtitle: sectionLabel, icon: Self.sectionIcon(item.section), shortcut: "", keywords: "\(item.section) \(item.subtitle)")
         }
@@ -573,44 +562,21 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         layoutStore.sidebarWidth = sidebarEffect.frame.width
     }
 
-    private func rebuildRows() {
-        rows = []
-        var sectionCounts: [String: Int] = [:]
-        for i in shown { sectionCounts[items[i].section, default: 0] += 1 }
-        var section: String?
-        let filtering = !currentFilterQuery.isEmpty
-        for i in shown {
-            let sec = items[i].section
-            if !sec.isEmpty && sec != section {
-                rows.append(.header(sec, sectionCounts[sec] ?? 0))
-            }
-            section = sec
-            if filtering || !collapsedSections.contains(sec) {
-                rows.append(.item(i))
-            }
-        }
-    }
-
-    private func row(of index: Int) -> Int? {
-        rows.firstIndex { if case let .item(i) = $0 { return i == index } else { return false } }
-    }
-
     public var selectedIndex: Int? {
         let r = list.selectedRow
-        guard r >= 0 && r < rows.count, case let .item(i) = rows[r] else { return nil }
+        guard r >= 0 && r < sidebar.rows.count, case let .item(i) = sidebar.rows[r] else { return nil }
         return i
     }
 
     public func select(_ index: Int) {
-        guard items.indices.contains(index) else { return }
-        let sec = items[index].section
-        if collapsedSections.contains(sec) {
-            collapsedSections.remove(sec)
-            rebuildRows()
+        guard sidebar.items.indices.contains(index) else { return }
+        let sec = sidebar.items[index].section
+        if sidebar.collapsedSections.contains(sec) {
+            sidebar.toggle(sec)
             list.reloadData()
         }
         let previousRow = list.selectedRow
-        if let row = row(of: index) {
+        if let row = sidebar.row(of: index) {
             selectingRow = true
             list.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             refreshSelectionHeights(previous: previousRow, current: row)
@@ -622,8 +588,8 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
 
     private func refreshSelectionHeights(previous: Int, current: Int) {
         var changed = IndexSet()
-        if previous >= 0 && previous < rows.count { changed.insert(previous) }
-        if current >= 0 && current < rows.count { changed.insert(current) }
+        if previous >= 0 && previous < sidebar.rows.count { changed.insert(previous) }
+        if current >= 0 && current < sidebar.rows.count { changed.insert(current) }
         if !changed.isEmpty {
             list.noteHeightOfRows(withIndexesChanged: changed)
             for idx in changed {
@@ -673,7 +639,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         tabsHeightConstraint?.constant = showTabs ? 30 : 0
         guard showTabs else { return }
         let tabValues: [Value] = openTabs.map { idx in
-            let item = items[idx]
+            let item = sidebar.items[idx]
             return .record(LoomRecord([
                 "index": .int(idx),
                 "title": .string(item.title),
@@ -704,7 +670,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         let order = [requested, active].compactMap { $0 } + editorLRU.reversed()
         var refreshed: Set<Int> = []
         for index in order where refreshed.insert(index).inserted {
-            guard let view = warm[index], let config = items[index].make() else { continue }
+            guard let view = warm[index], let config = sidebar.items[index].make() else { continue }
             originalSources[index] = config.source
             if drafts[index] == config.source { drafts[index] = nil }
             view.reloadCompilationInputs(config, source: drafts[index] ?? config.source)
@@ -739,9 +705,9 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
             show(view, index: index)
             return
         }
-        guard var config = items[index].make() else {
+        guard var config = sidebar.items[index].make() else {
             requested = nil
-            loading.stringValue = "  \(items[index].title) is unavailable  "
+            loading.stringValue = "  \(sidebar.items[index].title) is unavailable  "
             loading.isHidden = false
             return
         }
@@ -780,7 +746,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
             }
             if self.requested == index && self.active != index { self.show(view, index: index) }
         }
-        loading.stringValue = "  Loading \(items[index].title)…  "
+        loading.stringValue = "  Loading \(sidebar.items[index].title)…  "
         loading.isHidden = false
         if editor == nil { display(view) }
         if let cached {
@@ -825,7 +791,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         editorLRU.append(index)
         if editorLRU.count > max(1, warmCapacity), let oldest = editorLRU.first { discardEditor(oldest) }
         syncTabsBar()
-        onSelect?(items[index])
+        onSelect?(sidebar.items[index])
     }
 
     private func display(_ view: LoomEditorView) {
@@ -872,37 +838,35 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
 
     @objc private func sidebarClicked() {
         let clicked = list.clickedRow
-        guard clicked >= 0 && clicked < rows.count, case let .header(section, _) = rows[clicked] else { return }
-        if collapsedSections.contains(section) { collapsedSections.remove(section) }
-        else { collapsedSections.insert(section) }
+        guard clicked >= 0 && clicked < sidebar.rows.count, case let .header(section, _) = sidebar.rows[clicked] else { return }
+        sidebar.toggle(section)
         let current = requested
-        rebuildRows()
         selectingRow = true
         list.reloadData()
-        if let current, let r = row(of: current) {
+        if let current, let r = sidebar.row(of: current) {
             list.selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false)
             refreshSelectionHeights(previous: -1, current: r)
         }
         selectingRow = false
     }
 
-    public func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    public func numberOfRows(in tableView: NSTableView) -> Int { sidebar.rows.count }
 
     public func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
         false
     }
 
     public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        if case .header = rows[row] { return false }
+        if case .header = sidebar.rows[row] { return false }
         return true
     }
 
     public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        switch rows[row] {
+        switch sidebar.rows[row] {
         case .header:
             return row == 0 ? 24 : 30
         case let .item(index):
-            if tableView.selectedRow == row && !items[index].subtitle.isEmpty {
+            if tableView.selectedRow == row && !sidebar.items[index].subtitle.isEmpty {
                 return 44
             }
             return 32
@@ -910,7 +874,7 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     }
 
     public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        if case .header = rows[row] {
+        if case .header = sidebar.rows[row] {
             return NSTableRowView()
         }
         let id = NSUserInterfaceItemIdentifier("sidebar.row")
@@ -922,14 +886,14 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        switch rows[row] {
+        switch sidebar.rows[row] {
         case let .header(title, count):
             let id = NSUserInterfaceItemIdentifier("sidebar.header")
             let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? SidebarSectionHeaderCell) ?? SidebarSectionHeaderCell(identifier: id)
-            cell.configure(title: title, count: count, collapsed: collapsedSections.contains(title), isFirst: row == 0, dark: isDark)
+            cell.configure(title: title, count: count, collapsed: sidebar.collapsedSections.contains(title), isFirst: row == 0, dark: isDark)
             return cell
         case let .item(index):
-            let item = items[index]
+            let item = sidebar.items[index]
             let id = NSUserInterfaceItemIdentifier("sidebar.item")
             let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? SidebarItemCellView) ?? SidebarItemCellView(identifier: id)
             let isSelected = tableView.selectedRow == row
@@ -958,25 +922,16 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
     }
 
     private func applySearchFilter(_ raw: String) {
-        let previousQuery = currentFilterQuery.lowercased()
-        currentFilterQuery = raw
-        let query = raw.lowercased()
-        guard query != previousQuery else { return }
-        let matches = items.indices.filter { query.isEmpty || items[$0].title.lowercased().contains(query) || items[$0].subtitle.lowercased().contains(query) || items[$0].section.lowercased().contains(query) }
-        let filterModeChanged = query.isEmpty != previousQuery.isEmpty
-        if filterModeChanged || matches.count != shown.count {
-            sidebarCount.stringValue = query.isEmpty ? "\(items.count)" : "\(matches.count)/\(items.count)"
-        }
-        guard matches != shown || (filterModeChanged && !collapsedSections.isEmpty) else { return }
+        let change = sidebar.applySearchFilter(raw)
+        if let count = change.count { sidebarCount.stringValue = count }
+        guard change.reload else { return }
         let current = requested
-        shown = matches
-        emptySearchView.isHidden = !shown.isEmpty || items.isEmpty
+        emptySearchView.isHidden = !sidebar.showsEmptySearch
         listScroll.isHidden = !emptySearchView.isHidden
         hoveredSidebarRow = nil
-        rebuildRows()
         selectingRow = true
         list.reloadData()
-        if let current = current, let row = row(of: current) {
+        if let current = current, let row = sidebar.row(of: current) {
             list.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             lastSelectedRow = row
             refreshSelectionHeights(previous: -1, current: row)
@@ -993,8 +948,8 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
             if sidebarEffect.bounds.contains(inSidebar) {
                 let inList = list.convert(point, from: nil)
                 let hitRow = list.row(at: inList)
-                if hitRow >= 0, hitRow < rows.count, case let .item(index) = rows[hitRow] {
-                    let item = items[index]
+                if hitRow >= 0, hitRow < sidebar.rows.count, case let .item(index) = sidebar.rows[hitRow] {
+                    let item = sidebar.items[index]
                     let isPlugin = item.pluginID != nil || item.pluginContext != nil
                         || item.section.lowercased().contains("plugin")
                         || item.section.lowercased().contains("assistant")

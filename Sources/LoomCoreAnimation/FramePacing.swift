@@ -216,7 +216,7 @@ public enum LoomFrameRateMode: Equatable {
         case "auto": self = .auto
         case "native", "max": self = .native
         default:
-            guard let rate = Double(setting), rate > 0 else { return nil }
+            guard let rate = Double(setting), rate.isFinite, rate > 0 else { return nil }
             self = rate >= 120 ? .native : .fixed(rate)
         }
     }
@@ -225,7 +225,10 @@ public enum LoomFrameRateMode: Equatable {
         switch self {
         case .auto: return nil
         case .native: return 1
-        case .fixed(let rate): return min(LoomFramePacer.lowest, max(1, Int((top / rate).rounded())))
+        case .fixed(let rate):
+            guard rate.isFinite, rate > 0, top.isFinite, top > 0 else { return 1 }
+            let ratio = (top / rate).rounded()
+            return Int(min(Double(LoomFramePacer.lowest), max(1, ratio)))
         }
     }
 }

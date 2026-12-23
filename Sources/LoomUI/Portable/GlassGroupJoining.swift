@@ -98,25 +98,3 @@ struct LoomGlassSurroundings<Layer: LoomGlassNeighbor> where Layer.Related == La
         return false
     }
 }
-
-enum LoomGlassTierChoice: Equatable {
-    case join(Int)
-    case make
-    case refuse
-
-    static func next(blends: Bool, tiers: Int, limit: Int, hasRoom: (Int) -> Bool, isCovered: () -> Bool) -> Self {
-        if blends { return tiers > 0 ? .join(0) : .make }
-        let free = (0..<tiers).first(where: hasRoom)
-        if free == nil, tiers >= limit { return .refuse }
-        if isCovered() { return .refuse }
-        return free.map { .join($0) } ?? .make
-    }
-
-    static func hasRoom<Members: Sequence>(for frame: CGRect, beside members: Members, spacing: CGFloat, placed: (Members.Element) -> CGRect) -> Bool {
-        let gap = spacing + 0.5
-        return !members.contains { member in
-            let other = placed(member)
-            return !other.isNull && other.insetBy(dx: -gap, dy: -gap).intersects(frame)
-        }
-    }
-}

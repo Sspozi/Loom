@@ -264,6 +264,37 @@ final class GPUIMirrorShapesTests: XCTestCase {
         XCTAssertEqual(mirror.resources.pathCount, 0)
     }
 
+    func testNativeMaterialsAreReadFromTheirViews() throws {
+        let view = NSVisualEffectView(frame: rect)
+        view.wantsLayer = true
+        let layer = try XCTUnwrap(view.layer)
+        for dark in [false, true] {
+            view.appearance = NSAppearance.loom(dark: dark)
+            XCTAssertEqual(layer.isHostDark, dark)
+            XCTAssertEqual(Renderer.lightness(layer.hostWindowBackground) < 0.5, dark)
+        }
+        for mode in [NSVisualEffectView.BlendingMode.withinWindow, .behindWindow] {
+            view.blendingMode = mode
+            XCTAssertEqual(layer.hostMaterial, .blur(withinWindow: mode == .withinWindow))
+        }
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: rect)
+            glass.wantsLayer = true
+            glass.cornerRadius = 12
+            XCTAssertEqual(glass.layer?.hostMaterial, .glass(cornerRadius: 12))
+        }
+        XCTAssertNil(CALayer().hostMaterial)
+        XCTAssertFalse(CALayer().isHostDark)
+    }
+
+    func testTheFiltersOfALayerAreReadBack() throws {
+        let layer = CALayer()
+        XCTAssertNil(LoomBackdropFilters(layer))
+        layer.backgroundFilters = [try XCTUnwrap(LoomAlphaFilter.blur(12)), try XCTUnwrap(LoomBackdropFilter.colorControls(saturation: 1.5, brightness: 0.25))]
+        let filters = try XCTUnwrap(LoomBackdropFilters(layer))
+        XCTAssertEqual([filters.blur, filters.saturation, filters.brightness], [12, 1.5, 0.25])
+    }
+
     func testMaterials() throws {
         let window = NSVisualEffectView(frame: rect)
         window.wantsLayer = true

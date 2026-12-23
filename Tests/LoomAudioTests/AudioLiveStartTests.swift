@@ -51,6 +51,22 @@ final class AudioLiveStartTests: XCTestCase {
         XCTAssertTrue(wait(timeout: 2) { self.session.voices.contains { $0.active && $0.player.isPlaying } })
     }
 
+    func testTheMainThreadStaysFreeUntilTheFirstSoundAfterARestartPlays() {
+        var longest = 0.0
+        func timed<T>(_ work: () -> T) -> T {
+            let began = CACurrentMediaTime()
+            defer { longest = max(longest, CACurrentMediaTime() - began) }
+            return work()
+        }
+        XCTAssertTrue(timed { session.play(tone(), loop: true) })
+        let deadline = CACurrentMediaTime() + 3
+        while !timed({ session.voices.contains { $0.player.isPlaying } }), CACurrentMediaTime() < deadline {
+            timed { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002)) }
+        }
+        XCTAssertTrue(session.voices.contains { $0.player.isPlaying })
+        XCTAssertLessThan(longest, 0.1, "the main thread waited \(Int(longest * 1000)) ms")
+    }
+
     func testStartWithdrawnBeforeTheOutputRendersNeverPlays() {
         XCTAssertTrue(session.play(tone(), key: "a"))
         session.stop(key: "a", fade: 0)
@@ -61,7 +77,7 @@ final class AudioLiveStartTests: XCTestCase {
 
     func testPendingStartIsDroppedWhenTheEngineStops() {
         XCTAssertTrue(session.play(tone()))
-        engine.engine.pause()
+        engine.driver.pause()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(engine.droppedStarts, 1)
         XCTAssertFalse(session.voices.contains { $0.player.isPlaying })

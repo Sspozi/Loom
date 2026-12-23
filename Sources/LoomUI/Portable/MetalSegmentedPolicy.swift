@@ -75,12 +75,12 @@ struct LoomGlassSegmentedSelection: Equatable {
     mutating func forgetRelease() { released = nil }
 
     mutating func follow(_ selected: Int, isPressed: Bool) -> (index: Int, animated: Bool)? {
-        guard selected != applied else { return nil }
+        guard !isPressed else { return nil }
         defer {
             released = nil
             applied = selected
         }
-        return selected != released && !isPressed ? (selected, applied != nil) : nil
+        return selected != (released ?? applied) ? (selected, applied != nil) : nil
     }
 }
 

@@ -202,6 +202,16 @@ final class GlassGroupJoiningTests: XCTestCase {
         XCTAssertEqual(next([false, true], blends: true, covered: true), .join(0))
     }
 
+    func testAGlassGoesAboveEveryTierItOverlaps() {
+        func next(_ rooms: [Bool]) -> LoomGlassTierChoice {
+            LoomGlassTierChoice.next(blends: false, tiers: rooms.count, limit: 3, hasRoom: { rooms[$0] }, isCovered: { false })
+        }
+        XCTAssertEqual(next([true, false]), .make)
+        XCTAssertEqual(next([true, false, true]), .join(2))
+        XCTAssertEqual(next([true, true, false]), .refuse)
+        XCTAssertEqual(next([false, true, false]), .refuse)
+    }
+
     func testCoverageIsCheckedOnlyWhenATierIsLeft() {
         var asked = 0
         _ = LoomGlassTierChoice.next(blends: false, tiers: 3, limit: 3, hasRoom: { _ in false }, isCovered: { asked += 1; return false })

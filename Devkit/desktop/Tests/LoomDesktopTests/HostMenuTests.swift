@@ -105,6 +105,7 @@ final class HostMenuTests: XCTestCase {
     }
 
     func testAClickThatClosesTheMenuOpensNoLink() throws {
+        prepareDesktopText()
         let screen = try open("""
         on picked(id) { emit("pick", id) }
         ZStack(alignment: .topLeading) {

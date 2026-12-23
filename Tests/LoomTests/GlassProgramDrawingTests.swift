@@ -1,9 +1,9 @@
+import Foundation
 import LoomCore
-@testable import LoomUI
 import XCTest
 
 final class GlassProgramDrawingTests: XCTestCase {
-    func testCroppedDrawSubmitsTheProgramOnceAndDistinguishesFallbacks() throws {
+    func testCroppedDrawAndEncodeMatchAndDistinguishFallbacks() throws {
         let scene = MetalGlassRecipe().scene(elements: [([110, 125, 60, 32], 16)])
         let plan = try XCTUnwrap(MetalGlassPlan(scene: scene, pad: 8))
         let frame = GlassProgramFrame.crop(plan)
@@ -21,6 +21,13 @@ final class GlassProgramDrawingTests: XCTestCase {
             GlassProgramDrawing.draw(frame: frame, build: build, encode: { sent.append($0); return accept },
                                      missed: { misses.append($0); return false })
         }
+        XCTAssertEqual(GlassProgramDrawing.encode(frame: frame) { _ in true }, [])
+        XCTAssertNil(GlassProgramDrawing.encode(frame: frame) { _ in false })
+        XCTAssertNil(GlassProgramDrawing.encode(frame: frame) { builder in
+            _ = builder.glass(glass, beforeRim: { _ in false })
+            return true
+        })
+        XCTAssertEqual(GlassProgramDrawing.encode(frame: frame) { $0.glass(glass) }, expected)
         XCTAssertTrue(draw { _ in true })
         XCTAssertFalse(draw { _ in false })
         XCTAssertFalse(draw { builder in
@@ -44,12 +51,14 @@ final class GlassProgramDrawingTests: XCTestCase {
             GlassProgramDrawing.shape(path: path, rect: rect, dark: true, group: group, smoothness: 6, clamp: 9) { id, bounds in
                 requested.append(id)
                 guard id != missing else { return nil }
-                return GlassProgramOutline(steps: [], box: [], rect: GlassProgramOutline.list(bounds))
+                return GlassProgramOutline(steps: [], box: [], rect: bounds.glassBox)
             }
         }
         guard case let .group(members, box, smoothing, clamp) = try XCTUnwrap(shape()),
               members.count == 2, case let .path(outline) = members[0], case let .rounded(element, frame) = members[1] else { return XCTFail() }
         XCTAssertEqual(box, [-3, 7, 90, 40])
+        XCTAssertEqual(CGRect(glassBox: box), rect)
+        XCTAssertEqual(GlassProgramOutline.list(rect), rect.glassBox)
         XCTAssertEqual(smoothing, 6)
         XCTAssertEqual(clamp, 9)
         XCTAssertEqual(outline.rect, [8, 12, 24, 18])

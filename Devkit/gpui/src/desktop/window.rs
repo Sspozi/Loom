@@ -1,4 +1,4 @@
-use super::{access, drops, field, glass, glide::Glide, media, shield, stage, surface, text};
+use super::{access, drops, field, glass, glide::{Glide, Momentum}, media, shield, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
@@ -64,6 +64,7 @@ thread_local! {
     static GLIDE: RefCell<Glide> = RefCell::default();
     static GLIDE_FRAME: Cell<Option<GlideFrame>> = const { Cell::new(None) };
     static GLIDE_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static MOMENTUM: Cell<Momentum> = const { Cell::new(Momentum::Fingers) };
     #[cfg(test)]
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
@@ -133,6 +134,7 @@ pub fn forget() {
     PENDING.take();
     GLIDE.with_borrow_mut(Glide::stop);
     GLIDE_FRAME.take();
+    MOMENTUM.take();
     GLIDE_GENERATION.set(GLIDE_GENERATION.get().wrapping_add(1));
     GENERATION.set(GENERATION.get() + 1);
     SHOWN.set(None);
@@ -383,13 +385,7 @@ fn glide(position: gpui::Point<Pixels>, window: &mut Window) {
         if dx == 0. && dy == 0. {
             return glide(position, window);
         }
-        let moves = STEP.get().map_or_else(
-            || {
-                input(|h| (h.scroll)(x, y, dx, dy, true));
-                true
-            },
-            |step| step(x, y, dx, dy),
-        );
+        let moves = step(x, y, dx, dy);
         settle(window, cx);
         if moves {
             glide(position, window);
@@ -397,6 +393,16 @@ fn glide(position: gpui::Point<Pixels>, window: &mut Window) {
             GLIDE.with_borrow_mut(Glide::stop);
         }
     });
+}
+
+fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
+    STEP.get().map_or_else(
+        || {
+            input(|h| (h.scroll)(x, y, dx, dy, true));
+            true
+        },
+        |step| step(x, y, dx, dy),
+    )
 }
 
 fn listen(window: &mut Window) {
@@ -436,6 +442,7 @@ fn listen(window: &mut Window) {
             if e.touch_phase == gpui::TouchPhase::Cancelled {
                 GLIDE.with_borrow_mut(Glide::stop);
                 GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));
+                MOMENTUM.take();
                 if let Some(cancel) = SCROLL_CANCEL.get() {
                     cancel();
                     settle(window, cx);
@@ -447,6 +454,12 @@ fn listen(window: &mut Window) {
                 ScrollDelta::Lines(d) => super::scroll::ScrollUnit::Lines { dx: d.x, dy: d.y },
             };
             let normalized = super::scroll::normalize(unit, super::scroll::DEFAULT_LINE_HEIGHT_PX);
+            let momentum = MOMENTUM.take();
+            if cfg!(target_os = "macos") && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
+                let (x, y) = (e.position.x.into(), e.position.y.into());
+                MOMENTUM.set(momentum.next(normalized.is_zero(), now(), || step(x, y, normalized.dx, normalized.dy)));
+                return settle(window, cx);
+            }
             if !normalized.is_zero() {
                 GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));
                 input(|h| (h.scroll)(e.position.x.into(), e.position.y.into(), normalized.dx, normalized.dy, normalized.precise));
@@ -454,9 +467,11 @@ fn listen(window: &mut Window) {
             }
             let lifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Ended;
             if lifted {
-                if LIFT.get().is_some_and(|lift| lift()) {
+                let taken = LIFT.get().is_some_and(|lift| lift());
+                if taken {
                     GLIDE.with_borrow_mut(Glide::stop);
                 }
+                MOMENTUM.set(Momentum::lifted(taken, now()));
                 settle(window, cx);
             }
             if cfg!(target_os = "linux") {
@@ -1323,6 +1338,68 @@ mod tests {
         }
         LIFT.set(None);
         GLIDE.with_borrow_mut(Glide::stop);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn momentum_glides_until_the_screen_stops_it_or_fingers_return() {
+        use gpui::TouchPhase::{Ended, Moved, Started};
+        #[derive(Debug, PartialEq)]
+        enum Got {
+            Scroll(f32),
+            Glide(f32),
+        }
+        thread_local! {
+            static GOT: RefCell<Vec<Got>> = RefCell::default();
+            static TAKES: Cell<bool> = const { Cell::new(false) };
+        }
+        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, _: bool) {
+            GOT.with_borrow_mut(|got| got.push(Got::Scroll(dy)));
+        }
+        extern "C" fn glided(_: f32, _: f32, _: f32, dy: f32) -> bool {
+            GOT.with_borrow_mut(|got| got.push(Got::Glide(dy)));
+            dy.abs() > 1.
+        }
+        extern "C" fn lifted() -> bool {
+            TAKES.get()
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scrolled, key);
+        loom_host_on_lift(lifted);
+        loom_host_on_glide(glided);
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.run_until_parked();
+        let mut got = |takes: bool, events: &[(f64, f32, gpui::TouchPhase)]| {
+            TAKES.set(takes);
+            MOMENTUM.take();
+            for (time, dy, touch_phase) in events {
+                TEST_TIME.set(Some(*time));
+                let event = ScrollEvent {
+                    position: gpui::point(px(50.), px(50.)),
+                    delta: ScrollDelta::Pixels(gpui::point(px(0.), px(*dy))),
+                    touch_phase: *touch_phase,
+                    ..Default::default()
+                };
+                cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::Scroll(event), cx)).unwrap();
+            }
+            GOT.take()
+        };
+        let flick = [(0., -9., Started), (0.01, -8., Moved), (0.02, 0., Ended)];
+        let with = |events: &[(f64, f32, gpui::TouchPhase)]| [&flick[..], events].concat();
+        let fingers = || vec![Got::Scroll(-9.), Got::Scroll(-8.)];
+        let after = |events: Vec<Got>| fingers().into_iter().chain(events).collect::<Vec<_>>();
+        assert_eq!(got(false, &with(&[(0.03, 0., Moved), (0.04, -7., Moved), (0.05, -6., Moved), (0.06, 0., Moved), (0.07, -5., Moved)])),
+            after(vec![Got::Glide(-7.), Got::Glide(-6.), Got::Glide(0.)]));
+        assert_eq!(got(false, &with(&[(0.03, -1., Moved), (0.04, -7., Moved)])), after(vec![Got::Glide(-1.)]));
+        assert_eq!(got(true, &with(&[(0.03, -7., Moved), (0.2, -6., Moved), (0.4, -5., Moved)])), fingers());
+        assert_eq!(got(true, &with(&[(0.03, -7., Moved), (0.04, -4., Started), (0.05, -3., Moved)])), after(vec![Got::Scroll(-4.), Got::Scroll(-3.)]));
+        assert_eq!(got(false, &with(&[(0.5, -7., Moved)])), after(vec![Got::Scroll(-7.)]));
+        TEST_TIME.set(None);
+        LIFT.set(None);
+        STEP.set(None);
+        forget();
     }
 
     #[test]

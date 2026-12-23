@@ -128,6 +128,21 @@ final class TextMorphTests: XCTestCase {
         XCTAssertEqual(a, b)
     }
 
+    func testColoursWithTheSameHashStillDiffer() throws {
+        func style(_ color: String) throws -> Int {
+            let document = try LoomCompiler.compile("Text { Span(\"a\").color(\"\(color)\") }.id(\"t\")")
+            let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+            view.updateNow()
+            let box = try XCTUnwrap(layer(view).box)
+            let atlas = LoomGlyphAtlas.make(box: box, color: .black, bounds: CGRect(origin: .zero, size: box.size), scale: 2, inset: Insets(), align: .start, space: LoomRasterSpace.sRGB, limit: 4)
+            return try XCTUnwrap(atlas?.glyphs.first).style
+        }
+        for (one, other) in [("#000000", "#feb24c"), ("#ffffff", "#a36935"), ("#2481cc", "#e81594")] {
+            XCTAssertNotEqual(try style(one), try style(other), other)
+            XCTAssertEqual(try style(one), try style(one), one)
+        }
+    }
+
     func testAMorphOutlivesNothing() throws {
         let v = try view("One")
         let l = try layer(v)

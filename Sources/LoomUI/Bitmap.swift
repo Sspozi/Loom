@@ -174,15 +174,19 @@ public func displayIconImage(_ image: CGImage) -> CGImage {
     displayColorSpaceLock.lock()
     let stored = storedIconColorSpace
     displayColorSpaceLock.unlock()
-    guard let target = stored, let source = image.colorSpace, source.model == .rgb, !CFEqual(source, target),
-          image.bitsPerComponent == 8, image.width > 0, image.height > 0 else { return image }
-    if CFEqual(source, deviceRGBColorSpace), target.name == CGColorSpace.sRGB {
-        return image.copy(colorSpace: target) ?? image
+    guard let target = stored, let source = image.colorSpace else { return image }
+    let isOpaque: Bool
+    switch image.alphaInfo {
+    case .none, .noneSkipFirst, .noneSkipLast: isOpaque = true
+    default: isOpaque = false
     }
     let alpha: CGImageAlphaInfo
-    switch image.alphaInfo {
-    case .none, .noneSkipFirst, .noneSkipLast: alpha = .noneSkipFirst
-    default: alpha = .premultipliedFirst
+    switch LoomIconDisplayStep(width: image.width, height: image.height, bitsPerComponent: image.bitsPerComponent,
+                               isRGB: source.model == .rgb, matchesDisplay: CFEqual(source, target), isOpaque: isOpaque,
+                               isDeviceRGB: CFEqual(source, deviceRGBColorSpace), displayIsSRGB: target.name == CGColorSpace.sRGB) {
+    case .keep: return image
+    case .relabel: return image.copy(colorSpace: target) ?? image
+    case let .redraw(opaque): alpha = opaque ? .noneSkipFirst : .premultipliedFirst
     }
     guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(image.width),
                                   space: target, bitmapInfo: alpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return image }

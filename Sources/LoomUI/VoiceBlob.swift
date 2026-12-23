@@ -136,7 +136,7 @@ final class VoiceBlobLayer: LoomLayer {
         }
         let color = theme.color(s.foreground ?? s.tint, default: "accent")
         for b in blobs {
-            let fill = b.config.isCircle ? color : color.copy(alpha: color.alpha * b.config.opacity)
+            let fill = b.config.isCircle ? color : LoomTheme.faded(color, to: color.alpha * b.config.opacity)
             if b.shape.fillColor != fill { b.shape.fillColor = fill }
         }
         let now = SnapshotReplay.now

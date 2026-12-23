@@ -23,6 +23,16 @@ final class LayerTransitionsTests: XCTestCase {
         XCTAssertEqual(spec?.curve, LoomTiming.parse(.string("easeOut")))
     }
 
+    func testTextRollSpecClampsTurnsOutsideTheRangeOfInt() {
+        func turns(_ value: Double) -> Int? { TextRollSpec(.record(["turns": .double(value)]))?.turns }
+        XCTAssertEqual(turns(1e19), 5)
+        XCTAssertEqual(turns(1e30), 5)
+        XCTAssertEqual(turns(-1e30), 0)
+        XCTAssertEqual(turns(3.9), 3)
+        XCTAssertEqual(turns(.infinity), 2)
+        XCTAssertEqual(turns(.nan), 2)
+    }
+
     func testTextRollModelMorphAndDigitStepsAndBezier() {
         let rest = TextRollModel.morph(0, height: 20)
         XCTAssertEqual(rest.offsetY, 0, accuracy: 1e-6)

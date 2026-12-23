@@ -1,4 +1,4 @@
-enum LoomTextDirection {
+public enum LoomTextDirection {
     private static let limit = 4096
 
     static func isRightToLeft(_ text: String) -> Bool {
@@ -7,6 +7,16 @@ enum LoomTextDirection {
             if let decided = strongDirection(scalar) { return decided }
         }
         return false
+    }
+
+    public static func lines(_ text: String, starts: [Int]) -> [Bool] {
+        var paragraphs: [(start: Int, isRightToLeft: Bool)] = [], start = 0, isRightToLeft = false
+        for paragraph in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            isRightToLeft = paragraph.unicodeScalars.lazy.compactMap(strongDirection).first ?? isRightToLeft
+            paragraphs.append((start, isRightToLeft))
+            start += paragraph.utf8.count + 1
+        }
+        return starts.map { line in paragraphs.last { $0.start <= line }?.isRightToLeft ?? false }
     }
 
     private static func strongDirection(_ scalar: Unicode.Scalar) -> Bool? {

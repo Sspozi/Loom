@@ -62,9 +62,7 @@ struct ChartPalette {
     }
 
     func seriesColor(_ s: ChartSeries, index: Int, theme: LoomTheme) -> CGColor {
-        if isDark, let dark = s.darkColor, let c = theme.colorOrNil(dark) { return c }
-        if let light = s.color, let c = theme.colorOrNil(light) { return c }
-        return LoomTheme.rgb(ChartColors.fallbackSeries(index))
+        ChartColors.ink(of: s, at: index, dark: isDark, resolve: theme.colorOrNil, tint: LoomTheme.rgb)
     }
 }
 

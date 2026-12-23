@@ -42,15 +42,48 @@ final class NativePlayback {
     }
 }
 
+final class HostedPlaybackSlack {
+    private let visible: CGRect
+    private let paced: Bool
+    private let generation = LoomLayer.geometryGeneration
+    private weak var content: CALayer?
+    private var range: LoomHostedRange?
+    private var usable = true
+
+    init(visible: CGRect, paced: Bool) {
+        self.visible = visible
+        self.paced = paced
+    }
+
+    func limit(_ rect: CGRect, inside: Bool, of area: CGRect, content: CALayer?, origin: CGPoint?) {
+        guard usable, let content, let origin, range == nil || self.content === content else {
+            usable = false
+            return
+        }
+        self.content = content
+        var limited = range ?? LoomHostedRange()
+        limited.limit(rect, inside: inside, of: area, origin: origin)
+        range = limited
+    }
+
+    func holds(visible: CGRect, paced: Bool, root: CALayer) -> Bool {
+        guard usable, paced == self.paced, visible == self.visible, generation == LoomLayer.geometryGeneration else { return false }
+        guard let range else { return true }
+        guard let content, let origin = HostedPlaybackSlack.origin(of: content, in: root) else { return false }
+        return range.contains(origin)
+    }
+
+    static func origin(of content: CALayer, in root: CALayer) -> CGPoint? {
+        LoomHostedPlayback.scrollOrigin(zero: content.convert(CGPoint.zero, to: root), unit: content.convert(CGPoint(x: 1, y: 1), to: root))
+    }
+}
+
 extension Renderer {
     func hostMedia(_ e: Element, _ l: LoomLayer) {
         let key = e.style.image
-        if l.hostedKey != key, l.hosted is LoomHostedPlaybackLayer, let old = l.hostedKey,
-           let previous = LoomMediaSource(old), let next = LoomMediaSource(key),
-           LoomHostedLayersPlan.shouldReusePlaybackKey(previousIdentity: previous.identity, nextIdentity: next.identity) {
-            l.hostedKey = key
-        }
-        if l.hostedKey != key {
+        let change = LoomHostedLayersPlan.sourceChange(from: l.hostedKey, to: key, isPlayback: l.hosted is LoomHostedPlaybackLayer)
+        if change == .keepsPlayer { l.hostedKey = key }
+        if change == .replaces {
             stopHosted(l)
             if let old = l.hosted?.layer, old.superlayer === l {
                 if l.surface?.sampling.isEmpty == false { LoomSurfaceValues.applySampling("", to: old) }
@@ -79,8 +112,8 @@ extension Renderer {
                         l.hostedPlaybackAncestor = ancestor
                         viewportPlaybackHosts.add(l)
                     } else {
-                        l.hostedGeneration = -1
                         addPlayingHost(l)
+                        unplaceHost(l)
                     }
                     inlineMediaAdded()
                 }
@@ -168,10 +201,30 @@ extension Renderer {
 
     func noteHostGeometry(_ e: Element, _ l: LoomLayer, fresh: Bool) {
         if !hostsLeaveTheirTree, e.children.isEmpty || (fresh && !e.children.contains { $0.rendered }) {
-            l.hostedGeneration = -1
-        } else {
+            unplaceHost(l)
+        } else if hostsLeaveTheirTree || !unplaceHosts(in: e, l) {
             LoomLayer.geometryGeneration &+= 1
         }
+    }
+
+    private func unplaceHost(_ l: LoomLayer) {
+        l.hostedGeneration = -1
+        if activeSlack != nil || idleSlack != nil, l.playingHostIndex != nil { unplacedHosts.append(l) }
+    }
+
+    private func unplaceHosts(in e: Element, _ l: LoomLayer) -> Bool {
+        var elements = [e]
+        var next = 0
+        while next < elements.count {
+            elements.append(contentsOf: elements[next].children)
+            guard elements.count <= 16 else { return false }
+            next += 1
+        }
+        unplaceHost(l)
+        for x in elements.dropFirst() {
+            if let layer = x.renderObject as? LoomLayer { unplaceHost(layer) }
+        }
+        return true
     }
 
     func updateHostedPlayback(visible: CGRect?) {
@@ -184,9 +237,20 @@ extension Renderer {
             scansIdle = starts.budget > 0 && hostedStartScans % Renderer.idleHostScanInterval == 0
             if !scansIdle, activeHosts.count < playingHosts.count { heldHostedStarts = true }
         }
-        let previousVisible = lastHostedPlaybackVisible
-        let geometryStable = lastHostedPlaybackGeneration == LoomLayer.geometryGeneration && lastHostedPlaybackBackground == backgroundPlayback
-        for l in scansIdle ? playingHosts : activeHosts.allObjects {
+        let tracked = hostsLeaveTheirTree || backgroundPlayback || !Renderer.skipsStableHostedPlayback ? nil : visible
+        let activeHold = tracked.map { activeSlack?.holds(visible: $0, paced: dwell > 0, root: root) ?? false } ?? false
+        let idleHold = tracked.map { idleSlack?.holds(visible: $0, paced: dwell > 0, root: root) ?? false } ?? false
+        var hosts = activeHold ? unplacedHosts.filter(\.hostedPlaying) : activeHosts.allObjects
+        if scansIdle { hosts += (idleHold ? unplacedHosts : playingHosts).filter { !$0.hostedPlaying } }
+        hostedPlaybackSkips &+= max(0, (scansIdle ? playingHosts.count : activeHosts.count) - hosts.count)
+        if !activeHold { activeSlack = tracked.map { HostedPlaybackSlack(visible: $0, paced: dwell > 0) } }
+        if !idleHold { idleSlack = scansIdle ? tracked.map { HostedPlaybackSlack(visible: $0, paced: dwell > 0) } : nil }
+        if scansIdle || idleSlack == nil {
+            unplacedHosts.removeAll(keepingCapacity: true)
+        } else {
+            unplacedHosts.removeAll(where: \.hostedPlaying)
+        }
+        for l in hosts {
             guard let h = l.hosted, h.playsMedia else {
                 removePlayingHost(l)
                 activeHosts.remove(l)
@@ -215,15 +279,11 @@ extension Renderer {
                         l.hostedRect = raisedFrame(l, frame: l.bounds) ?? .null
                     }
                 }
-                if Renderer.skipsStableHostedPlayback, dwell == 0, geometryStable, let previousVisible, previousVisible.size == visible.size,
-                   l.hostedGeneration == LoomLayer.geometryGeneration, !l.hostedRect.isNull,
-                   hostedPlaybackUnchanged(l, visible: visible, previous: previousVisible, scrollOrigins: &scrollOrigins) {
-                    hostedPlaybackSkips &+= 1
-                    continue
-                }
                 var rect = l.hostedRect
+                var origin: CGPoint?
                 if let id = l.hostedScrollID, !rect.isNull {
-                    if let origin = hostedScrollOrigin(l, id: id, scrollOrigins: &scrollOrigins) {
+                    origin = hostedScrollOrigin(l, id: id, scrollOrigins: &scrollOrigins)
+                    if let origin {
                         rect = rect.offsetBy(dx: origin.x, dy: origin.y)
                     } else {
                         rect = l.hostedScrollContent?.convert(rect, to: root) ?? .null
@@ -232,40 +292,27 @@ extension Renderer {
                 hostedPlaybackChecks &+= 1
                 let area = LoomHostedPlayback.area(visible, playing: l.hostedPlaying && dwell == 0)
                 playable = !rect.isNull && rect.intersects(area)
+                if !rect.isNull, l.hostedScrollID != nil {
+                    let kept = LoomHostedPlayback.area(visible, playing: playable && dwell == 0)
+                    (playable ? activeSlack : idleSlack)?.limit(rect, inside: playable, of: kept, content: l.hostedScrollContent, origin: origin)
+                }
                 if playable, dwell > 0, !l.hostedPlaying { leaves = leavesBeforeFirstFrame(rect, visible: visible) }
             }
             if !playable { l.hostedVisibleSince = 0 }
             guard playable != l.hostedPlaying else { continue }
             if playable, dwell > 0, !starts.admits(since: &l.hostedVisibleSince, leaves: leaves) {
                 heldHostedStarts = true
+                idleSlack = nil
                 continue
             }
             l.hostedPlaying = playable
             if playable { activeHosts.add(l) } else { activeHosts.remove(l) }
             h.setPlayable(playable)
         }
-        lastHostedPlaybackVisible = visible
-        lastHostedPlaybackGeneration = LoomLayer.geometryGeneration
-        lastHostedPlaybackBackground = backgroundPlayback
     }
 
     private func hostedScrollOrigin(_ l: LoomLayer, id: ObjectIdentifier, scrollOrigins: inout LoomHostedScrollOrigins) -> CGPoint? {
-        scrollOrigins.origin(of: id) {
-            l.hostedScrollContent.flatMap { content in
-                LoomHostedPlayback.scrollOrigin(zero: content.convert(CGPoint.zero, to: root), unit: content.convert(CGPoint(x: 1, y: 1), to: root))
-            }
-        }
-    }
-
-    private func hostedPlaybackUnchanged(_ l: LoomLayer, visible: CGRect, previous: CGRect, scrollOrigins: inout LoomHostedScrollOrigins) -> Bool {
-        var oldVisible = previous
-        var newVisible = visible
-        if let id = l.hostedScrollID {
-            guard let origin = hostedScrollOrigin(l, id: id, scrollOrigins: &scrollOrigins) else { return false }
-            oldVisible = previous.offsetBy(dx: -origin.x, dy: -origin.y)
-            newVisible = visible.offsetBy(dx: -origin.x, dy: -origin.y)
-        }
-        return LoomHostedPlayback.isUnchanged(l.hostedRect, playing: l.hostedPlaying, visible: newVisible, previous: oldVisible)
+        scrollOrigins.origin(of: id) { l.hostedScrollContent.flatMap { HostedPlaybackSlack.origin(of: $0, in: root) } }
     }
 
     static let idleHostScanInterval = 3

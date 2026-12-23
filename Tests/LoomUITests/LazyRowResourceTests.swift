@@ -351,7 +351,7 @@ final class LazyRowResourceTests: XCTestCase {
         assertDrawn(view, payload: try XCTUnwrap(probe.current[try XCTUnwrap(probe.lifetime("r0"))]))
     }
 
-    func testSameTurnUnrealizeAndRealizeRetireOnlyTheOldPhysicalRowAfterPaint() throws {
+    func testSameTurnUnrealizeAndRealizeRetireOnlyTheOldLifetimeAfterPaint() throws {
         let probe = Probe()
         let view = try makeView(probe)
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
@@ -372,7 +372,7 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertNotNil(probe.registry.layout(oldPayload.id))
         probe.onRetire = { [weak view, weak old] lifetime, _ in
             guard lifetime == first, let view else { return }
-            XCTAssertNil(old?.renderObject)
+            XCTAssertTrue(view.element(id: "mr0") === old)
             self.assertDrawn(view, payload: payload)
         }
         view.updateNow()

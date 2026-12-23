@@ -168,6 +168,51 @@ final class SearchPredicateTests: XCTestCase {
         XCTAssertEqual(tested, 2)
     }
 
+    func testCachedByteMissesAcrossQueriesAndSourceChanges() throws {
+        let document = try LoomCompiler.compile("""
+        state rows = []
+        state query = ""
+        func matches(text, q) = q == "" || contains(lower(text), q)
+        VStack {
+            let a = filter(rows, r => matches(r.text, query) || matches(r.author, query))
+            let b = filter(rows, r => query == "" || contains(r.text, query))
+            Text(count(a) + count(b))
+        }
+        """)
+        let rows = [
+            row(1, "station cat", author: "Alice"),
+            row(2, "cat", author: "station"),
+            row(3, "cafe\u{301} menu"),
+            row(4, "alpha\r\nomega"),
+            row(5, "Привет"),
+            row(6, "и\u{306}")
+        ] + (7...140).map { id in
+            row(id, id % 3 == 0 ? "station gate" : "another place", author: id % 5 == 0 ? "station" : "other")
+        }
+        let reordered = Array(rows.reversed())
+        let updated = [row(1, "station"), row(2, "station cat")] + Array(rows.dropFirst(2))
+        let queries = ["", "s", "st", "sta", "station", "station c", "s", "cat", "cafe",
+                       "cafe\u{301}", "alpha\r", "alpha\r\n", "п", "пр", "при",
+                       "и", "и\u{306}", "station", "st", "", "station"]
+        var search = LoomSearch()
+        var tested = 0
+        for (index, expr) in document.exprs.enumerated() {
+            guard case .each(.filter, _, _)? = expr.code.last else { continue }
+            tested += 1
+            for source in [rows, reordered, updated, [], rows] {
+                for q in queries {
+                    let slots: [Value] = [.list(source), .string(q)]
+                    var work = 0, expectedWork = 0
+                    let expected = VM.eval(expr, slots: slots, locals: [], env: nil, program: document.exprs, work: &expectedWork)
+                    let actual = search.eval(index, slots: slots, locals: .empty, program: document.exprs, work: &work)
+                    XCTAssertEqual(actual, expected, "query=\(q.debugDescription)")
+                    XCTAssertEqual(work, expectedWork, "work mismatch for query=\(q.debugDescription)")
+                }
+            }
+        }
+        XCTAssertEqual(tested, 2)
+    }
+
     private func makeRuntime(
         _ rows: [Value],
         action: String = """

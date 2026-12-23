@@ -9,7 +9,7 @@ package class LoomKeyFieldResponder: NSResponder {
         set {}
     }
 
-    package override var acceptsFirstResponder: Bool { target?.acceptsFocus == true && target?.isPassivePreview != true }
+    package override var acceptsFirstResponder: Bool { target?.canTakeKeyFocus == true }
 
     package override func becomeFirstResponder() -> Bool {
         acceptsFirstResponder && target?.becameFocused() == true
@@ -37,23 +37,19 @@ package final class LoomKeyEntryResponder: LoomKeyFieldResponder {
     }
 
     package override func doCommand(by selector: Selector) {
-        guard let entry else { return }
-        if !entry.perform(command: NSStringFromSelector(selector)) { nextResponder?.doCommand(by: selector) }
+        entry?.route(NSStringFromSelector(selector)) { nextResponder?.doCommand(by: selector) }
     }
 
     package override func selectAll(_ sender: Any?) { entry?.selectAll() }
 
-    @objc package func copy(_ sender: Any?) {
-        guard let selected = entry?.selectedText, !selected.isEmpty else { return }
+    private func writeSelection(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(selected, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
-    @objc package func cut(_ sender: Any?) {
-        guard let finish = entry?.cut() else { return }
-        copy(sender)
-        finish()
-    }
+    @objc package func copy(_ sender: Any?) { entry?.copySelection(to: writeSelection) }
+
+    @objc package func cut(_ sender: Any?) { entry?.cutSelection(to: writeSelection) }
 
     @objc package func paste(_ sender: Any?) {
         entry?.paste { NSPasteboard.general.string(forType: .string) }
@@ -79,8 +75,9 @@ package final class LoomKeyEntryAccessibility: NSAccessibilityElement {
     }
 
     package func post(text: Bool, selection: Bool) {
-        if text { NSAccessibility.post(element: self, notification: .valueChanged) }
-        if text || selection { NSAccessibility.post(element: self, notification: .selectedTextChanged) }
+        LoomKeyEntryChange.post(text: text, selection: selection) { change in
+            NSAccessibility.post(element: self, notification: change == .value ? .valueChanged : .selectedTextChanged)
+        }
     }
 
     private var fullRange: NSRange { target?.fullRange ?? NSRange(location: 0, length: 0) }

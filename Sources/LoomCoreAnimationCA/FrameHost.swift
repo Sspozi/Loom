@@ -151,6 +151,9 @@ package enum LoomBackdropFilter {
     package static func colorControls(saturation: CGFloat, brightness: CGFloat) -> NSObject? {
         CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness])
     }
+
+    static func name(of filter: Any) -> String? { (filter as? CIFilter)?.name }
+    static func value(of filter: Any, _ key: String) -> Float? { ((filter as? CIFilter)?.value(forKey: key) as? NSNumber)?.floatValue }
 }
 
 public enum LoomAlphaFilter {

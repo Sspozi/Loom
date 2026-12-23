@@ -133,6 +133,21 @@ public struct LoomFontFamily: Hashable {
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
+private final class LoomColorTable<Key: Hashable> {
+    private let lock = NSLock()
+    private var colors: [Key: CGColor] = [:]
+
+    func color(_ key: Key, make: () -> CGColor) -> CGColor {
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = colors[key] { return known }
+        if colors.count >= 512 { colors.removeAll(keepingCapacity: true) }
+        let color = make()
+        colors[key] = color
+        return color
+    }
+}
+
 public struct LoomTheme {
     public var colors: [String: CGColor] {
         didSet { refreshIdentity() }
@@ -205,8 +220,20 @@ public struct LoomTheme {
         nativeFonts == other.nativeFonts && fontFamily == other.fontFamily && LoomThemeIdentity.sameSizes(fontSizes, other.fontSizes)
     }
 
+    private struct Literal: Hashable {
+        let hex: UInt32
+        let alpha: CGFloat
+    }
+
+    private static let literals = LoomColorTable<Literal>()
+    private static let fades = LoomColorTable<ShadeKey>()
+
     public static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-        CGColor.loomRGB(hex, alpha)
+        literals.color(Literal(hex: hex, alpha: alpha)) { CGColor.loomRGB(hex, alpha) }
+    }
+
+    static func faded(_ color: CGColor, to alpha: CGFloat) -> CGColor {
+        fades.color(ShadeKey(color: color, amount: alpha)) { color.copy(alpha: alpha) ?? color }
     }
 
     public static let light = LoomTheme(colors: [
@@ -340,8 +367,8 @@ private struct LoomThemeColors: LoomColorLookup {
         return filter?.apply(color) ?? color
     }
 
-    func faded(_ color: CGColor, by opacity: Double) -> CGColor { color.copy(alpha: color.alpha * CGFloat(opacity)) ?? color }
-    func opaque(_ color: CGColor, alpha: Double) -> CGColor { color.copy(alpha: CGFloat(alpha)) ?? color }
+    func faded(_ color: CGColor, by opacity: Double) -> CGColor { LoomTheme.faded(color, to: color.alpha * CGFloat(opacity)) }
+    func opaque(_ color: CGColor, alpha: Double) -> CGColor { LoomTheme.faded(color, to: CGFloat(alpha)) }
     func shaded(_ color: CGColor, by factor: Double) -> CGColor? { LoomTheme.shaded(color, CGFloat(factor)) }
 
     func mixed(_ from: CGColor, _ to: CGColor, at fraction: Double) -> CGColor? {

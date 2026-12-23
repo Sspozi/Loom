@@ -20,6 +20,13 @@ final class TextPieceLayoutTests: XCTestCase {
         }
     }
 
+    func testARangeIgnoresTheSmallestInteger() {
+        XCTAssertNil(TextPieceRange(.list([.int(.min), .int(3)])))
+        XCTAssertNil(TextPieceRange(.list([.int(0), .int(.min)])))
+        XCTAssertNil(TextPieceRange(.list([.int(-TextPieceRange.limit - 1), .int(3)])))
+        XCTAssertEqual(TextPieceRange(.list([.int(-TextPieceRange.limit), .int(3)])), TextPieceRange(from: -TextPieceRange.limit, to: 3))
+    }
+
     func testAPieceTakesNeighbouringGlyphsTogether() {
         XCTAssertEqual(TextPieceRange(from: 1, to: 4).parts(of: word), [1 ..< 4])
         XCTAssertEqual(TextPieceRange(from: 2, to: 3).parts(of: word), [])

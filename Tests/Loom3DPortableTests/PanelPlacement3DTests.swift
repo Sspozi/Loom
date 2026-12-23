@@ -51,4 +51,19 @@ final class PanelPlacement3DTests: XCTestCase {
         var slots = PanelPlacement.Slots()
         XCTAssertEqual(panels.map { slots.next(behind: $0.1.behind) }, [-1000, 1, -999, 2])
     }
+
+    func testZeroWidthAndNonFiniteProjectionAreHidden() {
+        var behind = M3D.identity
+        behind.columns.3.w = -1
+        let zeroFrame = CGRect(x: 0, y: 0, width: 0, height: 100)
+        let placed = PanelPlacement(size: size, panelWidth: 2, frame: zeroFrame, viewProj: behind, world: M3D.identity,
+                                    centre: .zero, eye: F3(0, 0, 5), shown: true, panelDepth: 1, panelMode: 0) { _, _ in false }
+        XCTAssertFalse(placed.visible)
+
+        var invalid = M3D.identity
+        invalid.columns.3.w = .nan
+        let nonFinite = PanelPlacement(size: size, panelWidth: 2, frame: frame, viewProj: invalid, world: M3D.identity,
+                                       centre: .zero, eye: F3(0, 0, 5), shown: true, panelDepth: 1, panelMode: 0) { _, _ in false }
+        XCTAssertFalse(nonFinite.visible)
+    }
 }

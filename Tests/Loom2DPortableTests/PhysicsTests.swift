@@ -595,4 +595,24 @@ final class PhysicsTests: XCTestCase {
         w.step(1 / 60.0)
         XCTAssertTrue(w.position(b).x.isFinite)
     }
+
+    func testAwakeBodyCountTracksCreateSleepWakeAndDestroy() {
+        let w = P2World()
+        let b = w.createBody(P2BodyDef(type: .dynamic))
+        XCTAssertEqual(w.awakeBodyCount, 1)
+        XCTAssertFalse(w.isSleeping)
+        _ = w.createBody(P2BodyDef(type: .static))
+        XCTAssertEqual(w.awakeBodyCount, 1)
+        w.sleep(b)
+        XCTAssertEqual(w.awakeBodyCount, 0)
+        XCTAssertTrue(w.isSleeping)
+        w.sleep(b)
+        XCTAssertEqual(w.awakeBodyCount, 0)
+        w.wake(b)
+        XCTAssertEqual(w.awakeBodyCount, 1)
+        XCTAssertFalse(w.isSleeping)
+        w.destroyBody(b)
+        XCTAssertEqual(w.awakeBodyCount, 0)
+        XCTAssertTrue(w.isSleeping)
+    }
 }

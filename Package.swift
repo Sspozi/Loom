@@ -136,10 +136,10 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.products.append(.library(name: "LoomNavigation", targets: ["LoomNavigation"]))
     #if os(Linux) || os(Windows)
     package.targets.append(.target(name: "Loom2D", dependencies: ["LoomSIMD", "LoomWorkers", "LoomDeformables", "LoomGame", "LoomCore"], path: "Sources/Loom2D/Portable"))
-    #endif
-    #if os(Linux)
     package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomTools"]))
     package.products.append(.executable(name: "loomc", targets: ["loomc"]))
+    #endif
+    #if os(Linux)
     package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")
     package.targets.first { $0.name == "LoomTiledImport" }?.dependencies.append("LoomZlib")
     package.targets.append(.systemLibrary(name: "LoomZlib"))

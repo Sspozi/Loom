@@ -81,21 +81,33 @@ final class HostedPlaybackRulesTests: XCTestCase {
         XCTAssertEqual(LoomHostedPlayback.area(CGRect(x: 0, y: 0, width: 100, height: 600), playing: true), CGRect(x: -50, y: -300, width: 200, height: 1200))
     }
 
-    func testOnlyLayersFarFromAnEdgeStayUnchanged() {
-        let moved = visible.offsetBy(dx: 0, dy: 50)
-        func unchanged(_ rect: CGRect, playing: Bool) -> Bool {
-            LoomHostedPlayback.isUnchanged(rect, playing: playing, visible: moved, previous: visible)
+    func testTheRangeEndsWhereALayerWouldChangeItsVisibility() {
+        let start = CGPoint(x: 7, y: -90)
+        for x in stride(from: CGFloat(-60), through: 420, by: 30) {
+            for y in stride(from: CGFloat(-90), through: 360, by: 30) {
+                let rect = cell(x, y)
+                let inside = rect.intersects(visible)
+                var range = LoomHostedRange()
+                range.limit(rect, inside: inside, of: visible, origin: start)
+                XCTAssertTrue(range.contains(start) || !inside)
+                for dx in stride(from: CGFloat(-450), through: 450, by: 75) {
+                    for dy in stride(from: CGFloat(-350), through: 350, by: 35) where range.contains(CGPoint(x: start.x + dx, y: start.y + dy)) {
+                        XCTAssertEqual(rect.offsetBy(dx: dx, dy: dy).intersects(visible), inside, "\(rect) moved by \(dx), \(dy)")
+                    }
+                }
+            }
         }
-        XCTAssertTrue(unchanged(cell(0, -150), playing: true))
-        XCTAssertFalse(unchanged(cell(0, -160), playing: true))
-        XCTAssertTrue(unchanged(cell(0, 460), playing: true))
-        XCTAssertFalse(unchanged(cell(0, 470), playing: true))
-        XCTAssertFalse(unchanged(cell(-210, 0), playing: true))
-        XCTAssertFalse(unchanged(cell(570, 0), playing: true))
-        XCTAssertTrue(unchanged(cell(0, -45), playing: false))
-        XCTAssertFalse(unchanged(cell(0, -30), playing: false))
-        XCTAssertTrue(unchanged(cell(0, 355), playing: false))
-        XCTAssertFalse(unchanged(cell(0, 340), playing: false))
+    }
+
+    func testTheClosestLayerLimitsTheRange() {
+        var range = LoomHostedRange()
+        range.limit(cell(0, 350), inside: false, of: visible, origin: .zero)
+        range.limit(cell(0, 320), inside: false, of: visible, origin: .zero)
+        range.limit(cell(0, 0), inside: true, of: LoomHostedPlayback.area(visible, playing: true), origin: .zero)
+        XCTAssertTrue(range.contains(CGPoint(x: 0, y: -19)))
+        XCTAssertFalse(range.contains(CGPoint(x: 0, y: -20)))
+        XCTAssertTrue(range.contains(CGPoint(x: 0, y: 499)))
+        XCTAssertFalse(range.contains(CGPoint(x: 0, y: 500)))
     }
 
     func testOnlyAnUnscaledScrollGivesAnOrigin() {

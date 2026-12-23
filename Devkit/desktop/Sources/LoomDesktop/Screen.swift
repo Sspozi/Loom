@@ -353,7 +353,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.pressed = nil
             buttonPressCancelled = true
         }
-        if let e = painter.presses.target, e.style.disabled || isBusy(e) { painter.presses.end(at: time) }
+        if let e = painter.presses.target ?? painter.ripples.target, e.style.disabled || isBusy(e) { endPress() }
         if let selection = painter.selection {
             let e = selection.element
             if !fieldIsVisible(e) || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
@@ -605,7 +605,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var tooltipHit: (element: Element, local: CGPoint)?
         var topHit: (element: Element, local: CGPoint)?
         var hoverHit: (element: Element, local: CGPoint)?
-        let showsTooltip = painter.pressed == nil && gesture?.active != true && painter.reorder?.isLifted != true
+        let showsTooltip = painter.pressed == nil && gesture?.active != true && painter.reorder?.drag.isActive != true
         if let p {
             _ = hit(runtime.root, p) { e, local in
                 if showsTooltip, tooltipHit == nil, !e.style.tooltip.isEmpty { tooltipHit = (e, local) }
@@ -695,7 +695,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return true
         }
         if dy != 0, abs(dy) >= abs(dx) { swipes.close() }
-        guard precise, Self.reportsLift, abs(dx) > abs(dy), painter.reorder?.isLifted != true, !scrollRouter.isLocked(at: now) else { return false }
+        guard precise, Self.reportsLift, abs(dx) > abs(dy), painter.reorder?.drag.isActive != true, !scrollRouter.isLocked(at: now) else { return false }
         let held = swipes.open?.element.flatMap { e in swipePoint(e, p).map { CGRect(origin: .zero, size: e.frame.size).contains($0) && RowSwipes.claims(e, at: $0.x) } == true ? e : nil }
         let strip = hit(p) { $0.kind == .hscroll && !$0.isPager && $0.contentSize.width > $0.frame.width + 1 || painter.scrollsTitles($0) }?.element
         let row = held ?? hit(runtime.root, p) { e, local in
@@ -718,9 +718,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         endScrollGesture(.ended)
         guard painter.swipes.tracks else { return liftScroll() }
         painter.swipes.lift()
-        #if !os(macOS)
         scrollRouter.reset()
-        #endif
         return true
     }
 
@@ -791,8 +789,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pull(to: p, modifiers: modifiers)
             dragRow(to: p)
         }
-        if let e = painter.presses.target {
-            if held { painter.presses.track(inside: hit(p, { $0 === e }) != nil, at: clock.now) } else { painter.presses.end(at: clock.now) }
+        if let e = painter.presses.target ?? painter.ripples.target {
+            let inside = held && hit(p, { $0 === e }) != nil
+            if held { painter.presses.track(inside: inside, at: clock.now) } else { painter.presses.end(at: clock.now) }
+            if !inside { painter.ripples.end(at: clock.now) }
         }
         if !held {
             painter.pressed = nil
@@ -826,10 +826,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let control = hit(p, Self.interactive)?.element, Field.takes(control) || [.toggle, .slider, .stepSlider, .segments, .colorPicker].contains(control.kind) { return }
         guard let reorder = Reorder(loop, row, session: session, at: p) else { return }
         painter.reorder = reorder
-        guard reorder.hold else { return }
+        guard reorder.drag.hold else { return }
         reorder.cancelHold = clock.schedule(Reorder.holdDelay) { [weak self, weak reorder] in
-            guard let self, let reorder, self.painter.reorder === reorder, reorder.isPending else { return }
-            if reorder.isStill { self.liftRow(reorder) } else { self.painter.reorder = nil }
+            guard let self, let reorder, self.painter.reorder === reorder, !reorder.drag.isActive else { return }
+            if reorder.drag.finishHold() { self.liftRow(reorder) } else { self.painter.reorder = nil }
         }
     }
 
@@ -843,27 +843,24 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelGlass()
         gesture = nil
         painter.pressed = nil
-        painter.presses.end(at: clock.now)
-        release(at: reorder.pointer)
+        endPress()
+        release(at: pressedPoint)
         loom_host_redraw()
         return true
     }
 
     private func dragRow(to p: CGPoint) {
         guard let reorder = painter.reorder, gesture?.active != true else { return }
-        reorder.pointer = p
-        if reorder.isPending { guard reorder.leavesRow(p), liftRow(reorder) else { return } }
-        guard reorder.isHeld else { return }
+        if !reorder.drag.isActive { guard reorder.startsLift(at: p), liftRow(reorder) else { return } }
+        guard reorder.drag.phase == .dragging else { return }
         autoscroll(reorder, p)
-        reorder.follow(at: clock.now)
-        reorder.moveHole(in: size, at: clock.now)
+        reorder.follow(p, at: clock.now)
+        reorder.moveHole(under: p, in: size, at: clock.now)
     }
 
     private func autoscroll(_ reorder: Reorder, _ p: CGPoint) {
         guard let e = reorder.scroll else { return }
-        let area = window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), horizontal = reorder.horizontal
-        let position = horizontal ? p.x : p.y, low = horizontal ? area.minX : area.minY, high = horizontal ? area.maxX : area.maxY
-        let past = Double(position < low ? position - low : max(0, position - high))
+        let horizontal = reorder.drag.horizontal, past = Double(reorder.drag.autoscroll(at: p, in: window(e).bounds(CGRect(origin: .zero, size: e.frame.size))))
         let target = ScrollTarget(id: "reorder", axis: horizontal ? .horizontal : .vertical, offset: Double(horizontal ? e.scrollOffset.x : e.scrollOffset.y),
                                   maxOffset: Double(horizontal ? e.contentSize.width - e.frame.width : e.maxScrollOffset))
         var router = ScrollRouter()
@@ -872,7 +869,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func dropRow() -> Bool {
         guard let reorder = painter.reorder else { return false }
-        guard reorder.isHeld else {
+        guard reorder.drag.phase == .dragging else {
             cancelReorder()
             return false
         }
@@ -890,7 +887,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func landRow() {
         guard let reorder = painter.reorder else { return }
         painter.reorder = nil
-        if reorder.hole != reorder.from { runtime.performMove(reorder.loop, from: reorder.from, to: reorder.hole) }
+        if reorder.drag.hasMoved { runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole) }
         loom_host_redraw()
     }
 
@@ -898,26 +895,26 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func cancelReorder() -> Bool {
         var cancelled = false
         for child in nested.values where child.cancelReorder() { cancelled = true }
-        guard let reorder = painter.reorder, !reorder.isLanding else { return cancelled }
+        guard let reorder = painter.reorder, !reorder.drag.isLanding else { return cancelled }
         painter.reorder = nil
         reorder.cancelHold?()
-        guard reorder.isHeld else { return cancelled }
+        guard reorder.drag.isActive else { return cancelled }
         reorder.revert(in: size)
         loom_host_redraw()
         return true
     }
 
     private func finishReorder() {
-        guard painter.reorder?.isLanding == true else { return _ = cancelReorder() }
+        guard painter.reorder?.drag.isLanding == true else { return _ = cancelReorder() }
         landRow()
         _ = session.layout(in: size)
     }
 
     private func checkReorder() {
         guard let reorder = painter.reorder else { return }
-        if !reorder.isLanding, isBusy(reorder.row) {
+        if !reorder.drag.isLanding, isBusy(reorder.row) {
             cancelReorder()
-        } else if !reorder.isPending, !reorder.isCurrent {
+        } else if reorder.drag.isActive, !reorder.isCurrent {
             painter.reorder = nil
         }
     }
@@ -935,12 +932,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         gesture = g
         guard let values else { return }
         cancelLongPress()
-        if let reorder = painter.reorder, reorder.isPending {
+        if let reorder = painter.reorder, !reorder.drag.isActive {
             reorder.cancelHold?()
             painter.reorder = nil
         }
         painter.pressed = nil
-        painter.presses.end(at: clock.now)
+        endPress()
         painter.followsPointer = true
         runtime.perform(action: action, on: e, arguments: values)
     }
@@ -995,6 +992,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         scrollRouter.reset()
         painter.presses.track(inside: false, at: clock.now)
         painter.leftPress = painter.pressed
+        painter.ripples.end(at: clock.now)
         painter.swipes.lift(cancelled: true)
         hover(nil, leavingAt: point)
     }
@@ -1003,7 +1001,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelLongPress()
         cancelGlass()
         painter.pressed = nil
-        painter.presses.end(at: clock.now)
+        endPress()
         endGlide()
         releaseBar()
         release(at: pressedPoint)
@@ -1017,6 +1015,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let child = pressedChild
         pressedChild = nil
         child?.settlePress()
+    }
+
+    func endPress() {
+        painter.presses.end(at: clock.now)
+        painter.ripples.end(at: clock.now)
     }
 
     private func cancelLongPress() {
@@ -1043,7 +1046,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return loom_host_redraw()
         }
         guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
-        if button != 0, painter.reorder?.isHeld == true || painter.bar.isPressed { return }
+        if button != 0, painter.reorder?.drag.phase == .dragging || painter.bar.isPressed { return }
         finishReorder()
         cancelGlass()
         pressedAt = p
@@ -1080,7 +1083,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         selectingText = false
         (painter.pressed, painter.leftPress) = (nil, nil)
         legendPress = nil
-        painter.presses.end(at: clock.now)
+        endPress()
         release(at: pressedPoint)
         pressedPoint = p
         pressStart = p
@@ -1204,7 +1207,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return press.waitForSolo { clock.schedule($0, $1) }
         }
         if e.kind == .segments, !e.style.disabled { painter.holdTitles(e, at: local) }
-        if !selectingText, pressedLink == nil { painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion) }
+        if !selectingText, pressedLink == nil {
+            painter.presses.begin(e, at: clock.now, reducesMotion: reducesMotion)
+            painter.ripples.begin(e, at: local, time: clock.now)
+        }
         if let action = e.style.onLongPress, !e.style.disabled, pressedLink == nil {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e, !e.style.disabled, self.travel?.allowsLongPress(at: self.pressedPoint) == true else { return }
@@ -1227,8 +1233,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return hover(p)
         }
         painter.bar.isFrozen = false
-        if button == 0, painter.presses.target != nil {
-            painter.presses.end(at: clock.now)
+        if button == 0, painter.presses.target != nil || painter.ripples.target != nil {
+            endPress()
             loom_host_redraw()
         }
         if let menu = painter.hostMenu {
@@ -1807,6 +1813,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             input = nil
             _ = hit(runtime.root, p, collectTargets)
         }
+        let blocksPaging = topHit.map { Self.chain($0.element).contains { $0.style.blocksPaging } } ?? false
         var targets: [ScrollTarget] = []
         var elements: [String: Element] = [:]
         let turnsPages = !LoomWheelGuard.holdsPages(under: top)
@@ -1818,6 +1825,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 elements[id] = e
             } else if e.kind == .hscroll, !e.isPager || (turnsPages || pageSwipes[ObjectIdentifier(e)] != nil) && !e.style.disabled {
                 let id = String(describing: ObjectIdentifier(e))
+                if e.isPager, blocksPaging, !scrollRouter.isOwned(by: id, at: clock.now) {
+                    node = e.parent
+                    continue
+                }
                 var target = ScrollTarget(id: id, axis: .horizontal, offset: Double(e.scrollOffset.x), maxOffset: Double(max(0, e.contentSize.width - e.frame.width)))
                 target.mapsVerticalWheel = !e.isPager && !e.style.stripWheel
                 targets.append(target)
@@ -2869,6 +2880,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             move(to: layout.step(extending ? edit.caret : lines < 0 ? selection.lowerBound : selection.upperBound, lines: lines))
         }
         let steps = selection.isEmpty || extending || word || far
+        var name = name
+        if name == "left" || name == "right", !far, layout.isRightToLeft(at: edit.caret) { name = name == "left" ? "right" : "left" }
         switch name {
         case "enter" where addsLine(e): edited(field) { $0.replace(with: "\n") }
         case "enter":
@@ -2999,8 +3012,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             focus(e)
             if let field = painter.field { edited(field) { $0.select(0..<$0.length); $0.replace(with: value.isFinite ? String(value) : text) } }
         case .named:
-            let names = Access.names(e), swipes = Access.swipes(e), charts = chartSteps(e)
-            guard let index = Int(exactly: value), node.names.indices.contains(index), names + swipes.map(\.title) + charts.map(\.name) == node.names else { return }
+            let moves = rowMoves(e), names = Access.names(e), swipes = Access.swipes(e), charts = chartSteps(e)
+            guard let position = Int(exactly: value), node.names.indices.contains(position), moves.map(\.name) + names + swipes.map(\.title) + charts.map(\.name) == node.names else { return }
+            if moves.indices.contains(position) { return moveRow(of: e, by: moves[position].offset) }
+            let index = position - moves.count
             if names.indices.contains(index) {
                 guard let named = s.onAccessibilityAction else { return }
                 runtime.perform(action: named, on: e, arguments: [.int(index)], directInput: true)

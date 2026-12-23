@@ -51,9 +51,14 @@ struct SVGStyleSheet {
     private static let properties: Set<String> = [
         "color", "fill", "fill-opacity", "fill-rule", "clip-rule", "clip-path", "stroke", "stroke-opacity", "stroke-width", "stroke-linecap",
         "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "paint-order", "opacity", "display", "visibility", "stop-color",
-        "stop-opacity", "filter", "mask", "transform-origin", "transform-box", "marker", "marker-start", "marker-mid", "marker-end",
+        "stop-opacity", "filter", "mask", "transform-origin", "transform-box", "overflow", "marker", "marker-start", "marker-mid", "marker-end",
     ]
     static let paints: Set<String> = ["color", "fill", "stroke", "stop-color"]
+
+    static func expandedNames(_ name: String) -> [String] {
+        name == "marker" ? ["marker-start", "marker-mid", "marker-end"] : [name]
+    }
+
     private static let maximumCompounds = 16
     private static let maximumNesting = 8
 
@@ -241,7 +246,9 @@ struct SVGStyleSheet {
                 warnings.append("unknown paint \(value.prefix(32))")
                 continue
             }
-            out.append(Declaration(name: name, value: value, isImportant: isImportant))
+            for property in Self.expandedNames(name) {
+                out.append(Declaration(name: property, value: value, isImportant: isImportant))
+            }
         }
         return out
     }

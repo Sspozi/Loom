@@ -45,17 +45,19 @@ fn step(sigma: f32) -> f32 {
 }
 
 impl Backdrop {
-    fn params(&self, bounds: Bounds<f32>, scale: f32) -> Vec<f32> {
+    fn params(&self, bounds: Bounds<f32>, scale: f32) -> [f32; 28 + LEVELS] {
         let sigma = (self.look.blur * scale).clamp(0.01, MAX_SIGMA);
-        let mut out = vec![bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height];
+        let mut out = [0.; 28 + LEVELS];
+        out[..4].copy_from_slice(&[bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height]);
         let radii = [self.radii.top_left, self.radii.top_right, self.radii.bottom_right, self.radii.bottom_left];
-        out.extend(radii.map(|radius| f32::from(radius) * scale));
-        out.extend([sigma, self.look.saturation, self.look.brightness, self.look.edge * scale]);
-        out.extend([step(sigma), 0., 0., self.look.opacity]);
-        for color in [self.look.tint, self.look.tone, self.look.darken] {
-            out.extend(color.to_be_bytes().map(|channel| f32::from(channel) / 255.));
+        out[4..8].copy_from_slice(&radii.map(|radius| f32::from(radius) * scale));
+        out[8..12].copy_from_slice(&[sigma, self.look.saturation, self.look.brightness, self.look.edge * scale]);
+        out[12..16].copy_from_slice(&[step(sigma), 0., 0., self.look.opacity]);
+        for (i, color) in [self.look.tint, self.look.tone, self.look.darken].into_iter().enumerate() {
+            let start = 16 + i * 4;
+            out[start..start + 4].copy_from_slice(&color.to_be_bytes().map(|channel| f32::from(channel) / 255.));
         }
-        out.extend(self.levels);
+        out[28..].copy_from_slice(&self.levels);
         out
     }
 
@@ -67,10 +69,12 @@ impl Backdrop {
         let size = [area.size.width, area.size.height].map(|side| (side.as_f32() / step).ceil().max(1.) as u32);
         let texture = EffectTexture { size, format: EffectFormat::Rgba16Float, mip_levels: 1 };
         let draw = |fragment, source, along: [f32; 2], target| {
-            let mut params = params.clone();
+            let mut params = params;
             params[13..15].copy_from_slice(&along);
             let frame = matches!(target, EffectTarget::Frame);
-            let mut bindings = vec![source, EffectBinding::Uniform(params.into())];
+            let mut bindings = Vec::with_capacity(if along == [0., 0.] { 3 } else { 2 });
+            bindings.push(source);
+            bindings.push(EffectBinding::Uniform(params.as_slice().into()));
             if along == [0., 0.] {
                 bindings.push(EffectBinding::LinearSampler);
             }

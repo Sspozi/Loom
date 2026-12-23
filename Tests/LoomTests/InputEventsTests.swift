@@ -15,6 +15,16 @@ final class InputEventsTests: XCTestCase {
         XCTAssertEqual(LoomModifierFlags([.control, .shift, .command]).names, .list(["shift", "cmd", "ctrl"]))
     }
 
+    func testShiftWithADigitKeyIsNamedByTheDigit() {
+        XCTAssertEqual(LoomKeyNames.shortcut(18, characters: "!", modifiers: [.control, .shift]), "1")
+        XCTAssertEqual(LoomKeyNames.shortcut(19, characters: "@", modifiers: [.command, .shift]), "2")
+        XCTAssertEqual(LoomKeyNames.shortcut(18, characters: "1", modifiers: [.control, .shift]), "1")
+        XCTAssertEqual(LoomKeyNames.shortcut(37, characters: "L", modifiers: [.control, .shift]), "l")
+        XCTAssertNil(LoomKeyNames.shortcut(18, characters: "!", modifiers: .shift))
+        XCTAssertNil(LoomKeyNames.shortcut(18, characters: "&", modifiers: .control))
+        XCTAssertNil(LoomKeyNames.shortcut(27, characters: "_", modifiers: [.control, .shift]))
+    }
+
     func testDragVelocityUsesRecentSamplesOnly() {
         var samples = LoomDragSamples()
         samples.add(CGPoint(x: 0, y: 0), at: 0)

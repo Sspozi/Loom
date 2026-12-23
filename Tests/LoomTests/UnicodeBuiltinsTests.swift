@@ -61,6 +61,18 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertEqual(try run("emojiWithSkinTone(v, fromCodepoints([127997]))", inputs), cases.map { .string($0.3) })
     }
 
+    func testSkinToneResultOverTheStringLimitIsNilBeforeItIsBuilt() throws {
+        let joiners = String(repeating: "\u{200D}", count: 64)
+        XCTAssertNil(LoomUnicode.withSkinTone(joiners, String(repeating: "a", count: VM.stringLimit)))
+        XCTAssertNil(LoomUnicode.withSkinTone("ab", String(repeating: "a", count: VM.stringLimit - 1)))
+        XCTAssertEqual(LoomUnicode.withSkinTone("ab", String(repeating: "a", count: VM.stringLimit - 2))?.utf8.count, VM.stringLimit)
+        XCTAssertEqual(LoomUnicode.withSkinTone("a\u{200D}b\u{200D}c", "xy"), "axy\u{200D}bxy\u{200D}c")
+        let doc = try LoomCompiler.compile("state out = 0\non run { out = emojiWithSkinTone(padStart(\"\", 64, fromCodepoints([8205])), padStart(\"\", 1000000, \"a\")) ?? \"nil\" }\nText(\"\")")
+        let runtime = LoomRuntime(document: doc)
+        _ = runtime.handle("run")
+        XCTAssertEqual(runtime.value(of: "out"), .string("nil"))
+    }
+
     func testStringLiteralsKeepCombiningScalarsAfterTheOpeningQuote() throws {
         let doc = try LoomCompiler.compile("state tones = [\"🏻\", \"🏽🏿\", \"\u{301}x\", \"\u{FE0F}\"]\nstate word = \"caf\u{65}\u{301}\"\nText(\"\u{FE0F}\" + \"🏽\")")
         let runtime = LoomRuntime(document: doc)

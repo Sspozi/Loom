@@ -73,6 +73,8 @@ public struct ScrollRouter: Equatable, Sendable {
 
     public func isClaimed(at time: Double) -> Bool { claimed && continues(at: time) }
 
+    public func isOwned(by id: String, at time: Double) -> Bool { ownerID == id && continues(at: time) }
+
     public mutating func claim(at time: Double) {
         lockedAxis = .horizontal
         ownerID = nil

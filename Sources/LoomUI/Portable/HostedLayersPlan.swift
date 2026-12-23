@@ -2,9 +2,13 @@ import Foundation
 import LoomGeometry
 
 public enum LoomHostedLayersPlan {
-    public static func shouldReusePlaybackKey(previousIdentity: String?, nextIdentity: String?) -> Bool {
-        guard let previousIdentity, let nextIdentity else { return false }
-        return previousIdentity == nextIdentity
+    enum SourceChange: Equatable { case none, keepsPlayer, replaces }
+
+    static func sourceChange(from old: String?, to new: String, isPlayback: Bool) -> SourceChange {
+        guard old != new else { return .none }
+        guard isPlayback, let previous = old.flatMap(LoomMediaSource.init), let next = LoomMediaSource(new),
+              previous.identity == next.identity else { return .replaces }
+        return .keepsPlayer
     }
 
     public static func shouldApplySampling(_ sampling: String?) -> Bool {

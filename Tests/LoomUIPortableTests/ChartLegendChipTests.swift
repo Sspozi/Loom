@@ -23,6 +23,12 @@ final class ChartLegendChipTests: XCTestCase {
         XCTAssertEqual(chips(["Joined", "Left"], visible: [true, false], dark: true).map(\.border), [.white(0.22), .series(0.55)])
     }
 
+    func testTheSheenFadesOutAboveTheLowerEdge() {
+        XCTAssertEqual(ChartLegendChip.Sheen.stops.map(\.at), [0, 0.6, 1])
+        XCTAssertEqual(ChartLegendChip.Sheen.stops.map(\.alpha), [0.24, 0, 0])
+        XCTAssertEqual(ChartLegendChipLayout.fontSize, 14)
+    }
+
     func testClassicChips() {
         let classic = chips(["Joined", "Left"], visible: [true, false], glass: false, dark: true)
         XCTAssertEqual(classic.map(\.title), ["✓ Joined", "Left"])

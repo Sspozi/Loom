@@ -61,6 +61,7 @@ final class Painter {
     var scrub: (element: Element, fraction: Double)?
     var media = 0.0
     var presses = PressScales()
+    var ripples = Ripples()
     var field: Field?
     var selection: TextSelection?
     var reorder: Reorder?
@@ -142,11 +143,12 @@ final class Painter {
         strips.removeAll(keepingCapacity: true)
         presses.removeSettled(at: time)
         fades.update(pressed: pressLook, at: time)
+        ripples.removeSettled(at: time)
         animations.begin(at: time, size: size, tracking: followsPointer)
         followsPointer = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
         cubes.begin(at: time)
-        animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
+        animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         turn &+= 1
         fireTimers.removeAll(keepingCapacity: true)
         let bounds = CGRect(origin: .zero, size: size)
@@ -209,7 +211,7 @@ final class Painter {
     }
 
     private func gather(_ e: Element, into siblings: inout [Element]) {
-        let lifted = reorder.flatMap { $0.isLifted ? $0.loop : nil }
+        let lifted = reorder.flatMap { $0.drag.isActive ? $0.loop : nil }
         for c in e.children where !look(c).skipped && e.hostsChosenAlternative(c) {
             if !c.kind.isTransparent || c.style.zIndex != 0 || c === lifted || e === lifted { siblings.append(c) } else { gather(c, into: &siblings) }
         }
@@ -226,7 +228,7 @@ final class Painter {
     }
 
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
-        if let reorder, reorder.isLifted {
+        if let reorder, reorder.drag.isActive {
             if e === reorder.container { gap(reorder, canvas) }
             if e === reorder.loop { return drawRows(reorder, canvas, visible) }
         }
@@ -522,6 +524,15 @@ final class Painter {
         return holes
     }
 
+    private func ripple(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii) {
+        guard let color = e.style.ripple else { return }
+        for wave in ripples.current(e) {
+            guard let ink = palette.ink(color), ink.a > 0 else { return }
+            c.circle(wave.center, wave.radius(at: time), in: bounds, radii, ink.faded(wave.opacity(at: time)))
+            if wave.isMoving(at: time) { again(1.0 / 60) }
+        }
+    }
+
     private static func background(of e: Element?) -> (element: Element, color: ColorRef)? {
         var node = e
         while let x = node {
@@ -625,6 +636,7 @@ final class Painter {
         let s = e.style
         if e.kind == .searchField, s.stripWheel { return nil }
         var radii = radii
+        defer { ripple(e, c, bounds, radii) }
         if e.kind == .textField, radii.isZero { radii = Radii(6).clamped(bounds.size) }
         if e.kind == .searchField, radii.isZero { radii = Radii(Double(bounds.height) / 2) }
         if let shadow = shadow(e, shown) {

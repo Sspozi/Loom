@@ -238,6 +238,10 @@ public final class LoomAudioPlugin {
     }
 
     func syncEmitters(_ elements: [Element]) {
+        for (id, em) in emitters where em.element == nil {
+            if em.looping { stop(em.key, fade: em.fade) }
+            emitters[id] = nil
+        }
         let limit = limits.emitters
         var count = 0
         for e in elements {

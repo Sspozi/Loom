@@ -527,7 +527,7 @@ final class SVGTests: XCTestCase {
             XCTAssertEqual(warnings, [], style)
         }
         let (_, warnings) = try vector("<svg viewBox='0 0 9 9'><path d='M0 0h9v9z' marker-start='none' marker-end='url(#arrow)'/></svg>")
-        XCTAssertEqual(warnings, ["markers are not supported and are ignored"])
+        XCTAssertEqual(warnings, ["missing marker reference"])
     }
 
     func testCompilerReportsWarningsAndResolvesFiles() throws {

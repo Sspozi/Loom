@@ -83,6 +83,28 @@ final class GPUIMirrorTests: XCTestCase {
 
     private func rect(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGRect { CGRect(x: x, y: y, width: width, height: height) }
 
+    func testClearContainerKeepsOverflowAndRespondsToClippingAndPaintChanges() {
+        let parent = box(-50, 0, 40, 40)
+        box(60, 10, 20, 20, red, in: parent)
+        record()
+        XCTAssertEqual(sink.quads.map(\.rect), [rect(10, 10, 20, 20)])
+        parent.masksToBounds = true
+        record()
+        XCTAssertTrue(sink.quads.isEmpty)
+        parent.masksToBounds = false
+        parent.frame = rect(0, 0, 40, 40)
+        parent.backgroundColor = color(green)
+        parent.borderWidth = 2
+        parent.borderColor = color(blue)
+        record()
+        XCTAssertEqual(sink.quads.map(\.fill), [green, red, 0])
+        XCTAssertEqual(sink.quads.last?.border, blue)
+        parent.backgroundColor = nil
+        parent.borderWidth = 0
+        record()
+        XCTAssertEqual(sink.quads.map(\.fill), [red])
+    }
+
     func testOverlappingSiblingsKeepOrderAndZPosition() {
         let first = box(0, 0, 50, 50, red)
         box(10, 10, 50, 50, green)

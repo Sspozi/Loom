@@ -141,7 +141,7 @@ final class QuoteTests: XCTestCase {
             guard kept.isEmpty, let text = screen.hit(CGPoint(x: 100, y: 100), { $0.kind == .text })?.element else { return }
             for width in [20, 200] as [CGFloat] {
                 _ = screen.type.measureText(text, maxWidth: width)
-                lines.append((text.textLayout as? TextBlock)?.lines)
+                lines.append(ElementText.measured(text)?.lines)
                 kept.append(screen.type.textBrokeLines(text))
             }
         }

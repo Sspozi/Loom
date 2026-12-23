@@ -183,6 +183,37 @@ final class MotionParsingTests: XCTestCase {
         try assertSame(".spring(bounce: 0.3)", "spring: 0.5, bounce: 0.3")
     }
 
+    func testASpringGivenByItsResponseTakesPlaybackDurations() throws {
+        func style(_ modifier: String) throws -> ElementStyle {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile("Rect().\(modifier)"))
+            _ = runtime.flush()
+            return runtime.root.style
+        }
+        for name in ["animation", "colorAnimation"] {
+            func curve(_ arguments: String) throws -> LoomCurve? {
+                let style = try style("\(name)(\(arguments))")
+                return name == "animation" ? style.animationCurve : style.colorCurve
+            }
+            let named = try XCTUnwrap(curve(".spring(bounce: 0.2), duration: 0.2"))
+            XCTAssertEqual(named.duration, 0.2, name)
+            XCTAssertEqual(try curve(".spring(response: 0.5, bounce: 0.2), duration: 0.2"), named, name)
+            XCTAssertEqual(try curve("spring: 0.5, bounce: 0.2, duration: 0.2"), named, name)
+            let both = try XCTUnwrap(curve("spring: 0.5, bounce: 0.2, springDuration: 0.4, duration: 0.2, delay: 0.1"))
+            XCTAssertEqual(both.duration, 0.2, name)
+            XCTAssertEqual(both.delay, 0.1, name)
+            guard case let .spring(mass, stiffness, damping, length) = both.kind, case let .spring(m, k, c, _) = named.kind else { return XCTFail(name) }
+            XCTAssertEqual([mass, stiffness, damping], [m, k, c], name)
+            XCTAssertEqual(length, 0.4, name)
+            XCTAssertNil(try curve("spring: 0.5, bounce: 0.2, springDuration: 0.5, duration: 0"), name)
+            XCTAssertNil(try curve(".spring(response: 0.5, bounce: 0.2), duration: 0"), name)
+            XCTAssertNil(try curve("spring: 0.5, springDuration: 0, duration: 0.2"), name)
+            XCTAssertEqual(try curve("spring: 0.5, bounce: 0.2, springDuration: 0.3"), try curve("spring: 0.5, bounce: 0.2"), name)
+            XCTAssertNotNil(try curve("spring: 0.5, bounce: 0.2"), name)
+        }
+        XCTAssertEqual(try style("animation(.spring(response: 0.5, bounce: 0.2), duration: 0.2)").animation, 0.2)
+        XCTAssertEqual(try style("animation(spring: 0.5, bounce: 0.2, springDuration: 0.5, duration: 0)").animation, 0)
+    }
+
     func testKeyframesParseTracksAliasesCurvesAndBounds() {
         XCTAssertNil(LoomKeyframes.parse(.int(1)))
         XCTAssertNil(LoomKeyframes.parse(.record(["opacity": .list([.double(1)])])))

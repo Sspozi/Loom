@@ -47,4 +47,9 @@ public struct ChartColors: Equatable {
     public static func fallbackSeries(_ index: Int) -> ChartTint {
         ChartTint(series[index % series.count])
     }
+
+    public static func ink<Ink>(of series: ChartSeries, at index: Int, dark: Bool, resolve: (ColorRef) -> Ink?, tint: (ChartTint) -> Ink) -> Ink {
+        if dark, let ink = series.darkColor.flatMap(resolve) { return ink }
+        return series.color.flatMap(resolve) ?? tint(fallbackSeries(index))
+    }
 }

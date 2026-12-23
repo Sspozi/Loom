@@ -103,8 +103,20 @@ public enum LoomLocaleFormatters {
         guard let value, !value.isNull else { return fallback }
         guard let name = value.asString, !name.isEmpty, name.utf8.count <= 40,
               name.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45, 46, 61, 64, 95].contains($0) }) else { return nil }
-        return Locale(identifier: name)
+        #if canImport(Darwin)
+        let components = NSLocale.components(fromLocaleIdentifier: name)
+        guard components["numbers"] != nil else { return Locale(identifier: name) }
+        return Locale(identifier: NSLocale.localeIdentifier(fromComponents: components))
+        #else
+        guard let numbers = Locale.Components(identifier: name).numberingSystem?.identifier else { return Locale(identifier: name) }
+        guard numberingSystems.contains(numbers) else { return nil }
+        return Locale(identifier: Locale.identifier(.icu, from: name))
+        #endif
     }
+
+    #if !canImport(Darwin)
+    private static let numberingSystems = Set(Locale.NumberingSystem.availableNumberingSystems.map(\.identifier)).union(["native", "traditional", "finance"])
+    #endif
 
     static func timeZone(_ value: Value?, fallback: TimeZone) -> TimeZone? {
         guard let value, !value.isNull else { return fallback }

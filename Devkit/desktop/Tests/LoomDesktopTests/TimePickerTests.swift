@@ -254,6 +254,7 @@ final class TimePickerTests: XCTestCase {
     }
 
     func testADisabledPickerKeepsItsClicks() throws {
+        prepareDesktopText()
         for (disabled, x, expected) in [(true, 80, 0), (true, 150, 1), (false, 80, 0)] as [(Bool, CGFloat, Int)] {
             let screen = try Screen(document: LoomCompiler.compile("""
             HStack(spacing: 0) {

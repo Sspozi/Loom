@@ -126,6 +126,63 @@ public enum SpoilerDust {
     }
 }
 
+public final class LoomShimmerCornerMask: LoomActionlessCALayer {
+    public override init() {
+        super.init()
+        magnificationFilter = .nearest
+        minificationFilter = .nearest
+    }
+
+    public override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    public required init?(coder: NSCoder) { fatalError() }
+}
+
+public final class LoomShimmerOutsideLayer: LoomActionlessCALayer {
+    public override init() {
+        super.init()
+        magnificationFilter = .nearest
+        minificationFilter = .nearest
+    }
+
+    public override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    public required init?(coder: NSCoder) { fatalError() }
+}
+
+public typealias LoomShimmerHostLayer = CALayer
+public typealias LoomShimmerAnimation = CAAnimation
+
+public enum LoomShimmerAnimations {
+    public static func make(vertical: Bool, travel: CGFloat, duration: Double, isStatic: Bool, groupDuration: Double) -> CAAnimation {
+        let a = CABasicAnimation(keyPath: vertical ? "position.y" : "position.x")
+        a.fromValue = 0
+        a.toValue = travel
+        a.duration = duration
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        a.isAdditive = true
+        let made: CAAnimation
+        if isStatic {
+            let g = CAAnimationGroup()
+            g.animations = [a]
+            g.duration = groupDuration
+            g.repeatCount = .infinity
+            made = g
+        } else {
+            a.fillMode = .forwards
+            a.repeatCount = .infinity
+            a.beginTime = 1
+            made = a
+        }
+        made.isRemovedOnCompletion = false
+        return made
+    }
+}
+
 package final class LoomShimmerMask: CAGradientLayer {
     package static let animationKey = "textShimmer"
 

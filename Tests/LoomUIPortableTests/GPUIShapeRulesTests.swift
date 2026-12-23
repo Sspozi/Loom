@@ -1,3 +1,4 @@
+import LoomCore
 import XCTest
 @testable import LoomUI
 
@@ -179,5 +180,12 @@ final class GPUIShapeRulesTests: XCTestCase {
         let looks = [(false, false, true), (true, false, true), (false, true, true), (true, true, true), (false, false, false), (true, false, false)]
             .map { GPUIMaterialLook(dark: $0.0, blursOnly: $0.1, hasSystemGlass: $0.2) }
         XCTAssertEqual(looks, [.lightGlass, .darkGlass, .lightVisual, .darkVisual, .lightVisual, .darkVisual])
+    }
+
+    func testOnlyANativeBlurBehindTheWindowHasNoLook() {
+        func looks(_ material: LoomNativeMaterial) -> [GPUIMaterialLook?] { [false, true].map { GPUIMaterialLook(material, dark: $0) } }
+        XCTAssertEqual(looks(.blur(withinWindow: true)), [.lightVisual, .darkVisual])
+        XCTAssertEqual(looks(.blur(withinWindow: false)), [nil, nil])
+        XCTAssertEqual(looks(.glass(cornerRadius: 12)), [.lightGlass, .darkGlass])
     }
 }

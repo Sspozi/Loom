@@ -1,7 +1,7 @@
 import Foundation
 
-struct ReorderDrag {
-    enum Phase {
+public struct ReorderDrag {
+    public enum Phase {
         case waiting
         case dragging
         case landing
@@ -10,22 +10,22 @@ struct ReorderDrag {
     static let gridSlop: CGFloat = 4
     static let holdSlop: CGFloat = 2
 
-    let from: Int
+    public let from: Int
     let range: ClosedRange<Int>
     let rowTop: CGFloat
     let rowBottom: CGFloat
-    let horizontal: Bool
-    let grid: Bool
-    let lazy: Bool
-    let hold: Bool
-    private(set) var phase = Phase.waiting
-    private(set) var hole: Int
+    public let horizontal: Bool
+    public let grid: Bool
+    public let lazy: Bool
+    public let hold: Bool
+    public private(set) var phase = Phase.waiting
+    public private(set) var hole: Int
     private(set) var down: CGPoint
     private(set) var pointer: CGPoint
-    private(set) var origin: CGPoint = .zero
+    public private(set) var origin: CGPoint = .zero
     private var followed = false
 
-    init(from: Int, range: ClosedRange<Int>, down: CGPoint, row: CGRect, horizontal: Bool, hold: Bool, grid: Bool, lazy: Bool) {
+    public init(from: Int, range: ClosedRange<Int>, down: CGPoint, row: CGRect, horizontal: Bool, hold: Bool, grid: Bool, lazy: Bool) {
         self.from = from
         self.range = range
         self.horizontal = horizontal
@@ -39,11 +39,11 @@ struct ReorderDrag {
         self.down = down
     }
 
-    var isActive: Bool { phase != .waiting }
-    var isLanding: Bool { phase == .landing }
-    var hasMoved: Bool { hole != from }
+    public var isActive: Bool { phase != .waiting }
+    public var isLanding: Bool { phase == .landing }
+    public var hasMoved: Bool { hole != from }
 
-    mutating func startsLift(at point: CGPoint) -> Bool {
+    public mutating func startsLift(at point: CGPoint) -> Bool {
         if hold {
             pointer = point
             return false
@@ -53,38 +53,38 @@ struct ReorderDrag {
         return main < rowTop || main >= rowBottom
     }
 
-    mutating func finishHold() -> Bool {
+    public mutating func finishHold() -> Bool {
         guard abs(pointer.x - down.x) <= Self.holdSlop, abs(pointer.y - down.y) <= Self.holdSlop else { return false }
         down = pointer
         return true
     }
 
-    mutating func lift(at origin: CGPoint) {
+    public mutating func lift(at origin: CGPoint) {
         self.origin = origin
         phase = .dragging
     }
 
-    mutating func land() { phase = .landing }
+    public mutating func land() { phase = .landing }
 
-    mutating func moveHole(to index: Int) { hole = index }
+    public mutating func moveHole(to index: Int) { hole = index }
 
-    func position(at point: CGPoint, from current: CGPoint, contentStart: CGFloat?) -> CGPoint {
+    public func position(at point: CGPoint, from current: CGPoint, contentStart: CGFloat?) -> CGPoint {
         if grid { return CGPoint(x: (origin.x + point.x - down.x).rounded(), y: (origin.y + point.y - down.y).rounded()) }
         if horizontal { return CGPoint(x: max(contentStart ?? -.infinity, (rowTop + point.x - down.x).rounded()), y: current.y) }
         return CGPoint(x: current.x, y: max(contentStart ?? 0, (rowTop + point.y - down.y).rounded()))
     }
 
-    mutating func springsToPointer() -> Bool {
+    public mutating func springsToPointer() -> Bool {
         defer { followed = true }
         return !followed && !grid && !(horizontal && hold)
     }
 
-    func autoscroll(at point: CGPoint, in frame: CGRect) -> CGFloat {
+    public func autoscroll(at point: CGPoint, in frame: CGRect) -> CGFloat {
         let (main, start, end) = horizontal ? (point.x, frame.minX, frame.maxX) : (point.y, frame.minY, frame.maxY)
         return main < start ? main - start : max(0, main - end)
     }
 
-    func destination(_ index: Int, isMovable: (Int) -> Bool) -> Int {
+    public func destination(_ index: Int, isMovable: (Int) -> Bool) -> Int {
         let target = min(max(index, range.lowerBound), range.upperBound)
         guard lazy else { return target }
         let step = target < hole ? -1 : 1
@@ -94,25 +94,7 @@ struct ReorderDrag {
     }
 }
 
-struct ReorderLiftShape: Equatable {
-    let card: CGRect?
-    let radius: CGFloat
-
-    init(slot: CGRect, card frame: CGRect?, cornerRadius: CGFloat) {
-        guard let frame else {
-            card = nil
-            radius = 0
-            return
-        }
-        let inner = frame.offsetBy(dx: -slot.minX, dy: -slot.minY)
-        let radius = min(cornerRadius, inner.width / 2, inner.height / 2)
-        let coversSlot = inner.minX <= 0 && inner.maxX >= slot.width && inner.minY <= -radius && inner.maxY >= slot.height + radius
-        card = coversSlot ? nil : inner
-        self.radius = radius
-    }
-}
-
-enum ReorderMove: CaseIterable {
+public enum ReorderMove: CaseIterable {
     case back
     case forward
 
@@ -127,12 +109,12 @@ enum ReorderMove: CaseIterable {
         }
     }
 
-    struct Action {
-        let name: String
-        let offset: Int
+    public struct Action {
+        public let name: String
+        public let offset: Int
     }
 
-    static func actions(from index: Int, in range: ClosedRange<Int>, horizontal: Bool, localize: (String) -> String?) -> [Action] {
+    public static func actions(from index: Int, in range: ClosedRange<Int>, horizontal: Bool, localize: (String) -> String?) -> [Action] {
         available(from: index, in: range).map { move in
             let title = move.title(horizontal: horizontal)
             let name = localize(title.key) ?? title.key
@@ -144,7 +126,7 @@ enum ReorderMove: CaseIterable {
         allCases.filter { destination(from: index, by: $0.offset, in: range) != nil }
     }
 
-    static func destination(from index: Int, by offset: Int, in range: ClosedRange<Int>) -> Int? {
+    public static func destination(from index: Int, by offset: Int, in range: ClosedRange<Int>) -> Int? {
         let target = index + offset
         return range.contains(target) ? target : nil
     }

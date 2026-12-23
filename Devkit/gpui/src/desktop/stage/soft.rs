@@ -599,10 +599,14 @@ fn cover(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, coverage: &[u8], [r, g,
             let clip = mask.map_or(1., |mask| f32::from(mask.data()[index]) / 255.);
             let alpha = a * f32::from(part) / 255. * clip;
             for (under, over) in pixels[index].iter_mut().zip([r * alpha, g * alpha, b * alpha, alpha]) {
-                *under = (over * 255. + f32::from(*under) * (1. - alpha)).round() as u8;
+                *under = round_channel(over * 255. + f32::from(*under) * (1. - alpha));
             }
         }
     }
+}
+
+fn round_channel(value: f32) -> u8 {
+    if value < 0.5 { 0 } else { (value + 0.5) as u8 }
 }
 
 pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
@@ -999,6 +1003,20 @@ mod tests {
     };
     use super::*;
     use crate::desktop::media::tests::exclusive;
+
+    #[test]
+    fn channel_rounding_matches_at_every_half_boundary() {
+        for channel in -1..=256 {
+            let half = channel as f32 + 0.5;
+            for offset in -32..=32 {
+                let value = f32::from_bits(half.to_bits().wrapping_add_signed(offset));
+                assert_eq!(round_channel(value), value.round() as u8);
+            }
+        }
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 0., -0.] {
+            assert_eq!(round_channel(value), value.round() as u8);
+        }
+    }
 
     fn start() {
         begin(rect(0., 0., 400., 400.), 1.);

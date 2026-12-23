@@ -71,7 +71,12 @@ public enum LoomCounterText {
             }
             return out
         }
-        if !count.isEmpty, let r = text.range(of: count) {
+        #if os(Linux) || os(Windows)
+        let found = count.isEmpty ? nil : count.utf8.contains(0) ? text.firstRange(of: count) : text.range(of: count)
+        #else
+        let found = count.isEmpty ? nil : text.range(of: count)
+        #endif
+        if let r = found {
             out.append(Segment(literal: String(text[..<r.lowerBound])))
             for ch in text[r] {
                 let t = String(ch)
@@ -90,11 +95,25 @@ public enum LoomCounterText {
 
     package static func isNondecreasing(from old: [Segment], to new: [Segment]) -> Bool {
         let a = number(old), b = number(new)
-        if a.places == b.places { return b.value >= a.value }
-        func scaled(_ n: (value: Int, places: Int)) -> Decimal {
-            Decimal(sign: n.value < 0 ? .minus : .plus, exponent: -n.places, significand: Decimal(n.value.magnitude))
+        let thousandsA = thousands(old), thousandsB = thousands(new)
+        if a.places == b.places, thousandsA == thousandsB { return b.value >= a.value }
+        func scaled(_ n: (value: Int, places: Int), _ thousands: Int) -> Decimal {
+            Decimal(sign: n.value < 0 ? .minus : .plus, exponent: thousands * 3 - n.places, significand: Decimal(n.value.magnitude))
         }
-        return scaled(b) >= scaled(a)
+        return scaled(b, thousandsB) >= scaled(a, thousandsA)
+    }
+
+    private static func thousands(_ segments: [Segment]) -> Int {
+        guard let last = segments.lastIndex(where: \.numeric) else { return 0 }
+        var tail = segments[(last + 1)...].map(\.text).joined()[...]
+        guard let unit = tail.popFirst(), !(tail.first.map { $0.isLetter || $0.isNumber } ?? false) else { return 0 }
+        switch unit {
+        case "K": return 1
+        case "M": return 2
+        case "B": return 3
+        case "T": return 4
+        default: return 0
+        }
     }
 
     private static func number(_ segments: [Segment]) -> (value: Int, places: Int) {
@@ -119,10 +138,23 @@ public enum LoomCounterText {
         let first = segments.firstIndex(where: \.numeric) ?? segments.endIndex
         var prefix = segments[..<first].map(\.text).joined()
         if segments[..<first].last?.decimalSeparator == true { prefix.removeLast() }
-        let signed = prefix.reversed().drop(while: \.isCurrencySymbol)
-        guard let sign = signed.first, sign == "-" || sign == "\u{2212}" else { return (value, places) }
-        if let before = signed.dropFirst().first, before.isLetter || before.isNumber { return (value, places) }
+        let lead = Array(prefix.reversed())
+        let symbol = lead.prefix { $0 != "-" && $0 != "\u{2212}" && isCurrencyPart($0) }.count
+        guard symbol < lead.count, lead[symbol] == "-" || lead[symbol] == "\u{2212}" else { return (value, places) }
+        if symbol > 0, lead[symbol - 1].isWhitespace { return (value, places) }
+        if symbol + 1 < lead.count, lead[symbol + 1].isLetter || lead[symbol + 1].isNumber { return (value, places) }
         return (-value, places)
+    }
+
+    private static func isCurrencyPart(_ ch: Character) -> Bool {
+        ch.isCurrencySymbol || ch.isLetter || ch.isWhitespace || ch == "." || ch == "%" || ch == "\u{066A}"
+            || ch.unicodeScalars.allSatisfy { $0.properties.generalCategory == .format }
+    }
+
+    private static func isGrouped(_ segments: [Segment], before point: Int) -> Bool {
+        guard point >= 5, segments[(point - 3)..<point].allSatisfy(\.numeric), segments[point - 5].numeric else { return false }
+        let group = segments[point - 4].text
+        return group != segments[point].text && [".", ",", " ", "\u{A0}", "\u{202F}", "\u{2009}", "'", "\u{2019}"].contains(group)
     }
 
     private static func decimalPoint(_ segments: [Segment]) -> Int? {
@@ -133,6 +165,6 @@ public enum LoomCounterText {
               separators.filter({ segments[$0].text == segments[last].text }).count == 1 else { return nil }
         let fractionDigits = segments[(last + 1)...].prefix(while: \.numeric).count
         let zeroWhole = segments[last - 1].text.first.flatMap(decimal) == 0 && (last < 2 || !segments[last - 2].numeric)
-        return fractionDigits != 3 || zeroWhole ? last : nil
+        return fractionDigits != 3 || zeroWhole || isGrouped(segments, before: last) ? last : nil
     }
 }

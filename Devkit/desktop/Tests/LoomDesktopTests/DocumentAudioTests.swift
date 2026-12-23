@@ -6,14 +6,27 @@ import XCTest
 
 final class DocumentAudioTests: XCTestCase {
     private final class Device: LoomAudioDevice {
+        weak var mixer: LoomAudioMixer?
         var isRendering = false
+        var isLate = false
 
         func start() -> Bool {
-            isRendering = true
+            isRendering = !isLate
             return true
         }
 
         func pause() { isRendering = false }
+
+        func loudest(within seconds: Double) -> Float {
+            var loudest: Float = 0
+            for _ in 0..<Int(seconds * 100) {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                var block = [Float](repeating: 0, count: 960)
+                if isRendering { mixer?.render(into: &block) }
+                loudest = max(loudest, block.max() ?? 0)
+            }
+            return loudest
+        }
     }
 
     private let size = CGSize(width: 200, height: 100)
@@ -21,7 +34,10 @@ final class DocumentAudioTests: XCTestCase {
 
     override func setUp() {
         LoomAudio.install()
-        LoomAudioMixer.makeDevice = { [device] _ in device }
+        LoomAudioMixer.makeDevice = { [device] mixer in
+            device.mixer = mixer
+            return device
+        }
         LoomAudioEngine.shared = LoomAudioEngine(offline: false)
     }
 
@@ -54,6 +70,38 @@ final class DocumentAudioTests: XCTestCase {
         tap(screen, at: CGPoint(x: 50, y: 50))
         XCTAssertEqual(screen.sound?.session.activeVoices, 1)
         XCTAssertTrue(device.isRendering)
+    }
+
+    func testAShortSoundIsHeardWhenTheOutputStartsLate() throws {
+        device.isLate = true
+        let screen = try show("""
+        import audio
+        Rect().frame(width: 200, height: 100).onTap { audio.play("builtin:blip") }
+        """)
+        tap(screen, at: CGPoint(x: 50, y: 50))
+        XCTAssertEqual(device.loudest(within: 0.6), 0)
+        device.isRendering = true
+        XCTAssertGreaterThan(device.loudest(within: 0.6), 0.1)
+        XCTAssertEqual(screen.sound?.session.activeVoices, 0)
+    }
+
+    func testTheNewRowIsHeardWhenTwoKeysArriveBetweenFrames() throws {
+        let screen = try show("""
+        state typed = 0
+        VStack {
+            KeyEntry(text: "12.5", selection: [4, 4]).id("entry").frame(width: 100, height: 40).onChange { typed = typed + 1 }
+            for row in [typed] key row { Text("Row").sound("builtin:blip") }
+        }
+        """)
+        XCTAssertTrue(screen.focus(on: "entry"))
+        screen.frame(size, scale: 1, time: 0.1)
+        let sound = try XCTUnwrap(screen.sound), before = sound.session.stats.plays
+        for frame in 1...10 {
+            screen.key("left", modifiers: 0)
+            screen.key("left", modifiers: 0)
+            screen.frame(size, scale: 1, time: 0.1 + Double(frame) * 0.1)
+        }
+        XCTAssertEqual(sound.session.stats.plays, before + 10)
     }
 
     func testALoopFollowsState() throws {

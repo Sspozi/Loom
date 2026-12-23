@@ -1,7 +1,7 @@
 import Foundation
 import LoomCore
 
-struct WaveformMetrics: Equatable {
+struct WaveformMetrics: Hashable {
     var bar: CGFloat = 2
     var gap: CGFloat = 1
     var minHeight: CGFloat = 2

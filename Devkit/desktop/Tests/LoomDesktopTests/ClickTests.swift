@@ -40,6 +40,7 @@ final class ClickTests: XCTestCase {
     }
 
     func testAClickOnSelectableTextDoesNotTapItsRow() throws {
+        prepareDesktopText()
         for modifier in ["", ".tapOnPress()"] {
             let screen = try open("""
             HStack { Text("Readable text").selectable() }.frame(width: 200, height: 100).onTap { emit("tap") }.onLongPress { emit("hold") }\(modifier)
