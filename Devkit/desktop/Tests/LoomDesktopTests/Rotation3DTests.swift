@@ -16,7 +16,7 @@ final class Rotation3DTests: XCTestCase {
     private func drawn(_ screen: Screen, at time: Double = 0) -> [String: Affine] {
         var log: [String: Affine] = [:]
         screen.draw { name, canvas, _ in
-            log[name] = canvas.t
+            log[name] = canvas.place
             return true
         }
         screen.frame(size, scale: 1, time: time)
