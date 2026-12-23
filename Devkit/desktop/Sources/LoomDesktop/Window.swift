@@ -3,8 +3,13 @@ import Foundation
 
 enum Desktop {
     static var screen: Screen? {
-        didSet { if oldValue !== screen { oldValue?.cancelPinch() } }
+        didSet {
+            guard let oldValue, oldValue !== screen else { return }
+            oldValue.cancelPinch()
+            if let screen { retitle(screen.title) }
+        }
     }
+    static var retitle: (String) -> Void = { loom_host_title($0) }
     static var steps: [Options.Step] = []
     static var element: String?
     static var tree: URL?

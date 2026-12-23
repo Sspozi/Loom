@@ -38,6 +38,7 @@ struct Pending {
     selection: Option<String>,
     url: Option<String>,
     shield: Option<bool>,
+    title: Option<String>,
 }
 
 #[derive(Default)]
@@ -58,6 +59,7 @@ enum GlideFrame {
 
 thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static LIFT: Cell<Option<extern "C" fn() -> bool>> = const { Cell::new(None) };
@@ -295,6 +297,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     }
     if let Some(wanted) = pending.shield {
         shield::settle(window, cx, wanted);
+    }
+    if let Some(title) = pending.title {
+        window.set_window_title(&title);
     }
     if pending.quit {
         cx.quit();
@@ -589,6 +594,9 @@ pub fn load_fonts(_: &mut App) {}
 pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     surface::opened();
     surface::set_visible(window.is_visible());
+    if let Some(id) = IDENTITY.take() {
+        window.set_app_id(&id);
+    }
     let focus = cx.focus_handle();
     field::start(&focus);
     window.focus(&focus, cx);
@@ -620,6 +628,16 @@ fn attend() {
     if let Some(work) = ATTEND.get() {
         work();
     }
+}
+
+#[ffi_export]
+pub fn loom_host_identify(id: char_p::Ref<'_>) {
+    IDENTITY.set(Some(id.to_str().to_owned()));
+}
+
+#[ffi_export]
+pub fn loom_host_title(text: char_p::Ref<'_>) {
+    PENDING.with_borrow_mut(|p| p.title = Some(text.to_str().to_owned()));
 }
 
 #[ffi_export]
@@ -1766,5 +1784,17 @@ mod tests {
             received(&["delete", "insert", "ctrl-alt-y", "ctrl-shift-insert"]),
             [vec![Received::Key("delete", 0)], vec![], vec![], vec![]]
         );
+    }
+
+    #[test]
+    fn the_title_follows_the_screen() {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        loom_host_title(c"Settings".into());
+        cx.update_window(handle.into(), |_, window, cx| settle(window, cx)).unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        assert_eq!(visual.window_title().as_deref(), Some("Settings"));
+        visual.update(settle);
+        assert_eq!(visual.window_title().as_deref(), Some("Settings"));
     }
 }

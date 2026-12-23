@@ -80,6 +80,7 @@ public final class LinuxPlatform: PlatformServicing {
         let keyboard = HostKeyboard.connect()
         let previewer = HostPreviewer.connect()
         let idle = systemIdleTime()
+        loom_host_identify(HostLauncher.applicationID())
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
         Platform.install(LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer))
