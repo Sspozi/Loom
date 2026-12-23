@@ -1,5 +1,5 @@
 use gpui::{
-    Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, LineLayout, Pixels, ShapedGlyph, ShapedRun, SharedString,
+    Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, ShapedGlyph, ShapedRun, SharedString,
     TextRun, UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
@@ -573,7 +573,56 @@ impl Segment {
     }
 }
 
+pub enum Mark {
+    Rect(Bounds<Pixels>, Pixels, Hsla),
+    Glyph { origin: [f32; 2], font_id: FontId, glyph_id: GlyphId, size: Pixels, color: Hsla },
+}
+
 impl Block {
+    pub fn marks(&self, line: usize, x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>) -> Option<Vec<Mark>> {
+        let mut marks = Vec::new();
+        for s in self.lines.get(line).iter().flat_map(|line| &line.segments) {
+            let Some(layout) = &s.layout else { continue };
+            let mut from = 0;
+            for (end, style) in &s.styles {
+                let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
+                from = *end;
+                let left = px(x + (s.x + a.min(b)) * scale);
+                let width = px((b - a).abs() * scale);
+                let color = ink.unwrap_or(style.color).opacity(opacity);
+                let mut bar = |top: f32, height: f32, radius: f32, color: Hsla| {
+                    marks.push(Mark::Rect(Bounds::new(point(left, px(top)), size(width, px(height))), px(radius), color));
+                };
+                if style.background.a > 0. {
+                    bar(baseline - self.ascent * scale, (self.ascent + self.descent) * scale, 4. * scale, style.background.opacity(opacity));
+                }
+                let thickness = (style.size * scale / 14.).max(1.);
+                if style.underline {
+                    bar(baseline + style.size * scale * 0.12, thickness, 0., color);
+                }
+                if style.strike {
+                    bar(baseline - style.size * scale * 0.28, thickness, 0., color);
+                }
+            }
+            for run in &layout.runs {
+                for glyph in run.glyphs.iter() {
+                    if glyph.is_emoji {
+                        return None;
+                    }
+                    let style = s.style(glyph.index);
+                    marks.push(Mark::Glyph {
+                        origin: [x + (s.x + f32::from(glyph.position.x)) * scale, baseline + f32::from(glyph.position.y) * scale],
+                        font_id: run.font_id,
+                        glyph_id: glyph.id,
+                        size: px(style.size * scale),
+                        color: ink.unwrap_or(style.color).opacity(opacity),
+                    });
+                }
+            }
+        }
+        Some(marks)
+    }
+
     pub fn paint(&self, line: usize, x: f32, baseline: f32, scale: f32, opacity: f32, ink: Option<Hsla>, window: &mut Window) {
         if !(opacity > 0.) {
             return;

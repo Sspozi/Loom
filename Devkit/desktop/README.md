@@ -32,6 +32,10 @@ Not drawn: `contentLensing` (the children are drawn as they are), and the rounde
 
 The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips. A turned or skewed view is drawn without them.
 
+## Blur
+
+`.blur(radius)` softens text, icons, shapes, paths and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains a shadow, an emoji, glass, or a picture that is not the blurred view itself is drawn sharp, and a changed radius is not animated.
+
 ## Telegram screens
 
 `fixtures` has the screens and mock data. The prelude, contracts, icons, theme and strings are private, so they are not in this repository and public packages don't have them. Make them from a Telegram for macOS checkout:

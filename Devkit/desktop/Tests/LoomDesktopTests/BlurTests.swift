@@ -35,8 +35,8 @@ final class BlurTests: XCTestCase {
         XCTAssertNotEqual(square, try shot(".blur(8)"))
     }
 
-    func testOnlyThePictureItselfIsBlurred() throws {
-        for (view, blur) in [("Image(\"cover\").blur(300)", 200.0), ("Image(\"cover\")", 0), ("Text(\"a\").blur(4)", 0)] {
+    func testTheRadiusIsReadAndLimited() throws {
+        for (view, blur) in [("Image(\"cover\").blur(300)", 200.0), ("Image(\"cover\")", 0), ("Text(\"a\").blur(4)", 4)] {
             let document = try LoomCompiler.compile(view), images = try Images(icons: nil, media: nil)
             let type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
             let session = LoomLayoutSession(document: document, measurer: type)

@@ -1,4 +1,5 @@
 mod conic;
+mod soft;
 
 use super::{glass::Glass, media, shader, text};
 use gpui::{
@@ -93,6 +94,7 @@ struct Frame {
 #[derive(Default)]
 struct Stage {
     conics: conic::Cache,
+    layers: soft::Layers,
     scale: f32,
     frame: Frame,
     spares: Vec<Frame>,
@@ -156,6 +158,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
     shader::begin();
     STAGE.with_borrow_mut(|s| {
         s.scale = scale;
+        s.layers.begin();
         s.frame.items.clear();
         s.frame.stops.clear();
         if s.frame.items.capacity() == 0
@@ -228,7 +231,10 @@ pub fn reset() {
 }
 
 pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
-    stage(|s| s.conics.sweep(|data| cx.drop_image(data, Some(window))));
+    stage(|s| {
+        s.conics.sweep(|data| cx.drop_image(data, Some(window)));
+        s.layers.sweep(|data| cx.drop_image(data, Some(window)));
+    });
 }
 
 impl Scene {
@@ -809,11 +815,13 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
             return;
         }
         let fill_rule = if even_odd { FillRule::EvenOdd } else { FillRule::NonZero };
-        let path = build(s, PathStyleKey::Fill(even_odd), |_| {
+        let style = PathStyleKey::Fill(even_odd);
+        let path = build(s, style, |_| {
             PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule }))
         });
         if let Some(path) = path {
             let fill = s.fill(color);
+            s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -841,6 +849,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         })).flatten();
         if let Some(path) = path {
             let fill = s.fill(color);
+            s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());

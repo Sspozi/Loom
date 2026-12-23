@@ -63,7 +63,7 @@ final class Look {
         guarded = s.preventsCapture
         opacity = Double(s.opacity)
         padding = s.padding
-        blur = e.kind == .image ? min(200, max(0, Double(s.blur))) : 0
+        blur = min(200, max(0, Double(s.blur)))
         surface = Self.surface(e, palette)
         posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0
         rounded = s.cornerRadius != 0 || s.corners != .null

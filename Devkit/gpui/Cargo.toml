@@ -17,6 +17,7 @@ icu_segmenter = { version = "2.3", default-features = false, features = ["compil
 image = { version = "0.25", default-features = false, features = ["ico", "png"], optional = true }
 loom_media = { path = "../media", optional = true }
 safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 cpal = { version = "0.16", optional = true }
@@ -43,7 +44,6 @@ gpui_renderer_metal = { git = "https://github.com/TelegramMessenger/gpui", rev =
 objc2 = "0.6"
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLCommandBuffer", "MTLResource", "MTLTexture"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CAMetalLayer"] }
-tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 tiny-skia-path = "0.12"
 
 [dev-dependencies]

@@ -216,6 +216,15 @@ impl PartialEq for Draw {
 }
 
 impl Draw {
+    #[cfg(test)]
+    pub fn data(&self) -> Arc<RenderImage> {
+        Arc::clone(&self.data)
+    }
+
+    pub fn whole(bounds: Bounds<Pixels>, data: Arc<RenderImage>) -> Self {
+        Self { bounds, image: bounds, radii: Corners::default(), data }
+    }
+
     pub fn fitted(bounds: Bounds<Pixels>, radii: Corners<Pixels>, data: Arc<RenderImage>) -> Self {
         Self {
             bounds,
