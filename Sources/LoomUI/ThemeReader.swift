@@ -13,7 +13,7 @@ extension LoomView: LoomThemeReader {
         themeListeners.add(changed)
     }
 
-    func notifyThemeListeners() {
+    package func notifyThemeListeners() {
         themeListeners.notify()
     }
 }

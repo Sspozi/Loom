@@ -22,6 +22,7 @@ extension NSView: LoomKeyframeTarget {
 extension NSWindow: LoomHostWindow {
     public var focusTarget: LoomFocusTarget? { firstResponder }
 }
+extension NSView: LoomFollowingView {}
 extension CALayer: LoomHostLayer {}
 
 package protocol LoomSlotField: AnyObject {
@@ -267,6 +268,15 @@ public enum LoomColorPickerPalette {
         NSColor(white: brightness, alpha: 1).cgColor
     }
 
+    package static let cardShade = NSColor(red: 0, green: 0x3a / 255.0, blue: 0x80 / 255.0, alpha: 1).cgColor
+
+    package static func darkened(_ color: CGColor, by factor: CGFloat) -> CGColor {
+        let color = (NSColor(cgColor: color) ?? .black).usingColorSpace(.deviceRGB) ?? .black
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return NSColor(hue: h, saturation: s, brightness: max(0, min(1, b * factor)), alpha: a).cgColor
+    }
+
     public static var white: CGColor { NSColor.white.cgColor }
     public static var black: CGColor { NSColor.black.cgColor }
     public static var clear: CGColor { NSColor.clear.cgColor }
@@ -284,6 +294,55 @@ public enum LoomMotionPreferences {
 
 public extension LoomHost {
     var appKitView: NSView? { self as? NSView }
+
+    func move(to frame: CGRect, duration: TimeInterval, timing: CAMediaTimingFunction) {
+        guard duration > 0, let view = appKitView else { self.frame = frame; return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = timing
+            view.animator().frame = frame
+        }
+    }
+
+    func postLayoutChange(focusing element: Any? = nil) {
+        guard let element else { return NSAccessibility.post(element: self, notification: .layoutChanged) }
+        NSAccessibility.post(element: self, notification: .layoutChanged, userInfo: [.uiElements: [element]])
+    }
+
+    var displayScopeAnchor: AnyObject? {
+        guard let view = appKitView, let window = view.window else { return nil }
+        var anchor: AnyObject = window
+        var current: NSView? = view
+        while let candidate = current {
+            if candidate is NSScrollView {
+                anchor = candidate
+            }
+            current = candidate.superview
+        }
+        return anchor
+    }
+}
+
+public extension LoomInputEvent {
+    var appKitEvent: NSEvent? { self as? NSEvent }
+}
+
+package extension LoomAccessibilityAction {
+    var appKitAction: NSAccessibilityCustomAction { NSAccessibilityCustomAction(name: name, handler: handler) }
+}
+
+package extension NSView {
+    func embeddedInHost(drawsOutsideFrame: Bool) -> LoomHost {
+        let host = NSView()
+        frame = host.bounds
+        autoresizingMask = [.width, .height]
+        host.addSubview(self)
+        if drawsOutsideFrame, #available(macOS 14.0, *) {
+            host.clipsToBounds = false
+            clipsToBounds = false
+        }
+        return host
+    }
 }
 
 public extension LoomHostLayer {
@@ -440,4 +499,12 @@ public final class LoomDeformableShape {
         path.closeSubpath()
         return path
     }
+}
+
+extension CALayer {
+    package var isHostFlipped: Bool? { (delegate as? NSView)?.isFlipped }
+}
+
+extension LoomFont {
+    package func width(of text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: self]).width }
 }

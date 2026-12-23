@@ -1,5 +1,6 @@
 import XCTest
-import simd
+import Foundation
+import LoomSIMD
 @testable import LoomGame
 
 struct BoxWorld: LoomPlatformerWorld {

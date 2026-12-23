@@ -110,10 +110,11 @@ struct Access {
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
         if e.kind == .timePicker { return found.append(contentsOf: timeFields(e)) }
+        if e.kind == .tokenField { found.append(contentsOf: tokens(e)) }
         let rich = rich(e)
         if let role = role(e, rich) {
             var node = describe(e, role, rich)
-            node.frame = place(e).bounds(CGRect(origin: .zero, size: e.frame.size))
+            node.frame = e.kind == .tokenField ? shown(type.tokens(e).input, in: e) : place(e).bounds(CGRect(origin: .zero, size: e.frame.size))
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
@@ -291,11 +292,9 @@ struct Access {
     }
 
     private func prefix(_ nodes: inout [Node]) {
-        let named = nodes.indices.filter { ![.text, .link, .group].contains(nodes[$0].role) && nodes[$0].part == 0 && !nodes[$0].label.isEmpty }
-        let counts = Dictionary(named.map { (nodes[$0].label, 1) }, uniquingKeysWith: +)
-        for i in named where i > 0 && counts[nodes[i].label, default: 0] > 1 && nodes[i - 1].role == .text {
-            nodes[i].label = "\(nodes[i - 1].label), \(nodes[i].label)"
-        }
+        let controls = nodes.indices.filter { ![.text, .link, .group].contains(nodes[$0].role) && nodes[$0].part == 0 }
+        let headings = LoomSpokenHeadings.find(for: controls, isText: { nodes[$0].role == .text }, label: { nodes[$0].label }, text: { nodes[$0].label })
+        for (index, heading) in headings { nodes[index].label = "\(heading), \(nodes[index].label)" }
     }
 }
 
@@ -309,7 +308,7 @@ extension Screen {
 
     func perform(_ id: UInt64, part: UInt32, action: UInt32, value: Double, text: String) {
         guard let action = Access.Action(rawValue: action), let node = described[Described(id: id, part: part)], let owner = node.screen else { return }
-        if action == .focus || action == .edit { release(except: owner) }
+        if action == .focus || action == .edit || action == .press && Field.takes(node.element) { release(except: owner) }
         owner.perform(node, action, value: value, text: text)
     }
 }

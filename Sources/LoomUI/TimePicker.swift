@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 @_exported import struct LoomCore.LoomTimeValue
 
@@ -27,7 +27,7 @@ extension LoomView {
         return e.renderObject as? TimePickerLayer
     }
 
-    func keyFieldResponder(_ e: Element) -> NSResponder? {
+    func keyFieldResponder(_ e: Element) -> LoomKeyFieldResponder? {
         if e.kind == .timePicker, let layer = e.renderObject as? TimePickerLayer {
             layer.view = self
             return layer.responder
@@ -43,8 +43,8 @@ extension LoomView {
         return nil
     }
 
-    func keyEntryCursor(at p: CGPoint) -> NSCursor? {
-        keyEntry(at: p) != nil ? .iBeam : nil
+    func keyEntryCursorName(at p: CGPoint) -> String? {
+        keyEntry(at: p) != nil ? "iBeam" : nil
     }
 
     func resignKeyFieldFocus() {
@@ -78,161 +78,83 @@ extension LoomView {
     }
 }
 
-protocol LoomKeyFieldLayer: AnyObject {
+protocol LoomKeyFieldLayer: LoomKeyFieldTarget {
     var view: LoomView? { get }
     var owner: Element? { get }
-    var acceptsFocus: Bool { get }
-    func becameFocused() -> Bool
-    func resignedFocus()
-    func keyDown(_ event: NSEvent) -> Bool
+}
+
+extension LoomKeyFieldResponder {
+    var field: LoomKeyFieldLayer? {
+        get { target as? LoomKeyFieldLayer }
+        set { target = newValue }
+    }
+
+    var view: LoomView? { field?.view }
 }
 
 extension LoomKeyFieldLayer {
+    var fieldHost: LoomHost? { view }
+    var isPassivePreview: Bool { view?.isPassivePreview == true }
+
     var isBusy: Bool {
         guard let view, let owner else { return false }
         return view.isBusy(owner)
     }
 }
 
-class LoomKeyFieldResponder: NSResponder {
-    weak var field: LoomKeyFieldLayer?
-    var view: LoomView? { field?.view }
+extension KeyEntryLayer: LoomKeyFieldLayer, LoomKeyEntryTarget {
+    var selectedText: String { state.entry.selected }
+    var selectedRange: NSRange { state.selectedRange }
+    var fullRange: NSRange { state.fullRange }
+    var spokenLabel: String? { state.accessibilityLabel }
+    var spokenValue: String? { state.accessibilityValueDescription }
+    var isUnlocked: Bool { !state.locked }
 
-    override var nextResponder: NSResponder? {
-        get { view }
-        set {}
-    }
-
-    override var acceptsFirstResponder: Bool { field?.acceptsFocus == true && view?.isPassivePreview != true }
-
-    override func becomeFirstResponder() -> Bool {
-        acceptsFirstResponder && field?.becameFocused() == true
-    }
-
-    override func resignFirstResponder() -> Bool {
-        field?.resignedFocus()
-        return true
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if field?.keyDown(event) != true { super.keyDown(with: event) }
-    }
-}
-
-extension KeyEntryLayer: LoomKeyFieldLayer {
-    func keyDown(_ event: NSEvent) -> Bool {
-        switch state.key(event.keyCode, shift: event.modifierFlags.contains(.shift), busy: isBusy) {
+    func keyDown(_ event: LoomInputEvent) -> Bool {
+        switch state.key(event.keyCode, shift: event.eventModifiers.contains(.shift), busy: isBusy) {
         case let .moveFocus(forward): moveFocus(forward: forward)
         case let .send(record): send(record)
-        case .interpret: responder.interpretKeyEvents([event])
+        case .interpret: responder.interpret(event)
         case .ignored: break
         }
         return true
     }
-}
 
-final class LoomKeyEntryResponder: LoomKeyFieldResponder {
-    private var entry: KeyEntryLayer? { field as? KeyEntryLayer }
+    func string(in range: NSRange) -> String { state.string(in: range) }
+    func insert(_ text: String) { send(state.insert(text, busy: isBusy)) }
+    func perform(command: String) -> Bool { perform(state.action(for: command, busy: isBusy)) }
+    func selectAll() { send(state.selectAll(busy: isBusy)) }
+    func cut() -> (() -> Void)? { state.cut(busy: isBusy).map { record in { self.send(record) } } }
+    func paste(_ text: () -> String?) { send(state.paste(busy: isBusy, text)) }
+    func validates(_ command: String?, pasteboardHasText: () -> Bool) -> Bool { state.validates(command, busy: isBusy, pasteboardHasText: pasteboardHasText) }
+    func replaceText(with text: String) { send(state.set(text, busy: isBusy)) }
+    func select(_ range: NSRange) { send(state.select(range, busy: isBusy)) }
 
-    override func insertText(_ insertString: Any) {
-        guard let entry else { return }
-        entry.send(entry.state.insert((insertString as? NSAttributedString)?.string ?? (insertString as? String) ?? "", busy: entry.isBusy))
+    func takeFocus() {
+        guard !isFocused, responder.acceptsFirstResponder else { return }
+        view?.window?.makeFirstResponder(responder)
     }
 
-    override func doCommand(by selector: Selector) {
-        guard let entry else { return }
-        if !entry.perform(entry.state.action(for: NSStringFromSelector(selector), busy: entry.isBusy)) { nextResponder?.doCommand(by: selector) }
-    }
-
-    override func selectAll(_ sender: Any?) {
-        guard let entry else { return }
-        entry.send(entry.state.selectAll(busy: entry.isBusy))
-    }
-
-    @objc func copy(_ sender: Any?) {
-        guard let selected = entry?.state.entry.selected, !selected.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(selected, forType: .string)
-    }
-
-    @objc func cut(_ sender: Any?) {
-        guard let entry, let record = entry.state.cut(busy: entry.isBusy) else { return }
-        copy(sender)
-        entry.send(record)
-    }
-
-    @objc func paste(_ sender: Any?) {
-        guard let entry else { return }
-        entry.send(entry.state.paste(busy: entry.isBusy) { NSPasteboard.general.string(forType: .string) })
-    }
-
-    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard let entry else { return false }
-        return entry.state.validates(item.action.map(NSStringFromSelector), busy: entry.isBusy) { NSPasteboard.general.string(forType: .string) != nil }
-    }
-}
-
-final class LoomKeyEntryAccessibility: NSAccessibilityElement {
-    weak var entry: KeyEntryLayer?
-
-    init(entry: KeyEntryLayer) {
-        self.entry = entry
-        super.init()
-    }
-
-    private var state: LoomKeyEntryState { entry?.state ?? LoomKeyEntryState() }
-
-    func post(_ change: LoomKeyEntryState.Change) {
-        if change.text { NSAccessibility.post(element: self, notification: .valueChanged) }
-        if change.text || change.selection { NSAccessibility.post(element: self, notification: .selectedTextChanged) }
-    }
-
-    override func accessibilityParent() -> Any? { entry?.view }
-    override func accessibilityFrame() -> NSRect { entry?.screenFrame ?? .zero }
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
-    override func accessibilityLabel() -> String? { state.accessibilityLabel }
-    override func accessibilityValue() -> Any? { state.entry.text }
-    override func accessibilityValueDescription() -> String? { state.accessibilityValueDescription }
-    override func isAccessibilityEnabled() -> Bool { entry?.state.locked == false }
-    override func isAccessibilityFocused() -> Bool { entry?.isFocused ?? false }
-    override func accessibilityNumberOfCharacters() -> Int { state.fullRange.length }
-    override func accessibilityInsertionPointLineNumber() -> Int { 0 }
-    override func accessibilitySelectedTextRange() -> NSRange { state.selectedRange }
-    override func accessibilitySelectedText() -> String? { entry?.state.entry.selected }
-    override func accessibilityVisibleCharacterRange() -> NSRange { state.fullRange }
-    override func accessibilityString(for range: NSRange) -> String? { state.string(in: range) }
-    override func accessibilityLine(for index: Int) -> Int { 0 }
-    override func accessibilityRange(forLine line: Int) -> NSRange { state.fullRange }
-
-    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-        if selector == #selector(setAccessibilityValue(_:)) || selector == #selector(setAccessibilitySelectedTextRange(_:)) { return isAccessibilityEnabled() }
-        return super.isAccessibilitySelectorAllowed(selector)
-    }
-
-    override func setAccessibilityFocused(_ focused: Bool) {
-        guard focused, let entry, !entry.isFocused, entry.responder.acceptsFirstResponder else { return }
-        entry.view?.window?.makeFirstResponder(entry.responder)
-    }
-
-    override func setAccessibilityValue(_ value: Any?) {
-        guard let entry else { return }
-        entry.send(entry.state.set((value as? String) ?? (value as? NSAttributedString)?.string ?? "", busy: entry.isBusy))
-    }
-
-    override func setAccessibilitySelectedTextRange(_ range: NSRange) {
-        guard let entry else { return }
-        entry.send(entry.state.select(range, busy: entry.isBusy))
-    }
-
-    override func accessibilityPerformConfirm() -> Bool {
-        guard let entry, entry.state.accepts(busy: entry.isBusy) else { return false }
-        entry.submit()
+    func confirm() -> Bool {
+        guard state.accepts(busy: isBusy) else { return false }
+        submit()
         return true
     }
 }
 
-final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
+extension LoomKeyEntryAccessibility {
+    var entry: KeyEntryLayer? { target as? KeyEntryLayer }
+}
+
+extension LoomTimePickerAccessibility {
+    var picker: TimePickerLayer? { target as? TimePickerLayer }
+}
+
+extension LoomCodeFieldAccessibility {
+    var field: CodeFieldLayer? { target as? CodeFieldLayer }
+}
+
+final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget, LoomFieldPartTarget {
     struct Style: Equatable {
         var text: CGColor
         var separator: CGColor
@@ -275,7 +197,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
     private var group: LoomTimePickerAccessibility?
     var accessibilityGroup: LoomTimePickerAccessibility {
         if let group { return group }
-        let group = LoomTimePickerAccessibility(picker: self)
+        let group = LoomTimePickerAccessibility(self)
         self.group = group
         return group
     }
@@ -301,9 +223,9 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
         state.end()
         input?.field = nil
         input = nil
-        group?.picker = nil
+        group?.target = nil
         group = nil
-        for field in fieldElements { field.picker = nil }
+        for field in fieldElements { field.target = nil }
         fieldElements.removeAll()
     }
 
@@ -340,13 +262,13 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
             addSublayer(l)
             fieldLayers.append(l)
         }
-        while fieldElements.count > count { fieldElements.removeLast().picker = nil }
+        while fieldElements.count > count { fieldElements.removeLast().target = nil }
         separators[1].isHidden = count < 3
     }
 
     var fieldAccessibilityElements: [LoomTimeFieldElement] {
         while fieldElements.count < fieldLayers.count {
-            fieldElements.append(LoomTimeFieldElement(picker: self, index: fieldElements.count))
+            fieldElements.append(LoomTimeFieldElement(self, index: fieldElements.count))
         }
         return fieldElements
     }
@@ -398,7 +320,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
         if isFocused {
             guard state.select(index) else { return }
             redraw()
-            NSAccessibility.post(element: fieldAccessibilityElements[index], notification: .focusedUIElementChanged)
+            fieldAccessibilityElements[index].announceFocus()
         } else {
             state.aim(at: index)
             if view?.window?.makeFirstResponder(responder) != true { state.aim(at: nil) }
@@ -423,9 +345,9 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
 
     var acceptsFocus: Bool { isEnabled }
 
-    func keyDown(_ event: NSEvent) -> Bool {
+    func keyDown(_ event: LoomInputEvent) -> Bool {
         guard isEnabled else { return true }
-        switch LoomTimePickerState.key(event.keyCode, shift: event.modifierFlags.contains(.shift), busy: isBusy) {
+        switch LoomTimePickerState.key(event.keyCode, shift: event.eventModifiers.contains(.shift), busy: isBusy) {
         case let .digit(digit): type(digit)
         case let .move(right): focus(state.neighbor(right: right))
         case .leave:
@@ -456,70 +378,22 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
 
     var accessibilityTimeValue: String { time.digits.joined(separator: ":") }
 
-    func isFieldFocused(_ index: Int) -> Bool { isFocused && focusedField == index }
+    var spokenLabel: String? { label.isEmpty ? names.time : label }
+    var spokenValue: String { accessibilityTimeValue }
+    var spokenFields: [AnyObject] { fieldAccessibilityElements }
+    var spokenGroup: AnyObject { accessibilityGroup }
 
-    func fieldFrame(_ index: Int) -> CGRect {
+    func spokenLabel(at index: Int) -> String? { names.units.indices.contains(index) ? names.units[index] : nil }
+    func spokenValue(at index: Int) -> String? { index < time.fields.count ? "\(time.fields[index])" : nil }
+    func isFocused(at index: Int) -> Bool { isFocused && focusedField == index }
+
+    func screenFrame(at index: Int) -> CGRect {
         guard index < fieldLayers.count, let view else { return .zero }
         return view.screenRect(fieldLayers[index].frame, in: self)
     }
 
     var screenFrame: CGRect {
         view?.screenRect(bounds, in: self) ?? .zero
-    }
-}
-
-final class LoomTimePickerAccessibility: NSAccessibilityElement {
-    weak var picker: TimePickerLayer?
-
-    init(picker: TimePickerLayer) {
-        self.picker = picker
-        super.init()
-    }
-
-    override func isAccessibilityElement() -> Bool { true }
-    override func isAccessibilityEnabled() -> Bool { picker?.isEnabled ?? false }
-    override func accessibilityRole() -> NSAccessibility.Role? { .group }
-    override func accessibilityLabel() -> String? {
-        guard let picker else { return nil }
-        return picker.label.isEmpty ? picker.names.time : picker.label
-    }
-    override func accessibilityValue() -> Any? { picker?.accessibilityTimeValue }
-    override func accessibilityChildren() -> [Any]? { picker?.fieldAccessibilityElements }
-    override func accessibilityFrame() -> NSRect { picker?.screenFrame ?? .zero }
-    override func accessibilityParent() -> Any? { picker?.view }
-}
-
-final class LoomTimeFieldElement: NSAccessibilityElement {
-    weak var picker: TimePickerLayer?
-    let index: Int
-
-    init(picker: TimePickerLayer, index: Int) {
-        self.picker = picker
-        self.index = index
-        super.init()
-    }
-
-    override func accessibilityParent() -> Any? { picker?.accessibilityGroup }
-    override func accessibilityRole() -> NSAccessibility.Role? { .incrementor }
-    override func isAccessibilityEnabled() -> Bool { picker?.isEnabled == true }
-    override func accessibilityLabel() -> String? {
-        guard let names = picker?.names.units, index < names.count else { return nil }
-        return names[index]
-    }
-    override func accessibilityValue() -> Any? {
-        guard let p = picker, index < p.time.fields.count else { return nil }
-        return "\(p.time.fields[index])"
-    }
-    override func accessibilityFrame() -> NSRect { picker?.fieldFrame(index) ?? .zero }
-    override func isAccessibilityFocused() -> Bool { picker?.isFieldFocused(index) ?? false }
-    override func setAccessibilityFocused(_ focused: Bool) {
-        if focused { picker?.focus(index) }
-    }
-    override func accessibilityPerformIncrement() -> Bool {
-        picker?.adjust(index, up: true) ?? false
-    }
-    override func accessibilityPerformDecrement() -> Bool {
-        picker?.adjust(index, up: false) ?? false
     }
 }
 
@@ -557,7 +431,7 @@ final class LoomTimeTextLayer: CALayer {
     }
 
     private struct Metrics {
-        let line: CTLine
+        let line: LoomDrawnLine
         let width: CGFloat
         let size: CGSize
         let baseline: CGFloat
@@ -572,7 +446,7 @@ final class LoomTimeTextLayer: CALayer {
         let width = LoomTypesetter.lineWidth(line)
         let lineHeight = floor(font.ascender - font.descender)
         let spacing = floor(lineHeight * 0.12)
-        let m = Metrics(line: line, width: width, size: CGSize(width: ceil(width), height: ceil(lineHeight + spacing)), baseline: floor(lineHeight - spacing * 2) + LoomTextBaseline.lift(font, lineHeight: lineHeight, spacing: spacing))
+        let m = Metrics(line: LoomDrawnLine(line), width: width, size: CGSize(width: ceil(width), height: ceil(lineHeight + spacing)), baseline: floor(lineHeight - spacing * 2) + LoomTextBaseline.lift(font, lineHeight: lineHeight, spacing: spacing))
         cached = (string, m)
         return m
     }
@@ -608,7 +482,7 @@ final class LoomTimeTextLayer: CALayer {
         ctx.setFillColor(color)
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         ctx.textPosition = CGPoint(x: x + pen, y: y + m.baseline)
-        CTLineDraw(m.line, ctx)
+        m.line.draw(in: ctx)
     }
 }
 
@@ -686,16 +560,10 @@ final class LoomCodeCell {
     }
 }
 
-final class LoomCodeFieldResponder: LoomKeyFieldResponder {
-    @objc func paste(_ sender: Any?) {
-        (field as? CodeFieldLayer)?.paste()
-    }
-}
-
-extension CodeFieldLayer: LoomKeyFieldLayer {
+extension CodeFieldLayer: LoomKeyFieldLayer, LoomPastingFieldTarget, LoomFieldGroupTarget, LoomFieldPartTarget {
     var cellLayers: [CALayer] { cells.map(\.layer) }
 
-    func keyDown(_ event: NSEvent) -> Bool {
+    func keyDown(_ event: LoomInputEvent) -> Bool {
         switch LoomCodeFieldKey(event, locked: locked, busy: isBusy) {
         case let .digit(digit): type(digit)
         case .delete: delete()
@@ -704,61 +572,27 @@ extension CodeFieldLayer: LoomKeyFieldLayer {
         case let .leave(forward): view?.moveFocus(from: self, forward: forward)
         case .refuse:
             if let i = focusedCell, i < cells.count { shake(i) }
-            NSSound.beep()
+            LoomView.beep()
         case .ignore: break
         case .pass: return false
         }
         return true
     }
 
-    func paste() {
-        guard !locked, !isBusy, let items = NSPasteboard.general.pasteboardItems,
-              let digits = LoomCodeEntry.pasted(items.map { $0.string(forType: .string) ?? "" }) else { return }
+    func paste(_ texts: () -> [String]?) {
+        guard !locked, !isBusy, let texts = texts(), let digits = LoomCodeEntry.pasted(texts) else { return }
         insert(digits)
     }
-}
 
-final class LoomCodeFieldAccessibility: NSAccessibilityElement {
-    weak var field: CodeFieldLayer?
+    var isEnabled: Bool { !locked }
+    var spokenLabel: String? { label.isEmpty ? nil : label }
+    var spokenValue: String { code }
+    var spokenFields: [AnyObject] { accessibilityCells }
+    var spokenGroup: AnyObject { accessibilityGroup }
 
-    init(field: CodeFieldLayer) {
-        self.field = field
-        super.init()
-    }
-
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .group }
-    override func accessibilityLabel() -> String? {
-        guard let label = field?.label, !label.isEmpty else { return nil }
-        return label
-    }
-    override func accessibilityValue() -> Any? { field?.code }
-    override func accessibilityChildren() -> [Any]? { field?.accessibilityCells }
-    override func accessibilityFrame() -> NSRect { field?.screenFrame ?? .zero }
-    override func accessibilityParent() -> Any? { field?.view }
-}
-
-final class LoomCodeCellElement: NSAccessibilityElement {
-    weak var field: CodeFieldLayer?
-    let index: Int
-
-    init(field: CodeFieldLayer, index: Int) {
-        self.field = field
-        self.index = index
-        super.init()
-    }
-
-    func announceFocus() { NSAccessibility.post(element: self, notification: .focusedUIElementChanged) }
-
-    override func accessibilityParent() -> Any? { field?.accessibilityGroup }
-    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
-    override func accessibilityLabel() -> String? {
-        field?.cellName(index)
-    }
-    override func accessibilityValue() -> Any? { field?.cellValue(index) }
-    override func accessibilityFrame() -> NSRect { field?.screenFrame(index) ?? .zero }
-    override func isAccessibilityFocused() -> Bool { field?.isCellFocused(index) ?? false }
-    override func setAccessibilityFocused(_ focused: Bool) {
-        if focused { field?.focus(index) }
-    }
+    func spokenLabel(at index: Int) -> String? { cellName(index) }
+    func spokenValue(at index: Int) -> String? { cellValue(index) }
+    func screenFrame(at index: Int) -> CGRect { screenFrame(index) }
+    func isFocused(at index: Int) -> Bool { isCellFocused(index) }
+    func adjust(_ index: Int, up: Bool) -> Bool { false }
 }

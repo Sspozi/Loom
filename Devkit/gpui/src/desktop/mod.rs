@@ -33,6 +33,7 @@ mod monitors;
 #[cfg(target_os = "windows")]
 mod network;
 mod pinch;
+mod pointer;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "windows")]

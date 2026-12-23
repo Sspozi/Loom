@@ -193,12 +193,7 @@ final class Painter {
     }
 
     func below(_ target: Element?, _ e: Element) -> Bool {
-        var p: Element? = e
-        while let x = p {
-            if x === target { return target != nil }
-            p = x.parent
-        }
-        return false
+        target.map { e === $0 || e.isDescendant(of: $0) } ?? false
     }
 
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
@@ -810,8 +805,7 @@ final class Painter {
         if dash == nil || !complete {
             for length in lengths { loom_path_dash(Float(length * c.t.magnitude)) }
         }
-        let caps = ["butt": 0, "round": 1, "square": 2], joins = ["miter": 0, "round": 1, "bevel": 2]
-        loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(caps[s.lineCap] ?? 0), UInt32(joins[s.lineJoin] ?? 0))
+        loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(LoomStrokeCap(named: s.lineCap).rawValue), UInt32(LoomStrokeJoin(named: s.lineJoin).rawValue))
     }
 
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area, _ shown: Shown?) {
@@ -837,7 +831,10 @@ final class Painter {
         case .fireTimer: fireTimer(e, c, bounds)
         case .waveform: waveform(e, c, inner)
         case .storyRing: stories(e, look, c, bounds)
-        case .textField, .searchField, .tokenField: input(e, c, bounds)
+        case .textField, .searchField: input(e, c, bounds)
+        case .tokenField:
+            tokens(e, c, bounds) { input(e, $0, bounds) }
+            scroller(e, c)
         case .codeField: code(e, c)
         case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? radii : nil)
         case .chart: chart(e, c, bounds)
@@ -1162,43 +1159,8 @@ final class Painter {
         return CGFloat(max(0, min(1, ((s.progress ?? s.value) - low) / (high - low))))
     }
 
-    struct KnobSlider {
-        let track: CGRect
-        let fill: CGRect
-        let tick: CGRect?
-        let knob: CGRect
-
-        init?(_ e: Element) {
-            let s = e.style
-            guard e.kind == .slider, !s.vertical, s.lineWidth == nil, let d = s.knob else { return nil }
-            let width = max(1, e.frame.width - d)
-            let height = e.frame.height
-            let span = s.maxValue - s.minValue
-            func position(_ value: Double) -> CGFloat {
-                let fraction = span > 0 ? max(0, min(1, (value - s.minValue) / span)) : 0
-                return d / 2 + width * CGFloat(fraction)
-            }
-            let current = position(s.value), origin = s.origin.map(position)
-            let start = origin ?? d / 2
-            let y = floor((height - 2) / 2)
-            track = CGRect(x: d / 2, y: y, width: width, height: 2)
-            fill = CGRect(x: min(start, current), y: y, width: abs(current - start), height: 2)
-            tick = origin.map { CGRect(x: $0 - 2, y: floor((height - 12) / 2), width: 4, height: 12) }
-            knob = CGRect(x: current - d / 2, y: floor((height - d) / 2), width: d, height: d)
-        }
-    }
-
     private func slider(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        if let slider = KnobSlider(e) {
-            let color = palette.ink(e.style.tint ?? e.style.foreground, "accent")
-            c.fill(slider.track, palette.ink(e.style.background, "track"))
-            c.fill(slider.fill, color)
-            if let tick = slider.tick { c.fill(tick, color) }
-            let radius = Double(slider.knob.width) / 2
-            c.shadow(slider.knob, radius: radius, dx: 0, dy: 0.5, blur: 1.5, Ink(0, 0, 0, 0.5))
-            c.fill(slider.knob, Radii(radius), Ink(1, 1, 1))
-            return
-        }
+        if !e.style.vertical, !SeekBar.isLinear(e) { return trackSlider(e, c, rect) }
         let f = scrub.flatMap { $0.element === e ? CGFloat($0.fraction) : nil } ?? Self.fraction(e)
         let tint = palette.ink(e.style.tint, "accent"), off = palette.ink(e.style.offTint, "track")
         if e.style.vertical {
@@ -1213,6 +1175,25 @@ final class Painter {
         c.fill(CGRect(x: rect.minX, y: y - 2, width: knob.midX - rect.minX, height: 4), Radii(2), tint)
         c.shadow(knob, radius: 8, dx: 0, dy: 1, blur: 2, Ink(0, 0, 0, 0.25))
         c.fill(knob, Radii(8), Ink(1, 1, 1))
+    }
+
+    private func trackSlider(_ e: Element, _ canvas: Canvas, _ rect: CGRect) {
+        let s = e.style, flat = s.lineWidth != nil, small = !flat && s.knob != nil, c = canvas.moved(Double(rect.minX), Double(rect.minY), opacity: 1)
+        func place(_ value: Double) -> CGFloat { LoomSliderLayout.fraction(of: value, from: s.minValue, to: s.maxValue) }
+        let layout = LoomSliderLayout(LoomSliderLayout.Form(s), in: rect.size, fraction: place(s.value), origin: s.origin.map(place), scale: scale)
+        let radii = small ? Radii() : Radii(Double(layout.track.height) / 2), ink = palette.ink(flat ? s.tint : s.tint ?? s.foreground, "accent")
+        c.fill(layout.track, radii, palette.ink(s.background, "track"))
+        c.fill(layout.fill, radii, ink)
+        if let tick = layout.tick { c.fill(tick, ink) }
+        guard let knob = layout.knob else { return }
+        let radius = Double(knob.width) / 2
+        if flat {
+            c.fill(knob, Radii(radius), palette.ink(s.borderColor, "separator"))
+            c.fill(knob.insetBy(dx: 1, dy: 1), Radii(radius - 1), palette.ink(s.foreground, "card"))
+        } else {
+            c.shadow(knob, radius: radius, dx: 0, dy: small ? 0.5 : 1, blur: small ? 1.5 : 2, Ink(0, 0, 0, small ? 0.5 : 0.25))
+            c.fill(knob, Radii(radius), Ink(1, 1, 1))
+        }
     }
 
     private func progress(_ e: Element, _ c: Canvas, _ rect: CGRect) {
@@ -1243,65 +1224,6 @@ final class Painter {
         let from = time.truncatingRemainder(dividingBy: 1) * 2 * .pi
         c.arc(CGPoint(x: rect.midX, y: rect.midY), radius, from, from + sweep, width: width, ink)
         if sweep < 2 * .pi { again(1.0 / 60) }
-    }
-
-    private func radial(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let s = e.style, d = bounds.width, half = Double(d) / 2
-        let ink = palette.ink(s.foreground ?? s.tint, "white"), lineWidth = s.lineWidth ?? 2
-        c.fill(CGRect(x: 0, y: 0, width: d, height: d), Radii(half), palette.ink(s.background))
-        func stroke(_ points: [CGPoint], _ width: CGFloat) {
-            loom_path_begin()
-            c.move(Double(points[0].x), Double(points[0].y))
-            for p in points.dropFirst() { c.line(Double(p.x), Double(p.y)) }
-            loom_path_stroke(ink.faded(c.alpha).packed, Float(Double(width) * c.t.magnitude), 1, 1)
-        }
-        func lines(_ g: RadialProgressGlyphGeometry, stem: Bool) {
-            for part in stem ? [g.stem, g.first, g.second] : [g.first, g.second] {
-                stroke([part.from, part.to].map { CGPoint(x: $0.x, y: $0.y) }, g.lineWidth)
-            }
-        }
-        func icon(_ name: String) {
-            guard let size = images.size(name) else { return }
-            image(e, face(e, name), c, RadialProgressGlyphGeometry.iconFrame(diameter: d, size: size, offset: s.iconOffset), Radii())
-        }
-        func ring() {
-            let progress = max(0, min(1, Double(s.progress ?? s.value))), shown = s.twist ? max(progress, 0.05) : progress
-            let radius = RadialProgressGlyphGeometry.ringPathDiameter(diameter: d, lineWidth: lineWidth, twist: s.twist) / 2
-            let turn = s.twist ? time.truncatingRemainder(dividingBy: 2) * .pi : 0
-            let end = shown * 2 * .pi
-            if shown > 0 { c.arc(CGPoint(x: half, y: half), Double(radius), turn - .pi / 2 + (s.clockwise ? 0 : end), turn - .pi / 2 + (s.clockwise ? end : 2 * .pi), width: Double(lineWidth), ink) }
-            if s.twist { again(1.0 / 60) }
-        }
-        switch s.text {
-        case "remote", "download": lines(.arrow(diameter: d), stem: true)
-        case "fetching", "loading", "cancel":
-            if s.cancelIcon.isEmpty {
-                lines(.cross(diameter: d, ringInnerRadius: RadialProgressGlyphGeometry.ringInnerRadius(diameter: d, lineWidth: lineWidth, twist: s.twist)), stem: false)
-            } else {
-                icon(s.cancelIcon)
-            }
-            ring()
-        case "impossible", "impossibleFetching": ring()
-        case "success", "done", "check":
-            let check = RadialProgressCheckmark(diameter: d)
-            stroke([check.start, check.corner, check.tip].map { CGPoint(x: $0.x, y: $0.y) }, check.lineWidth)
-        case "play":
-            var inner = c
-            let k = Double(RadialProgressPlayShape.scale(diameter: d)), start = RadialProgressPlayShape.start
-            inner.t = Affine.translation(-7.5, -9).then(.scale(k, k)).then(.translation(half + 1.5, half)).then(c.t)
-            loom_path_begin()
-            inner.move(Double(start.x), Double(start.y))
-            for step in RadialProgressPlayShape.steps {
-                switch step {
-                case let .line(to: p): inner.line(Double(p.x), Double(p.y))
-                case let .curve(to: p, control1: a, control2: b): inner.cubic(Double(a.x), Double(a.y), Double(b.x), Double(b.y), Double(p.x), Double(p.y))
-                }
-            }
-            loom_path_close()
-            loom_path_fill(ink.faded(c.alpha).packed, false)
-        case "icon": icon(s.image)
-        default: break
-        }
     }
 
     private func waveform(_ e: Element, _ c: Canvas, _ rect: CGRect) {

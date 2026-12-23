@@ -1,4 +1,4 @@
-import AVFoundation
+import Foundation
 import LoomCore
 
 final class LoomGradientLayer: CAGradientLayer {
@@ -112,8 +112,8 @@ public enum LoomEffects {
         return layer
     }
 
-    public static func videoLayer() -> AVSampleBufferDisplayLayer {
-        let layer = AVSampleBufferDisplayLayer()
+    public static func videoLayer() -> LoomVideoLayer {
+        let layer = LoomVideoLayer()
         layer.delegate = LoomActionlessDelegate.shared
         return layer
     }

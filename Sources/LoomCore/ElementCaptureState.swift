@@ -98,6 +98,7 @@ public struct LoomCaptureRendererCache<Renderer> {
     public static var idle: Double { 2.0 }
 
     private var kept: (renderer: Renderer, device: ObjectIdentifier)?
+    private var latestRelease = 0
     public private(set) var renderersMade = 0
 
     public init() {}
@@ -119,5 +120,17 @@ public struct LoomCaptureRendererCache<Renderer> {
 
     public mutating func clear() {
         kept = nil
+    }
+
+    public mutating func requestRelease() -> Int {
+        latestRelease += 1
+        return latestRelease
+    }
+
+    @discardableResult
+    public mutating func release(_ request: Int) -> Bool {
+        guard request == latestRelease else { return false }
+        clear()
+        return true
     }
 }

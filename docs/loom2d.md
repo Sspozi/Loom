@@ -52,7 +52,7 @@ Spawn a body by appending a row to the list a `for` draws, and remove it by remo
 
 ## Solver
 
-The design follows Box2D v3, reimplemented in Swift (`Sources/Loom2D`).
+The design follows Box2D v3, reimplemented in Swift (`Sources/Loom2D/Portable`). This folder holds the world, solver and queries, and the game rules for the camera, controllers and tile maps. It imports no Apple framework, and its tests also run on Linux and Windows. The plugin, sprite and tile layers, letters and confetti around it need LoomUI on macOS.
 
 - **Storage.** Every buffer grows geometrically when a count first passes its capacity and is reused by every later step, so a world holds about what its peak contact count needs. Steps make no allocations once the world has reached its contact count (`testNoAllocationsPerStep`). Bodies are split into a hot `P2BodyState` (velocity, flags, delta position and rotation: 32 bytes, all the solver touches) and a cold `P2BodySim`. Shapes, contacts, constraints, joints, tree nodes and event lists live in `P2Buffer`s: contiguous arenas. There are no classes, ARC traffic or existentials in the step.
 - **Broadphase.** Two dynamic AABB trees, one static and one moving, with fat AABBs (0.1 m margin, plus two steps of displacement on the side a moving body travels to). Only moved proxies query, and pairs persist in an open-addressing pair map. A moving proxy that leaves its fat box keeps its leaf: the leaf takes the new box and its ancestors grow to contain it. Every step the enlarged part of the moving tree is rebuilt top-down on one worker while the others run the narrowphase.

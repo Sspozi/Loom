@@ -81,7 +81,7 @@ struct ChartPlot {
         rightTicks = scales.rightTicks
         plane = ChartPlane(data, type, size: area.size, scale: state.scale, range: range, left: motion.left, right: motion.right, weights: motion.weights)
         guard type != .pie else {
-            slices = ChartMath.pieSlices(data: state.zoom?.data ?? data, visible: state.mask, weights: motion.weights, range: range, selectedIndex: state.zoom?.selectedIndex)
+            slices = ChartPiePlot.slices(data: data, zoom: state.zoom, visible: state.mask, weights: motion.weights, range: range)
             shapes = []
             return
         }

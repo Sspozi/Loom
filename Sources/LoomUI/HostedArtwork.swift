@@ -1,7 +1,7 @@
 import LoomCore
 import LoomGeometry
 
-open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider {
+open class LoomHostedArtwork: LoomInlineMedia, LoomLayerProvider, LoomAttachedContent {
     public let nativeContent: LoomHostLayer
     public let playsMedia: Bool
     public let playbackVisibleAncestorID: String?
@@ -44,7 +44,7 @@ public extension Element {
     var isMounted: Bool { (renderObject as? LoomHostLayer)?.appKitLayer?.superlayer != nil }
 }
 
-open class LoomHostedControl: LoomHostProvider {
+open class LoomHostedControl: LoomHostProvider, LoomNativeHostSlot {
     public var nativeHost: LoomHost
     public let followsAncestorOpacity: Bool, followsAncestorMotion: Bool, followsAncestorTransforms: Bool
     private let keepsSize: Bool

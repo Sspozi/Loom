@@ -31,4 +31,19 @@ final class ChartPresentationStateTests: XCTestCase {
         XCTAssertEqual(ChartSkeletonShimmerSpec.toLocations, [1, 1.5, 2])
         XCTAssertEqual(ChartSkeletonShimmerSpec.duration, 1.35)
     }
+
+    func testAnErrorWinsOverLoadingAndBothHideThePlot() {
+        func stage(_ error: String = "", loading: Bool = false, series: Int = 0, header: Bool = true) -> ChartStage {
+            ChartStage(error: error, loading: loading, skeletonSeries: series, header: header)
+        }
+        func shown(_ stage: ChartStage) -> [Bool] { [stage.showsHeader, stage.showsPlot, stage.showsSkeleton, stage.showsError] }
+        XCTAssertEqual(stage("No data", loading: true), .error)
+        XCTAssertEqual(shown(stage("No data")), [false, false, false, true])
+        XCTAssertEqual(stage(loading: true), .skeleton(series: 1))
+        XCTAssertEqual(stage(loading: true, series: 3), .skeleton(series: 3))
+        XCTAssertEqual(shown(stage(loading: true)), [false, false, true, false])
+        XCTAssertEqual(shown(stage()), [true, true, false, false])
+        XCTAssertEqual(shown(stage(header: false)), [false, true, false, false])
+        XCTAssertEqual(Layout.errorLabelWidth(bounds: CGRect(x: 0, y: 0, width: 200, height: 90)), 168)
+    }
 }

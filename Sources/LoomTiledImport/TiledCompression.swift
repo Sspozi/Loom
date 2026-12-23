@@ -17,12 +17,11 @@ enum TiledCompression {
         guard status == Z_OK, consumed == input.count, written == expected else { return nil }
         return bytes
         #else
-        return nil
+        return TiledInflater.zlib(Array(input), expected: expected)
         #endif
     }
 
     static func gunzip(_ input: Data, expected: Int) -> [UInt8]? {
-        #if canImport(zlib) || canImport(LoomZlib)
         guard expected > 0, expected <= Int(UInt32.max), input.count >= 20, input.count <= Int(UInt32.max),
               input.prefix(3).elementsEqual([0x1f, 0x8b, 8]) else { return nil }
         let flags = input[input.startIndex + 3]
@@ -43,12 +42,12 @@ enum TiledCompression {
         }
         if flags & 2 != 0 {
             guard trailer - cursor >= 2 else { return nil }
-            let header = Array(input[..<cursor])
-            let check = UInt16(truncatingIfNeeded: crc32(0, header, UInt32(header.count)))
+            let check = UInt16(truncatingIfNeeded: checksum(Array(input[..<cursor])))
             guard LoomWireBytes.word(input, at: cursor, as: UInt16.self) == check else { return nil }
             cursor += 2
         }
         guard trailer - cursor >= 2 else { return nil }
+        #if canImport(zlib) || canImport(LoomZlib)
         var stream: [UInt8] = [0x78, 0x01]
         stream.reserveCapacity(trailer - cursor + 6)
         stream.append(contentsOf: input[cursor..<trailer])
@@ -69,7 +68,17 @@ enum TiledCompression {
         output.removeLast()
         return output
         #else
-        return nil
+        guard let output = TiledInflater.raw(Array(input[cursor..<trailer])[...], expected: expected),
+              checksum(output) == LoomWireBytes.word(input, at: trailer, as: UInt32.self) else { return nil }
+        return output
+        #endif
+    }
+
+    private static func checksum(_ bytes: [UInt8]) -> UInt32 {
+        #if canImport(zlib) || canImport(LoomZlib)
+        return UInt32(truncatingIfNeeded: crc32(0, bytes, UInt32(bytes.count)))
+        #else
+        return TiledInflater.crc32(bytes[...])
         #endif
     }
 }

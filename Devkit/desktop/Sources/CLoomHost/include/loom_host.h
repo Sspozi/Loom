@@ -81,6 +81,30 @@ void loom_path_dash(float length);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
 void loom_cursor(uint32_t kind);
+void loom_cursor_ask(uint32_t kind);
+void loom_cursor_hold(uint32_t kind);
+void loom_cursor_release(void);
+enum {
+    LOOM_CURSOR_ARROW = 0,
+    LOOM_CURSOR_POINTING_HAND,
+    LOOM_CURSOR_I_BEAM,
+    LOOM_CURSOR_RESIZE_LEFT_RIGHT,
+    LOOM_CURSOR_RESIZE_UP_DOWN,
+    LOOM_CURSOR_OPEN_HAND,
+    LOOM_CURSOR_CLOSED_HAND,
+    LOOM_CURSOR_CROSSHAIR,
+    LOOM_CURSOR_NOT_ALLOWED,
+    LOOM_CURSOR_DRAG_COPY,
+    LOOM_CURSOR_CONTEXTUAL_MENU,
+    LOOM_CURSOR_RESIZE_NWSE,
+    LOOM_CURSOR_RESIZE_NESW,
+    LOOM_CURSOR_RESIZE_LEFT,
+    LOOM_CURSOR_RESIZE_RIGHT,
+    LOOM_CURSOR_RESIZE_UP,
+    LOOM_CURSOR_RESIZE_DOWN,
+    LOOM_CURSOR_I_BEAM_VERTICAL,
+    LOOM_CURSOR_DRAG_LINK,
+};
 
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomGlassProgram;
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomMaskBuffer;
@@ -291,6 +315,9 @@ void loom_portal_start_session(uint32_t id, const char *_Nonnull session, const 
 void loom_portal_inhibit(uint32_t id, const char *_Nonnull token, const char *_Nonnull reason);
 void loom_portal_access_camera(uint32_t id, const char *_Nonnull token);
 void loom_portal_appearance(uint32_t id, void (*_Nonnull appeared)(uint32_t id, bool found, LoomPortalAppearance appearance));
+void loom_portal_create_shortcuts(uint32_t id, const char *_Nonnull token, const char *_Nonnull session);
+void loom_portal_bind_shortcut(uint32_t id, const char *_Nonnull session, const char *_Nonnull shortcut, const char *_Nonnull description,
+                               const char *_Nonnull trigger, const char *_Nonnull parent, const char *_Nonnull token);
 void loom_portal_close(const char *_Nonnull handle);
 void loom_portal_close_session(const char *_Nonnull session);
 bool loom_portal_open_uri(const char *_Nonnull uri);

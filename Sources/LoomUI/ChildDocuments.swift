@@ -63,7 +63,7 @@ final class LoomChildDocumentControl: LoomHostProvider {
         followsAncestorTransforms = spec.followsAncestorTransforms
         drawsOutsideFrame = spec.drawsOutsideFrame
         hitPolicy = spec.hitPolicy
-        nativeHost = child.makeChildDocumentHost(drawsOutsideFrame: spec.drawsOutsideFrame)
+        nativeHost = child.embeddedInHost(drawsOutsideFrame: spec.drawsOutsideFrame)
     }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {

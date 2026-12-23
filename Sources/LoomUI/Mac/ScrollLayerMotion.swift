@@ -4,7 +4,7 @@ import LoomCoreAnimation
 import LoomCoreAnimationCA
 
 extension LoomLayerScrolling {
-    static let glideKey = ScrollLayer.residualPrefix + "glide"
+    static let glideKey = LoomRowMotionRuntimePlan.glideKey
     static let glidePinKey = ScrollLayer.pinPrefix + ScrollLayer.residualPrefix + "glide.pin"
     static let trackingBlendKey = "loom.tracking.blend"
 }
@@ -13,6 +13,14 @@ public struct LoomGlidePath {
     public let times: [CFTimeInterval]
     public let offsets: [CGFloat]
     public let content: CALayer
+}
+
+extension LoomGlideFollower {
+    @discardableResult
+    public func follow(_ layer: CALayer, path: LoomGlidePath, origin: CGFloat = 0, kinks: [CGFloat], base: CGFloat, position: (CGFloat) -> CGFloat?) -> Outcome {
+        let (times, values) = LoomGlideFollow.keyframes(times: path.times, offsets: path.offsets, origin: origin, kinks: kinks, base: base, position: position)
+        return follow(layer, times: times, values: values, base: base, content: path.content)
+    }
 }
 
 extension CALayer {

@@ -94,8 +94,7 @@ final class FlatJSONEncodingTests: XCTestCase {
         let numbers = [19.99, 0.1, -2.675, 1e-7, 0.30000000000000004]
         let text = try XCTUnwrap(try export([.record(["price": .double(19.99)])] + numbers.map(Value.double))?.asString)
         XCTAssertTrue(text.hasPrefix(#"[{"price":19.99},19.99,0.1,-2.675,"#), text)
-        let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [Any])
-        XCTAssertEqual(decoded.dropFirst().compactMap { ($0 as? NSNumber)?.doubleValue }, numbers)
+        XCTAssertEqual(text.dropFirst().dropLast().split(separator: ",").dropFirst().map { Double($0) }, numbers)
         let tiny = try XCTUnwrap(try export([.double(1.5e-300)])?.asString)
         XCTAssertEqual(Double(tiny.dropFirst().dropLast()), 1.5e-300)
     }

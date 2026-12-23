@@ -294,8 +294,8 @@ final class KeyEntryTests: XCTestCase {
     func testThePointerIsAnIBeamOverTheEntry() throws {
         let (_, view) = try make()
         let field = try entry(view)
-        XCTAssertTrue(view.keyEntryCursor(at: view.content.convert(NSPoint(x: 30, y: 10), from: field)) === NSCursor.iBeam)
-        XCTAssertNil(view.keyEntryCursor(at: CGPoint(x: 2, y: 2)))
+        XCTAssertEqual(view.keyEntryCursorName(at: view.content.convert(NSPoint(x: 30, y: 10), from: field)), "iBeam")
+        XCTAssertNil(view.keyEntryCursorName(at: CGPoint(x: 2, y: 2)))
     }
 
     func testRemovingTheEntryDropsItsFocus() throws {

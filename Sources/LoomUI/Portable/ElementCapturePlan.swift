@@ -14,7 +14,7 @@ public enum LoomElementCapturePlan {
         CGPoint(x: -bounds.minX, y: -bounds.minY)
     }
 
-    public static func shouldFilterAlpha(hasMorphology: Bool, anySublayerFilters: @autoclosure () -> Bool) -> Bool {
-        hasMorphology || anySublayerFilters()
+    static func filtersAlpha<Layer: LoomCaptureLayer>(_ layer: Layer, hasMorphology: (Layer) -> Bool) -> Bool where Layer.Related == Layer {
+        hasMorphology(layer) || (layer.sublayers ?? []).contains { filtersAlpha($0, hasMorphology: hasMorphology) }
     }
 }

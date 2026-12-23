@@ -5,11 +5,11 @@ use super::{
     backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern},
     glass::{Glass, loom_glass_supported},
-    media, shader, text,
+    media, pointer, shader, text,
     turn::Turned,
 };
 use gpui::{
-    Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
+    Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, FillOptions,
     FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, StrokeOptions, Window,
     linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
@@ -236,7 +236,7 @@ pub fn end() -> Scene {
             }
         }
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
-        Scene { frame, cursor: s.cursor }
+        Scene { frame, cursor: pointer::show(s.cursor) }
     })
 }
 
@@ -537,13 +537,7 @@ impl Item {
 
 impl Scene {
     pub fn paint(&self, window: &mut Window) {
-        window.set_window_cursor_style(match self.cursor {
-            1 => CursorStyle::PointingHand,
-            2 => CursorStyle::IBeam,
-            3 => CursorStyle::ResizeLeftRight,
-            4 => CursorStyle::ResizeUpDown,
-            _ => CursorStyle::Arrow,
-        });
+        window.set_window_cursor_style(pointer::style(self.cursor));
         let all = self.items();
         let items = match all {
             [background, next, ..] if next.covers(background) => &all[1..],

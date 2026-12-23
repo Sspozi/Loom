@@ -112,7 +112,7 @@ public final class LoomSearchField: LoomSearchEditor {
         presentation.onWindowWillChange = { [weak self] next in
             guard let self else { return }
             if let window, window !== next { onWindowDeparture?() }
-            if next == nil, !routeLoomEditor(.windowDetached), isEmpty { change(state: .none, animated: false) }
+            if next == nil { answerEditor(.windowDetached) }
         }
         presentation.onWindowChange = { [weak self] _ in self?.applyStyle() }
         presentation.hostHitTest = { [weak self, weak presentation] point, fallback in
@@ -134,12 +134,8 @@ public final class LoomSearchField: LoomSearchEditor {
             guard let self else { return }
             if event == "searchClear" {
                 requestCancel()
-            } else if event == "searchFocus", !routeLoomEditor(.pointer) {
-                if state != .focus {
-                    change(state: .focus, animated: true)
-                } else if !isResponder {
-                    focusInput()
-                }
+            } else if event == "searchFocus" {
+                answerEditor(.pointer)
             }
         }
         applyStyle()
@@ -147,15 +143,13 @@ public final class LoomSearchField: LoomSearchEditor {
         return presentation
     }
 
-    private func routeLoomEditor(_ event: LoomSearchEditorEvent) -> Bool {
-        guard let policy = loomEditorPolicy else { return false }
-        switch event.route(to: policy, model: model, responder: isResponder) {
+    private func answerEditor(_ event: LoomSearchEditorEvent) {
+        switch event.answer(model, responder: isResponder, policy: loomEditorPolicy) {
         case let .change(state, animated): change(state: state, animated: animated)
         case .refocus: focusInput()
         case .clear: setString("")
         case nil: break
         }
-        return true
     }
 
     private func publishLoomChrome(animated: Bool) {
@@ -353,10 +347,10 @@ public final class LoomSearchField: LoomSearchEditor {
         onResponder?(focused)
         if focused {
             becoming = true
-            if !routeLoomEditor(.became), state != .focus { change(state: .focus, animated: true) }
+            answerEditor(.became)
             becoming = false
-        } else if !lock, !routeLoomEditor(.resigned), isEmpty, state == .focus {
-            change(state: .none, animated: true)
+        } else if !lock {
+            answerEditor(.resigned)
         }
         report()
     }
@@ -415,11 +409,7 @@ public final class LoomSearchField: LoomSearchEditor {
     }
 
     public func cancelSearch() {
-        if routeLoomEditor(.cancel) { return }
-        switch model.cancellation {
-        case .close: change(state: .none, animated: true)
-        case .clear: setString("")
-        }
+        answerEditor(.cancel)
     }
 
     public func focus(animated: Bool = true) {
@@ -481,16 +471,12 @@ public final class LoomSearchField: LoomSearchEditor {
     }
 
     public override func editorEditing(_ began: Bool) {
-        if began {
-            if !routeLoomEditor(.editingBegan) { change(state: .focus, animated: true) }
-        } else if !routeLoomEditor(.editingEnded), isEmpty {
-            change(state: .none, animated: true)
-        }
+        answerEditor(began ? .editingBegan : .editingEnded)
     }
 
     public override func editorLeaves(for newWindow: LoomHostWindow?) {
         if window !== newWindow { onWindowDeparture?() }
-        if newWindow == nil, isEmpty { change(state: .none, animated: false) }
+        if newWindow == nil { answerEditor(.windowDetached) }
     }
 
     public override func mouseDown(at p: CGPoint) {
@@ -513,7 +499,7 @@ public final class LoomSearchField: LoomSearchEditor {
 
     public override func accessibilityPress() -> Bool {
         guard isEnabled else { return false }
-        if !routeLoomEditor(.accessibility) { change(state: .focus, animated: true) }
+        answerEditor(.accessibility)
         return true
     }
 

@@ -18,7 +18,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let capturePermissions: PlatformCapturePermissions
     public let accessibility: PlatformAccessibility
     public var pasteboard: PlatformPasteboard { base.pasteboard }
-    public var cursor: PlatformCursor { base.cursor }
+    public let cursor: PlatformCursor
     public var haptics: PlatformHaptics { base.haptics }
     public var sounds: PlatformSounds { base.sounds }
     public var sharing: PlatformSharing { base.sharing }
@@ -34,6 +34,7 @@ public final class LinuxPlatform: PlatformServicing {
 
     init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil) {
         base = Platform.current
+        cursor = HostCursor(over: base.cursor)
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace) } ?? base.workspace
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         location = portal.map { PortalLocation(bus: $0) } ?? base.location

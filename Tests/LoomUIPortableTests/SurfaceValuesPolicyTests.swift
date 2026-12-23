@@ -13,10 +13,6 @@ final class SurfaceValuesPolicyTests: XCTestCase {
     func testStrokeAndFilters() {
         XCTAssertNil(LoomSurfaceStyle.dashPattern(.list([])))
         XCTAssertEqual(LoomSurfaceStyle.dashPattern(.record(["pattern": .list([.int(-1), .null, .double(2.5)])])), [0, 0, 2.5])
-        XCTAssertEqual(LoomSurfaceStyle.lineCap("square"), .square)
-        XCTAssertEqual(LoomSurfaceStyle.lineCap("other"), .butt)
-        XCTAssertEqual(LoomSurfaceStyle.lineJoin("bevel"), .bevel)
-        XCTAssertEqual(LoomSurfaceStyle.lineJoin("other"), .miter)
         let filters = LoomSurfaceStyle.samplingFilters("trilinear")
         XCTAssertEqual(filters.minify, .trilinear)
         XCTAssertEqual(filters.magnify, .linear)

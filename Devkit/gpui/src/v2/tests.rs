@@ -1599,13 +1599,13 @@ fn unchanged_frame_skips_redraw_until_resize_or_change() {
 }
 
 #[test]
-fn large_surfaces_use_two_drawables_after_resize_settles() {
+fn surfaces_use_two_drawables_after_resize_settles() {
     let layer = CAMetalLayer::new();
     let renderer = MetalRenderer::from_layer(Default::default(), &layer, true).unwrap();
-    let mut surface = Surface::new(renderer, 2048, 2048, 1.).unwrap();
+    let mut surface = Surface::new(renderer, 640, 480, 1.).unwrap();
     assert_eq!(layer.maximumDrawableCount(), 2);
-    for width in 2049..2052 {
-        surface.resize(width, 2048, 1.).unwrap();
+    for width in 641..644 {
+        surface.resize(width, 480, 1.).unwrap();
         assert_eq!(layer.maximumDrawableCount(), 3);
     }
     for x in 0..12 {
@@ -1615,9 +1615,37 @@ fn large_surfaces_use_two_drawables_after_resize_settles() {
         surface.draw_if_needed();
     }
     assert_eq!(layer.maximumDrawableCount(), 2);
-    surface.resize(2047, 2048, 1.).unwrap();
-    assert_eq!(layer.maximumDrawableCount(), 3);
-    assert_eq!(surface.resize_frames, 0);
+}
+
+#[test]
+fn two_drawables_wait_for_the_last_frame_to_be_shown() {
+    use std::{sync::Arc, time::Instant};
+    let layer = CAMetalLayer::new();
+    let renderer = MetalRenderer::from_layer(Default::default(), &layer, true).unwrap();
+    let mut surface = Surface::new(renderer, 2048, 2048, 1.).unwrap();
+    let draw = |surface: &mut Surface, x: f32| {
+        let mut list = List::new();
+        list.quad([x, 0., 40., 40.], BLUE);
+        surface.prepare(&[&list.finish()]).unwrap();
+        let started = Instant::now();
+        surface.draw_if_needed();
+        started.elapsed()
+    };
+    draw(&mut surface, 0.);
+    assert!(surface.shown.is_some());
+
+    surface.shown = Some(Arc::new(Shown::default()));
+    assert!(draw(&mut surface, 1.) >= Shown::LIMIT);
+
+    let late = Arc::new(Shown::default());
+    late.set();
+    let started = Instant::now();
+    late.wait();
+    assert!(started.elapsed() < Shown::LIMIT);
+
+    layer.setMaximumDrawableCount(3);
+    surface.shown = Some(Arc::new(Shown::default()));
+    assert!(draw(&mut surface, 2.) < Shown::LIMIT);
 }
 
 #[test]

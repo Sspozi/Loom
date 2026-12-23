@@ -126,8 +126,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
     var autoscrollEvent: NSEvent?
     var pendingUpstream = false
     var spellDocumentTag: Int?
-    var pendingCheckRange: NSRange?
-    var skippedCheckRange: NSRange?
+    var textChecking = LoomTextCheckingSession()
     var ownedStorageEdits = 0
     var characterRevision = 0
     var externalRefreshPending = false
@@ -936,9 +935,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
     }
 
     func clamp(_ range: NSRange) -> NSRange {
-        let length = textStorage.length
-        let location = range.location == NSNotFound ? length : min(max(0, range.location), length)
-        return NSRange(location: location, length: min(max(0, range.length), length - location))
+        LoomTextCheckingSession.clamp(range, length: textStorage.length)
     }
 
     func lineHeight(for attributes: [NSAttributedString.Key: Any]) -> CGFloat {

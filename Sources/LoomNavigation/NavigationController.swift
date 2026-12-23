@@ -613,3 +613,156 @@ extension CASpringAnimation {
         return spring
     }
 }
+
+extension LoomModalTransition {
+    public struct Settings {
+        let reduceMotion: () -> Bool
+        let durationScale: () -> Double
+        let snapshot: (NSView) -> CGImage?
+        let configureMask: (CAShapeLayer) -> Void
+        let prepareViews: ([NSView], () -> Void) -> () -> Void
+        let makeDelegate: (@escaping (Bool) -> Void) -> CAAnimationDelegate
+
+        public init(reduceMotion: @escaping () -> Bool, durationScale: @escaping () -> Double,
+                    snapshot: @escaping (NSView) -> CGImage?, configureMask: @escaping (CAShapeLayer) -> Void,
+                    prepareViews: @escaping ([NSView], () -> Void) -> () -> Void,
+                    makeDelegate: @escaping (@escaping (Bool) -> Void) -> CAAnimationDelegate) {
+            self.reduceMotion = reduceMotion
+            self.durationScale = durationScale
+            self.snapshot = snapshot
+            self.configureMask = configureMask
+            self.prepareViews = prepareViews
+            self.makeDelegate = makeDelegate
+        }
+    }
+
+    @discardableResult
+    public static func open(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalTransition.allCorners, from controlRect: NSRect, to modalRect: NSRect, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
+        run(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent, controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners, control: controlRect, modal: modalRect, opening: true, settings: settings, completion: completion)
+    }
+
+    @discardableResult
+    public static func close(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalTransition.allCorners, to controlRect: NSRect, from modalRect: NSRect, liveControl: (layer: CALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
+        run(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent, controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners, control: controlRect, modal: modalRect, opening: false, liveControl: liveControl, startingFrame: startingFrame, settings: settings, completion: completion)
+    }
+
+    private static func run(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)?, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat, borderColor: CGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask, control: NSRect, modal: NSRect, opening: Bool, liveControl: (layer: CALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
+        let content = liveContent.flatMap { ModalMorphRun.movesContent(of: $0.frame.size) ? $0 : nil }
+        let image = content == nil ? modalImage ?? realView.flatMap(settings.snapshot) : nil
+        guard ModalMorphRun.canStart(reducesMotion: settings.reduceMotion(), hasContent: content != nil || image != nil, control: control, modal: modal),
+              let views = ModalMorphViews(host: host, modal: modal, realView: realView, content: content, restore: restoreLiveContent, landing: liveControl?.host) else {
+            completion()
+            return nil
+        }
+        let skin = Skin(contents: image, controlImage: controlImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners)
+        let transition = LoomModalTransition(views, skin: skin, control: control, opening: opening, landingLayer: liveControl?.layer, settings: settings, completion: completion)
+        transition.start(to: modal, from: startingFrame)
+        return transition
+    }
+
+    public static func displayedBounds(_ view: NSView) -> NSRect {
+        let bounds = view.bounds
+        guard let layer = view.layer else {
+            return bounds
+        }
+        let transform = (layer.presentation() ?? layer).transform
+        guard CATransform3DIsAffine(transform) else {
+            return bounds
+        }
+        return ModalMotion.displayedBounds(bounds, layerSize: layer.bounds.size, anchor: layer.anchorPoint, transform: CATransform3DGetAffineTransform(transform))
+    }
+}
+
+final class ModalMorphViews {
+    private struct Home {
+        let superview: NSView?
+        var frame: NSRect
+        let autoresizing: NSView.AutoresizingMask
+    }
+
+    let bubble: CALayer
+    let shadow: CALayer
+    let scale: CGFloat
+    private let host: NSView
+    private let bubbleView: NSView
+    private let shadowView: NSView
+    private weak var realView: NSView?
+    private var content: NSView?
+    private var restore: ((NSView) -> Void)?
+    private let landing: NSView?
+    private var home: Home?
+
+    init?(host: NSView, modal: NSRect, realView: NSView?, content: NSView?, restore: ((NSView) -> Void)?, landing: NSView?) {
+        bubbleView = NSView(frame: modal)
+        bubbleView.wantsLayer = true
+        shadowView = NSView(frame: modal)
+        shadowView.wantsLayer = true
+        guard let bubble = bubbleView.layer, let shadow = shadowView.layer else { return nil }
+        shadow.shadowColor = NSColor.black.cgColor
+        self.bubble = bubble
+        self.shadow = shadow
+        self.host = host
+        self.realView = realView
+        self.content = content
+        self.restore = restore
+        self.landing = landing
+        scale = host.window?.backingScaleFactor ?? 2
+    }
+
+    var hostLayer: CALayer? { host.layer }
+    var contentLayer: CALayer? { content?.layer }
+    var contentSize: CGSize? { content?.frame.size }
+
+    func attach(_ control: CALayer, prepare: (([NSView], () -> Void) -> () -> Void)?) -> () -> Void {
+        let attach = {
+            self.host.addSubview(self.shadowView)
+            self.host.addSubview(self.bubbleView)
+            self.bubble.addSublayer(control)
+        }
+        if let prepare { return prepare([shadowView, bubbleView], attach) }
+        attach()
+        return {}
+    }
+
+    func holdContent(_ size: CGSize) {
+        guard let content else { return }
+        home = Home(superview: content.superview, frame: content.frame, autoresizing: content.autoresizingMask)
+        content.autoresizingMask = []
+        content.frame = CGRect(origin: .zero, size: size)
+        bubbleView.addSubview(content)
+    }
+
+    func resize(to modal: NSRect, contentSize: CGSize) {
+        bubbleView.frame = modal
+        shadowView.frame = modal
+        guard let content else { return }
+        content.frame = CGRect(origin: .zero, size: contentSize)
+        home?.frame.size = contentSize
+        content.layoutSubtreeIfNeeded()
+    }
+
+    func returnContent() {
+        guard let content, let home else { return }
+        content.autoresizingMask = home.autoresizing
+        content.frame = home.frame
+        if let restore { restore(content) } else { home.superview?.addSubview(content) }
+        self.content = nil
+        self.home = nil
+        restore = nil
+    }
+
+    func landing(of control: NSRect) -> ModalMorphLanding? {
+        landing.map { ModalMorphLanding(frame: $0.convert(control, from: host), viewport: $0.visibleRect) }
+    }
+
+    func landingPoint(_ center: NSPoint) -> NSPoint { landing?.convert(center, from: host) ?? center }
+
+    func hideModal() { realView?.isHidden = true }
+
+    func showModal() { realView?.isHidden = false }
+
+    func remove() {
+        bubbleView.removeFromSuperview()
+        shadowView.removeFromSuperview()
+    }
+}

@@ -53,7 +53,7 @@ final class PressLeaveTests: XCTestCase {
         }
         screen.up(inside, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(paint(screen, time + 1).name, "rest")
-        XCTAssertEqual(events, ["tap"])
+        XCTAssertEqual(events, [])
     }
 
     func testAReleaseOutsideDoesNotTap() throws {

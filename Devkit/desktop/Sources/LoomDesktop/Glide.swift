@@ -150,7 +150,8 @@ extension Screen {
             hoverAfterScroll(p)
             return painter.strip(e).offset != offset
         }
-        let vertical = e.kind == .scroll, wheel = !vertical && !e.style.stripWheel && dy != 0, delta = vertical || wheel ? dy : dx
+        guard e.kind == .hscroll || ScrollBar.scrolls(e) else { return false }
+        let vertical = e.kind != .hscroll, wheel = !vertical && !e.style.stripWheel && dy != 0, delta = vertical || wheel ? dy : dx
         let limit = vertical ? e.maxScrollOffset : e.contentSize.width - e.frame.width
         let step = GlideOwner.step(Double(vertical ? e.scrollOffset.y : e.scrollOffset.x), Double(limit), by: delta)
         scrollLive(ScrollStep(targetID: "", axis: vertical ? .vertical : .horizontal, newOffset: step.offset, consumed: 0), on: e, precise: true)

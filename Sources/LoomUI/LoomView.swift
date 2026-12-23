@@ -46,6 +46,7 @@ public enum LoomLiveResizeEvent {
 }
 
 extension LoomView: LoomHitWalkHost {}
+extension LoomView: LoomScaledDocument {}
 
 public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, LoomHorizontalScrollConsumer {
     private var storedRuntime: LoomRuntime
@@ -153,7 +154,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var nativesFollowPaintOrder = false
     public var nativeMovesFollowCurve = false
     public var nativeAppearanceSpringPivot: ((Element, NSView) -> CGPoint?)?
-    public var dragThreshold: CGFloat = 3
+    public var dragThreshold: CGFloat = LoomPressTravel.dragThreshold
     public var imageReleaseDelay: TimeInterval? = LoomView.defaultImageReleaseDelay {
         didSet { noteImageVisibility() }
     }
@@ -490,19 +491,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         weak var window: NSWindow?
         let checksWindowHit: Bool
         private let windowOrigin: CGPoint?
-        private let start: CGPoint
-        private var didDrag = false
+        private var travel: LoomPressTravel
+        private var windowMoved = false
         private var moveObserver: NSObjectProtocol?
 
         init(window: NSWindow?, start: CGPoint, checksWindowHit: Bool) {
             self.window = window
-            self.start = start
+            travel = LoomPressTravel(from: start)
             self.checksWindowHit = checksWindowHit
             windowOrigin = window?.frame.origin
             if let window {
                 moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self] _ in
                     guard let self, self.window?.frame.origin != self.windowOrigin else { return }
-                    self.didDrag = true
+                    self.windowMoved = true
                 }
             }
         }
@@ -512,14 +513,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
 
         var hasDragged: Bool {
-            didDrag || window?.frame.origin != windowOrigin
+            travel.isDrag || windowMoved || window?.frame.origin != windowOrigin
         }
 
         func trackDrag(to point: CGPoint, threshold: CGFloat) {
-            guard !didDrag, point != start else { return }
-            let dx = point.x - start.x
-            let dy = point.y - start.y
-            didDrag = dx * dx + dy * dy >= threshold * threshold
+            travel.move(to: point, threshold: threshold)
         }
     }
 
@@ -545,20 +543,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var baseLiveTheme: LoomTheme?
     #endif
 
-    private struct PresentationUpdate {
-        var theme: LoomTheme?
-        var rebuilds = false
-        var renders = false
-        var force = false
-    }
-
-    private var presentationUpdate: PresentationUpdate?
+    private var presentationUpdate: LoomPresentationUpdate<LoomTheme>?
     private var scrollOffsetsToPreserve: Set<ObjectIdentifier> = []
 
     public var preservesTextSelectionOnThemeChange = false
 
     public var theme: LoomTheme {
-        get { presentationUpdate?.theme ?? pendingTheme ?? tokenBase ?? appliedTheme }
+        get { presentationUpdate?.request?.theme ?? themeSchedule.waiting?.theme ?? tokenBase ?? appliedTheme }
         set { setTheme(newValue) }
     }
 
@@ -567,23 +558,22 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             changes()
             return
         }
-        presentationUpdate = PresentationUpdate()
+        presentationUpdate = LoomPresentationUpdate()
         changes()
         guard let pending = presentationUpdate else { return }
         presentationUpdate = nil
         let fullRenders = themeStats.full
-        if let theme = pending.theme {
-            setTheme(theme, force: true, rebuilds: pending.rebuilds, defersHidden: true)
+        if let request = pending.request {
+            setTheme(request.theme, force: request.force, rebuilds: request.rebuilds, defersHidden: true)
         }
-        if pending.renders, !pendingThemeForced, themeStats.full == fullRenders {
+        if pending.needsRender(waiting: themeSchedule.waiting, themeRendered: themeStats.full != fullRenders) {
             update(force: pending.force)
         }
     }
 
     private func setTheme(_ requested: LoomTheme, force: Bool = false, rebuilds: Bool = false, defersHidden: Bool = false) {
         if presentationUpdate != nil {
-            presentationUpdate?.theme = requested
-            if rebuilds { presentationUpdate?.rebuilds = true }
+            presentationUpdate?.add(requested, rebuilds: rebuilds)
             return
         }
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
@@ -599,18 +589,21 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let next = requested
         #endif
         themeStats.switches += 1
-        if !force, Self.isReplacingAppearance {
-            if pendingTheme == nil || themeUpdateScheduled { Self.afterAppearanceChange { [weak self] in self?.applyPendingTheme() } }
-            pendingTheme = next
-        } else if !force || defersHidden, (joinedWindow && window == nil) || isHiddenOrHasHiddenAncestor {
-            deferTheme(next, force: force, rebuilds: rebuilds)
-        } else {
-            let forced = force || pendingThemeForced
-            let rebuilt = rebuilds || pendingThemeRebuilds
-            pendingTheme = nil
-            pendingThemeForced = false
-            pendingThemeRebuilds = false
-            applyTheme(next, force: forced, rebuilds: rebuilt)
+        let moment = LoomThemeMoment(force: force, defersHidden: defersHidden, replacingAppearance: Self.isReplacingAppearance,
+                                     offScreen: (joinedWindow && window == nil) || isHiddenOrHasHiddenAncestor)
+        switch themeSchedule.add(LoomThemeRequest(next, force: force, rebuilds: rebuilds), at: moment) {
+        case .none:
+            break
+        case let .apply(request):
+            applyTheme(request)
+        case .waitForAppearance:
+            Self.afterAppearanceChange { [weak self] in self?.applyPendingTheme() }
+        case .waitForTurn:
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.themeSchedule.beginTurn()
+                self.applyPendingTheme()
+            }
         }
     }
 
@@ -675,13 +668,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
     private var appliedTheme: LoomTheme
     let themeListeners = LoomThemeListeners()
-    private var pendingTheme: LoomTheme?
+    private var themeSchedule = LoomThemeSchedule<LoomTheme>()
     private var tokenBase: LoomTheme?
     private var tokens: LoomDocumentTokenState
     private var caretObserver: NSObjectProtocol?
-    private var pendingThemeForced = false
-    private var pendingThemeRebuilds = false
-    private var themeUpdateScheduled = false
     private(set) var joinedWindow = false
 
     public func replaceTheme(_ next: LoomTheme) {
@@ -693,30 +683,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         theme = context.theme
     }
 
-    private func deferTheme(_ next: LoomTheme, force: Bool, rebuilds: Bool) {
-        pendingTheme = next
-        if force { pendingThemeForced = true }
-        if rebuilds { pendingThemeRebuilds = true }
-        guard !themeUpdateScheduled else { return }
-        themeUpdateScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.themeUpdateScheduled = false
-            self.applyPendingTheme()
-        }
-    }
-
     private func applyPendingTheme() {
-        guard let next = pendingTheme else { return }
-        let force = pendingThemeForced, rebuilds = pendingThemeRebuilds
-        pendingTheme = nil
-        pendingThemeForced = false
-        pendingThemeRebuilds = false
-        applyTheme(next, force: force, rebuilds: rebuilds)
+        if let request = themeSchedule.take() { applyTheme(request) }
     }
 
     private func refreshAfterReveal(_ refresh: () -> Void) {
-        guard pendingTheme != nil, !isHiddenOrHasHiddenAncestor else {
+        guard themeSchedule.waiting != nil, !isHiddenOrHasHiddenAncestor else {
             refresh()
             return
         }
@@ -728,10 +700,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         CATransaction.commit()
     }
 
-    private func applyTheme(_ requested: LoomTheme, force: Bool = false, rebuilds: Bool = false) {
+    private func applyTheme(_ request: LoomThemeRequest<LoomTheme>) {
         tokens.read(from: runtime)
-        let next = requested.applyingDocumentTokens(runtime.document.meta, state: tokens.value)
-        tokenBase = LoomTheme.usesDocumentTokens(runtime.document.meta) ? requested : nil
+        let next = request.theme.applyingDocumentTokens(runtime.document.meta, state: tokens.value)
+        tokenBase = LoomTheme.usesDocumentTokens(runtime.document.meta) ? request.theme : nil
         let old = appliedTheme
         if let environment = runtime.environment as? ContextEnvironment {
             environment.theme = next
@@ -746,12 +718,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let resizedImages = textSystem.themedImagesResized(under: next)
         let readsImageSizes = runtime.readsImageSizes
-        if !force, resizedImages.isEmpty, !readsImageSizes {
-            let sameWallpaper = next.wallpaper == old.wallpaper && next.wallpaperPhase == old.wallpaperPhase && (!renderer.readsThemeWallpaper || (next.wallpaperProvider == nil && old.wallpaperProvider == nil))
-            if next.samePalette(old), next.hostTextContentFilter?.id == old.hostTextContentFilter?.id, sameWallpaper, renderer.screenWallpapers.count == 0 {
-                themeStats.skipped += 1
-                return
-            }
+        if LoomThemeChange.skips(force: request.force, resizesImages: !resizedImages.isEmpty || readsImageSizes,
+                                 sameWallpaper: next.wallpaper == old.wallpaper && next.wallpaperPhase == old.wallpaperPhase,
+                                 readsThemeWallpaper: renderer.readsThemeWallpaper, providesWallpaper: next.wallpaperProvider != nil || old.wallpaperProvider != nil,
+                                 sameLook: next.samePalette(old) && next.hostTextContentFilter?.id == old.hostTextContentFilter?.id,
+                                 hasScreenWallpaper: renderer.screenWallpapers.count > 0) {
+            themeStats.skipped += 1
+            return
         }
         appliedTheme = next
         defer {
@@ -760,7 +733,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         for element in resizedImages { element.invalidateLayout() }
         let change = LoomThemeChange(from: old, to: next)
-        switch change.step(sameIdentity: next.identity == old.identity, force: force, rebuilds: rebuilds) {
+        switch change.step(sameIdentity: next.identity == old.identity, force: request.force, rebuilds: request.rebuilds) {
         case .recolor:
             themeStats.recolored += 1
             if recolor() || !resizedImages.isEmpty { update(force: true) }
@@ -784,10 +757,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
         themeStats.switches += 1
         let next = theme
-        pendingTheme = nil
-        pendingThemeForced = false
-        pendingThemeRebuilds = false
-        applyTheme(next, force: true, rebuilds: true)
+        _ = themeSchedule.take()
+        applyTheme(LoomThemeRequest(next, force: true, rebuilds: true))
     }
 
     private func recolor() -> Bool {
@@ -876,7 +847,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var fallbackSecrets: [ObjectIdentifier: LoomFieldSecretInput] = [:]
     let followedOpacity = LoomFollowedOpacity()
     let followedTargets = LoomFollowTargets()
-    let viewportFollowers = NSHashTable<NSView>.weakObjects()
+    let viewportFollowers = NSHashTable<AnyObject>.weakObjects()
     var followSuppressed: [ObjectIdentifier: CFTimeInterval] = [:]
     var cubeFollowers = Set<ObjectIdentifier>()
     private(set) var nativeStamps: [ObjectIdentifier: NativeStamp] = [:]
@@ -1594,9 +1565,20 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         onHostLayout?()
     }
 
-    weak var scaleController: LoomWindowScale?
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        let route = { self.routedHit(point) { super.hitTest(point) }?.appKitView }
+        return hostHitTest.map { $0(point, route) } ?? route()
+    }
 
-    func prepareScale(_ metrics: LoomInterfaceScale) -> Bool {
+    package weak var scaleController: LoomWindowScale?
+    public package(set) var isRescaling: Bool {
+        get { renderer.rescaling }
+        set { renderer.rescaling = newValue }
+    }
+    package var isCommitted: Bool { committed }
+    package func renderAtNewScale() { update(force: true) }
+
+    package func prepareScale(_ metrics: LoomInterfaceScale) -> Bool {
         let changed = renderer.interfaceScale != metrics.factor
         if changed { layerScroll?.stopGlide(touching: true, reason: "scale") }
         renderer.interfaceScale = metrics.factor
@@ -1958,8 +1940,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let force = requestedForce || frameSizeUpdateRequiresForce || renderer.rescaling
         frameSizeUpdateRequiresForce = false
         if presentationUpdate != nil {
-            presentationUpdate?.renders = true
-            if force { presentationUpdate?.force = true }
+            presentationUpdate?.render(force: force)
             return
         }
         listScrollWindow = nil
@@ -1970,7 +1951,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if !updating, tokens.isStale(in: runtime) {
-            applyTheme(tokenBase ?? appliedTheme)
+            applyTheme(LoomThemeRequest(tokenBase ?? appliedTheme))
         }
         let first = !committed
         let wasUpdating = updating
@@ -3657,11 +3638,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                   let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
             if windowPress.checksWindowHit {
                 guard let hit = self.windowPointerHit(e, in: windowPress) else { return }
-                let radius = 2 * self.renderer.interfaceScale
+                let radius = LoomPressTravel.longPressTolerance * self.renderer.interfaceScale
                 let tolerance = CGRect(x: hit.cursor.x - radius, y: hit.cursor.y - radius, width: 2 * radius, height: 2 * radius)
                 guard NSPointInRect(windowPoint, tolerance) else { return }
             } else {
-                guard abs(self.pointer.x - self.pressPoint.x) <= 2, abs(self.pointer.y - self.pressPoint.y) <= 2 else { return }
+                guard LoomPressTravel.isStill(self.pointer, from: self.pressPoint) else { return }
             }
             self.firedLongPress = true
             self.armDragAfterLongPress(e)
@@ -3843,7 +3824,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func resolvedCursor(at p: CGPoint) -> NSCursor? {
-        if let cursor = keyEntryCursor(at: p) { return cursor }
+        if let cursor = keyEntryCursorName(at: p).flatMap(LoomHostCursor.named) { return cursor }
         if let pointerCursor { return textActionCursor(at: p) ?? pointerCursor(p) }
         return textCursor(at: p) ?? elementCursor(at: p)
     }
@@ -4518,7 +4499,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let name = LoomPlugins.keyName(event)
         if down {
             if focusTakesKey(name) { keyDown(with: event) }
-            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.modifierFlags), .bool(event.isARepeat)]) }
+            else { _ = handle("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)]) }
         } else {
             _ = handle("keyUp", [.string(name)])
         }
@@ -4538,7 +4519,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if event.keyCode == 53 { releasePointerLock() }
         if !plugins.isEmpty, plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
         if routesKeys, let name = LoomView.keyName(event) ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(name),
-           handleTaking("key", [.string(name), LoomView.keyModifiers(event.modifierFlags), .bool(event.isARepeat)], directInput: routesShortcutKeys && !event.isARepeat) { return }
+           handleTaking("key", [.string(name), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)], directInput: routesShortcutKeys && !event.isARepeat) { return }
         if focused == nil, layerScrollMotion.keyDown(event) { return }
         switch event.keyCode {
         case 48:
@@ -6446,18 +6427,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func updateChartHover(_ p: CGPoint?) {
-        if renderer.pieCharts.count > 0 || hoveredChart != nil {
-            let target = p.flatMap { hit(runtime.root, $0) { $0.kind == .pieChart } }
-            if let old = hoveredChart, old !== target?.0 { (old.renderObject as? PieChartLayer)?.hover(nil) }
-            hoveredChart = target?.0
-            if let (e, local) = target { (e.renderObject as? PieChartLayer)?.hover(local) }
-        }
-        if renderer.charts.count > 0 || hoveredNativeChart != nil {
-            let target = p.flatMap { hit(runtime.root, $0) { $0.kind == .chart } }
-            if let old = hoveredNativeChart, old !== target?.0 { (old.renderObject as? ChartLayer)?.hover(at: nil) }
-            hoveredNativeChart = target?.0
-            if let (e, local) = target { (e.renderObject as? ChartLayer)?.hover(at: local) }
-        }
+        hoveredChart = ChartHoverTarget.follow(p, from: hoveredChart, hasCharts: renderer.pieCharts.count > 0,
+                                               hit: { hit(runtime.root, $0) { $0.kind == .pieChart } },
+                                               hover: { ($0.renderObject as? PieChartLayer)?.hover($1) })
+        hoveredNativeChart = ChartHoverTarget.follow(p, from: hoveredNativeChart, hasCharts: renderer.charts.count > 0,
+                                                     hit: { hit(runtime.root, $0) { $0.kind == .chart } },
+                                                     hover: { ($0.renderObject as? ChartLayer)?.hover(at: $1) })
         if renderer.chartPreviews.count > 0, let p, let (e, local) = hit(runtime.root, p, { $0.kind == .chartPreview }), let l = e.renderObject as? ChartPreviewLayer, let cursor = l.cursor(at: local) {
             LoomView.cursor(named: cursor)?.set()
         }

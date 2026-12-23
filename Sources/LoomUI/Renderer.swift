@@ -493,22 +493,8 @@ final class Renderer {
         layer.sublayers = nil
     }
 
-    static func needsLayer(_ e: Element) -> Bool {
-        switch e.kind {
-        case .text, .image, .toggle, .slider, .stepSlider, .media, .progress, .spinner, .scroll, .hscroll, .rect, .circle, .divider, .textField, .scene3D, .particles, .segments, .svg, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .waveform, .colorPicker, .codeField, .keyEntry, .chart, .chartPreview, .chartLegend:
-            return true
-        case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .button, .fits:
-            if e.mayPaint || e.kind == .button { return true }
-            return e.style.needsLayer
-        case .storyRing, .glassWave:
-            return true
-        case .spacer, .conditional, .forEach, .group, .bind:
-            return false
-        }
-    }
-
     private func wantsLayer(_ e: Element, host: CALayer) -> Bool {
-        guard e.kind == .media else { return Renderer.needsLayer(e) }
+        guard e.kind == .media else { return LoomLayerOrder.needsLayer(e) }
         if activePresentation != nil, composer == nil, nativeKinds.contains(.media), !walkingLifted, !walkingPin, !pinning,
            e.children.isEmpty, !offersHostedLayer(e) {
             return paintsMediaLayer(e)
@@ -1271,7 +1257,7 @@ final class Renderer {
     private func snapshot(_ l: CALayer) -> CALayer? {
         let size = l.bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
-        let scale = max(1, hostView?.window?.loomRasterScale ?? 2)
+        let scale = max(1, hostView?.hostScale ?? 2)
         guard let image = LoomRaster.capture(size: size, scale: scale, flipped: l.contentsAreFlipped(), pixelLimit: Renderer.ghostPixelLimit, render: { l.render(in: $0) }) else { return nil }
         let ghost = CALayer()
         ghost.contents = image
@@ -1477,43 +1463,22 @@ final class Renderer {
 
     func scopedScrollHost(_ scroll: Element) -> (host: CALayer, offset: CGPoint)? {
         guard !initial, lifted == nil, !pagers, activePresentation == nil, LoomShaders.live == 0,
-              let layer = scroll.renderObject as? ScrollLayer, layer.owner === scroll, let host = layer.superlayer else { return nil }
-        var stacks: [Element] = []
-        var node = scroll.parent
-        while let x = node {
-            if let l = x.renderObject as? LoomLayer {
-                guard l.contentHost === host else { return nil }
-                var above = x.parent
-                while let a = above {
-                    if a.renderObject is ScrollLayer { return nil }
-                    above = a.parent
-                }
-                return (host, placedOffset(stacks))
-            }
-            guard x.renderObject == nil else { return nil }
-            if !x.kind.isTransparent {
-                guard placesScopedScroll(x) else { return nil }
-                stacks.append(x)
-            }
-            node = x.parent
-        }
-        return host === root ? (host, placedOffset(stacks)) : nil
+              let layer = scroll.renderObject as? ScrollLayer, layer.owner === scroll, let host = layer.superlayer,
+              let scoped = LoomScopedScroll(of: scroll, hasLayer: { $0.renderObject is LoomLayer }, isScroll: { $0.renderObject is ScrollLayer },
+                                            isHostedElsewhere: { isHostedElsewhere($0) }) else { return nil }
+        let expected = scoped.owner == nil ? root : (scoped.owner?.renderObject as? LoomLayer)?.contentHost
+        guard host === expected else { return nil }
+        return (host, scoped.offset(placing: { placedFrame($0, $1) }))
     }
 
-    private func placesScopedScroll(_ e: Element) -> Bool {
-        guard e.kind == .vstack || e.kind == .hstack || e.kind == .zstack, !e.style.hidden, !e.style.aboveNatives, !e.style.belowNatives else { return false }
+    private func isHostedElsewhere(_ e: Element) -> Bool {
         let id = ObjectIdentifier(e)
-        return presentations[id] == nil && lowered[id] == nil && raised[id] == nil && scrollRaised[id] == nil && overMedia[id] == nil
+        return presentations[id] != nil || lowered[id] != nil || raised[id] != nil || scrollRaised[id] != nil || overMedia[id] != nil
     }
 
-    private func placedOffset(_ innerFirst: [Element]) -> CGPoint {
-        var offset = CGPoint.zero
-        for e in innerFirst.reversed() {
-            let layoutFrame = e.frame.offsetBy(dx: offset.x, dy: offset.y)
-            let fractional = (fractionalFrames && e.style.fractionalFrame) || (!fractionalLayerFrameIDs.isEmpty && fractionalLayerFrameIDs.contains(e.style.id))
-            offset = (fractional && LoomRuntimeLimits.isSane(layoutFrame) ? layoutFrame : snap(layoutFrame)).origin
-        }
-        return offset
+    private func placedFrame(_ e: Element, _ frame: CGRect) -> CGRect {
+        let fractional = (fractionalFrames && e.style.fractionalFrame) || (!fractionalLayerFrameIDs.isEmpty && fractionalLayerFrameIDs.contains(e.style.id))
+        return fractional && LoomRuntimeLimits.isSane(frame) ? frame : snap(frame)
     }
 
     func detachesInPlace(_ removed: [Element]) -> Bool {
@@ -2706,13 +2671,6 @@ final class Renderer {
         }
     }
 
-    private enum Slot {
-        case append
-        case first
-        case above(CALayer)
-        case below(CALayer)
-    }
-
     private func attach(_ l: LoomLayer, _ e: Element, to host: CALayer) {
         observeBlendingGlassChange(e, structureChanged: true)
         if !e.style.blend.isEmpty { LoomSurfaceValues.blendThrough(host) }
@@ -2740,31 +2698,8 @@ final class Renderer {
     }
 
     static func restack(_ children: [Element], in host: CALayer) {
-        guard let sublayers = host.sublayers, sublayers.count > 1 else { return }
-        var layers: [CALayer] = []
-        var budget = 512
-        func collect(_ x: Element) {
-            budget -= 1
-            guard budget >= 0, !x.style.hidden else { return }
-            if let l = x.renderObject as? CALayer {
-                if l.superlayer === host { layers.append(l) }
-                return
-            }
-            if x.kind.isTransparent || !x.rendered || x.renderObject == nil { x.children.forEach(collect) }
-        }
-        children.forEach(collect)
-        guard budget >= 0, layers.count > 1 else { return }
-        var index: [ObjectIdentifier: Int] = [:]
-        index.reserveCapacity(sublayers.count)
-        for (i, l) in sublayers.enumerated() { index[ObjectIdentifier(l)] = i }
-        var last = -1
-        var ordered = true
-        for l in layers {
-            guard let i = index[ObjectIdentifier(l)] else { continue }
-            if i < last { ordered = false; break }
-            last = i
-        }
-        guard !ordered else { return }
+        guard let sublayers = host.sublayers, sublayers.count > 1,
+              let layers = LoomLayerOrder.wanted(children, among: sublayers, layer: { $0.renderObject as? CALayer }, isHere: { $0.superlayer === host }) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for k in 1..<layers.count { host.insertSublayer(layers[k], above: layers[k - 1]) }
@@ -2775,61 +2710,12 @@ final class Renderer {
         l is LoomGradientLayer || l is LoomWallpaperLayer || l is LoomPathLayer || l is LoomBoxFillLayer || l is LoomGlassLayer || l is LoomGlassHostLayer || l is LoomBakedGlassLayer || l is LoomMaterialLayer || l is LoomGroupBand || l is LoomRippleLayer || (l.superlayer as? LoomLayer)?.surface?.hostedGlass?.layer === l
     }
 
-    private func slot(for e: Element, in host: CALayer) -> Slot {
-        var budget = 256
-        func last(in x: Element) -> CALayer?? {
-            budget -= 1
-            if budget < 0 { return .some(nil) }
-            if x.style.hidden { return nil }
-            if let l = x.renderObject as? CALayer { return l.superlayer === host ? .some(l) : nil }
-            if !x.kind.isTransparent && (!x.rendered || Renderer.needsLayer(x)) { return nil }
-            for c in x.children.reversed() {
-                if let found = last(in: c) { return found }
-            }
-            return nil
+    private func slot(for e: Element, in host: CALayer) -> LoomLayerOrder.Slot<CALayer> {
+        LoomLayerOrder.slot(for: e, layer: { $0.renderObject as? CALayer }, isHere: { $0.superlayer === host }, holdsLayers: { $0.renderObject is LoomLayer }) { x in
+            if x.style.aboveNatives, !raised.isEmpty, raised[ObjectIdentifier(x)]?.layer === host { return true }
+            if x.style.belowNatives, !lowered.isEmpty, lowered[ObjectIdentifier(x)]?.layer === host { return true }
+            return !scrollRaised.isEmpty && scrollRaised[ObjectIdentifier(x)]?.layer === host
         }
-        func first(in x: Element) -> CALayer?? {
-            budget -= 1
-            if budget < 0 { return .some(nil) }
-            if x.style.hidden { return nil }
-            if let l = x.renderObject as? CALayer { return l.superlayer === host ? .some(l) : nil }
-            if !x.kind.isTransparent && (!x.rendered || Renderer.needsLayer(x)) { return nil }
-            for c in x.children {
-                if let found = first(in: c) { return found }
-            }
-            return nil
-        }
-        var walked: [(siblings: [Element], index: Int)] = []
-        var current = e
-        while let parent = current.parent {
-            if current.style.aboveNatives, !raised.isEmpty, raised[ObjectIdentifier(current)]?.layer === host { return .first }
-            if current.style.belowNatives, !lowered.isEmpty, lowered[ObjectIdentifier(current)]?.layer === host { return .first }
-            if !scrollRaised.isEmpty, scrollRaised[ObjectIdentifier(current)]?.layer === host { return .first }
-            if parent.isLazy {
-                for level in walked {
-                    for s in level.siblings[(level.index + 1)...] {
-                        if let found = first(in: s) { return found.map { .below($0) } ?? .append }
-                    }
-                }
-                return .append
-            }
-            let siblings = parent.children
-            var i = siblings.count - 1
-            while i >= 0, budget >= 0, siblings[i] !== current {
-                i -= 1
-                budget -= 1
-            }
-            if budget < 0 { return .append }
-            if i > 0 {
-                for s in siblings[..<i].reversed() {
-                    if let found = last(in: s) { return found.map { .above($0) } ?? .append }
-                }
-            }
-            if parent.renderObject is LoomLayer { return .first }
-            if i >= 0 { walked.append((siblings, i)) }
-            current = parent
-        }
-        return .first
     }
 
     var flattenRows = true
@@ -3569,47 +3455,22 @@ extension Renderer {
         return nil
     }
 
-    private func keyframeChain(for l: LoomLayer, stopAt stop: CALayer, row: LoomLayer?) -> (bubble: LoomLayer?, row: LoomLayer?) {
-        var first: LoomLayer? = l.keyframes != nil ? l : nil
-        var last: LoomLayer? = first
-        var current = l.superlayer
-        while let candidate = current, candidate !== stop {
-            if let loom = candidate as? LoomLayer, loom.keyframes != nil {
-                if first == nil { first = loom }
-                last = loom
-            }
-            if candidate === row { break }
-            current = candidate.superlayer
+    private func keyframeChain(for l: LoomLayer, stopAt stop: CALayer, row: LoomLayer?) -> LoomKeyframeChain<LoomLayer> {
+        LoomKeyframeChain(from: l, to: stop, row: row, parent: { $0.superlayer }) { layer in
+            guard let l = layer as? LoomLayer, l.keyframes != nil else { return nil }
+            return l
         }
-        if let row {
-            let bubble = first !== row ? first : nil
-            return (bubble, row.keyframes != nil ? row : nil)
-        }
-        return first !== last ? (first, last) : (first, nil)
     }
 
     private func syncViewportFlight(_ l: LoomLayer, stopAt stop: CALayer, row: LoomLayer?, resting: CGRect, attached g: CGRect, contentsFlipped: Bool) {
         let chain = keyframeChain(for: l, stopAt: stop, row: row)
         let bubbleLayer = chain.bubble
         let rowLayer = chain.row
-        let rowKf = rowLayer?.keyframes
-        let bubbleKf = bubbleLayer?.keyframes
-        let timeline = bubbleKf ?? rowKf
-        guard let k = timeline, let since = k.since, let landing = LoomViewportFlight.landing(k, maximumDuration: limits.duration) else {
+        guard let plan = LoomViewportFlightPlan(bubble: bubbleLayer?.keyframes, row: rowLayer?.keyframes, now: CACurrentMediaTime(), maximumDuration: limits.duration) else {
             if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
             return
         }
-        let duration = min(k.duration, limits.duration)
-        let delay = min(k.delay, limits.duration)
-        if CACurrentMediaTime() >= landing {
-            if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
-            return
-        }
-        guard let flight = LoomViewportFlight(bubble: bubbleKf, row: rowKf) else {
-            if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
-            return
-        }
-        let sig = "\(since):\(duration):\(delay):\(resting.minX):\(resting.minY):\(resting.width):\(resting.height):\(g.minX):\(g.minY):\(g.width):\(g.height):\(contentsFlipped):\(flight.count)"
+        let sig = plan.signature(resting: resting, attached: g, contentsFlipped: contentsFlipped)
         if let existing = l.animation(forKey: Renderer.viewportFlightKey), existing.value(forKey: Renderer.viewportFlightSignatureKey) as? String == sig {
             return
         }
@@ -3620,15 +3481,15 @@ extension Renderer {
             let own = row.convert(l.bounds, from: l)
             return CGPoint(x: resting.minX - own.minX + row.bounds.width / 2, y: resting.minY - own.minY + row.bounds.height / 2)
         } ?? CGPoint(x: resting.midX, y: resting.midY)
-        let rects = flight.frames(resting: resting, rowCenter: rowCenter, bubble: pose(bubbleLayer), row: pose(rowLayer)).map {
+        let rects = plan.flight.frames(resting: resting, rowCenter: rowCenter, bubble: pose(bubbleLayer), row: pose(rowLayer)).map {
             NSValue(rect: Renderer.viewportContentsRect(layerRect: $0, attached: g, contentsFlipped: contentsFlipped))
         }
         let anim = CAKeyframeAnimation(keyPath: "contentsRect")
         anim.values = rects
-        if let times = k.times, times.count == flight.count { anim.keyTimes = times.map { NSNumber(value: $0) } }
-        anim.timingFunctions = LoomKeyframeTiming(k).functions(for: nil, values: flight.count)
-        anim.duration = duration
-        anim.beginTime = l.convertTime(since, from: nil) + delay
+        if let times = plan.times { anim.keyTimes = times.map { NSNumber(value: $0) } }
+        anim.timingFunctions = LoomKeyframeTiming(plan.frames).functions(for: nil, values: plan.flight.count)
+        anim.duration = plan.duration
+        anim.beginTime = l.convertTime(plan.since, from: nil) + plan.delay
         anim.fillMode = .backwards
         anim.setValue(sig, forKey: Renderer.viewportFlightSignatureKey)
         l.add(anim, forKey: Renderer.viewportFlightKey)

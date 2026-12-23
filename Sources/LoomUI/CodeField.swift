@@ -54,7 +54,7 @@ final class CodeFieldLayer: LoomLayer {
     private(set) var locked = false
     private(set) var cells: [LoomCodeCell] = []
     private var axCells: [LoomCodeCellElement] = []
-    private(set) lazy var accessibilityGroup = LoomCodeFieldAccessibility(field: self)
+    private(set) lazy var accessibilityGroup = LoomCodeFieldAccessibility(self)
 
     override init() {
         super.init()
@@ -131,7 +131,7 @@ final class CodeFieldLayer: LoomLayer {
             cells.append(cell)
         }
         entry.resize(to: count)
-        axCells = (0..<count).map { LoomCodeCellElement(field: self, index: $0) }
+        axCells = (0..<count).map { LoomCodeCellElement(self, index: $0) }
         restyle()
         setNeedsLayout()
     }

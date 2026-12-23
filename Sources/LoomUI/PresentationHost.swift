@@ -33,7 +33,7 @@ public final class LoomPresentationHost: NSView {
         let local = convert(point, from: superview)
         guard let inParent = LoomPresentationHostPlan.hitTestParentPoint(local: local, bounds: bounds, elementFrame: element.frame, isHidden: isHidden, rendered: element.rendered) else { return nil }
         if LoomView.foregroundHit(element, inParent) { return owner }
-        if let hit = owner.resolveNativeHit(super.hitTest(point), point: point, root: self, rootHit: nil), hit !== self { return hit }
+        if let hit = owner.resolveNativeHit(super.hitTest(point), point: point, root: self, rootHit: nil), hit !== self { return hit.appKitView }
         return nil
     }
     public override func isAccessibilityElement() -> Bool { false }

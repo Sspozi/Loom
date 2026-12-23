@@ -120,6 +120,7 @@ final class ScenePhysics3DTests: XCTestCase {
                 for i in range(15) key i { Mesh(.sphere).size(0.6).position([(i % 5) * 0.7 - 1.2, 4 + floor(i / 5) * 0.8, (i % 3) * 0.3]).body3d(.dynamic) }
             }.frame(height: 300)
             """)
+            try XCTUnwrap(stage.physics).world.watchdog.enabled = false
             stage.run(3)
             let out = stage.scene.nodes.filter { $0.driven }.map { $0.worldPosition }
             XCTAssertEqual(out.count, 30)

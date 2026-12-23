@@ -10,10 +10,7 @@ typealias LoomLayerCopy = LoomCaptureTree<CALayer, LoomCapturedProperties>
 
 extension LoomLayerCopy {
     static func filtersAlpha(_ layer: CALayer) -> Bool {
-        LoomElementCapturePlan.shouldFilterAlpha(
-            hasMorphology: (layer as? LoomLayer)?.surface?.morphology != nil,
-            anySublayerFilters: (layer.sublayers ?? []).contains { filtersAlpha($0) }
-        )
+        LoomElementCapturePlan.filtersAlpha(layer) { ($0 as? LoomLayer)?.surface?.morphology != nil }
     }
 
     convenience init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit? = nil) {
@@ -107,7 +104,6 @@ private final class LoomCapturedGradient: CAGradientLayer {
 enum LoomElementCapture {
     static let idle = LoomCaptureRendererCache<CARenderer>.idle
     private static var cache = LoomCaptureRendererCache<CARenderer>()
-    private static var release: DispatchWorkItem?
     static var renderersMade: Int { cache.renderersMade }
 
     private static func renderer(_ texture: MTLTexture, device: MTLDevice, queue: MTLCommandQueue) -> CARenderer {
@@ -120,13 +116,8 @@ enum LoomElementCapture {
     }
 
     static func releaseRenderer(on worker: DispatchQueue, after delay: Double = idle) {
-        release?.cancel()
-        let item = DispatchWorkItem {
-            cache.clear()
-            release = nil
-        }
-        release = item
-        worker.asyncAfter(deadline: .now() + delay, execute: item)
+        let request = cache.requestRelease()
+        worker.asyncAfter(deadline: .now() + delay) { cache.release(request) }
     }
 
     static func clearedTexture(width: Int, height: Int, mipmapped: Bool, device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture? {

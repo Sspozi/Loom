@@ -232,7 +232,7 @@ public struct LoomTheme {
     }
 
     public static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-        CGColor.loomSRGB(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
+        CGColor.loomRGB(hex, alpha)
     }
 
     public static let light = LoomTheme(colors: [

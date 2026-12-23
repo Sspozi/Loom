@@ -1,6 +1,37 @@
 import Foundation
 
+enum ChartStage: Equatable {
+    case error
+    case skeleton(series: Int)
+    case plot(header: Bool)
+
+    init(error: String, loading: Bool, skeletonSeries: Int, header: Bool) {
+        if !error.isEmpty {
+            self = .error
+        } else if loading {
+            self = .skeleton(series: ChartPresentationLayout.skeletonSeriesCount(skeletonSeries))
+        } else {
+            self = .plot(header: header)
+        }
+    }
+
+    var showsPlot: Bool {
+        if case .plot = self { return true }
+        return false
+    }
+
+    var showsHeader: Bool { self == .plot(header: true) }
+    var showsError: Bool { self == .error }
+
+    var showsSkeleton: Bool {
+        if case .skeleton = self { return true }
+        return false
+    }
+}
+
 enum ChartPresentationLayout {
+    static func errorLabelWidth(bounds: CGRect) -> CGFloat { bounds.width - 32 }
+
     static func canRender(bounds: CGRect) -> Bool {
         bounds.width > 1 && bounds.height > 1
     }
@@ -23,7 +54,7 @@ enum ChartPresentationLayout {
     }
 
     static func errorLabelFrame(bounds: CGRect, labelSize: CGSize) -> CGRect {
-        let w = min(bounds.width - 32, labelSize.width)
+        let w = min(errorLabelWidth(bounds: bounds), labelSize.width)
         let h = labelSize.height
         return CGRect(x: floor((bounds.width - w) * 0.5), y: floor((bounds.height - h) * 0.5), width: w, height: h)
     }

@@ -1,6 +1,5 @@
 import LoomCore
 import XCTest
-@testable import LoomUI
 
 final class MagnifyInteractionTests: XCTestCase {
     private let canvas = LoomMagnifyModel.Canvas(size: CGSize(width: 240, height: 160), scale: 2)

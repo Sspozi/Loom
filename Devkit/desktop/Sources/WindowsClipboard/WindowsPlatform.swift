@@ -24,7 +24,7 @@ public final class WindowsPlatform: PlatformServicing {
     public let application: PlatformApplication
     public let sounds: PlatformSounds
     public let accessibility: PlatformAccessibility
-    public var cursor: PlatformCursor { base.cursor }
+    public let cursor: PlatformCursor
     public var haptics: PlatformHaptics { base.haptics }
     public var sharing: PlatformSharing { base.sharing }
     public var glass: PlatformGlassFactory { base.glass }
@@ -42,6 +42,7 @@ public final class WindowsPlatform: PlatformServicing {
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil) {
         base = Platform.current
         self.notifications = notifications ?? base.notifications
+        cursor = HostCursor(over: base.cursor)
         input = idle.map { [base] in HostInput(base: base.input, idle: $0) } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
         application = items == nil && appearance == nil && taskbar == nil ? base.application

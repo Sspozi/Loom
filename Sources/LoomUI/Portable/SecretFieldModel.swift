@@ -46,10 +46,6 @@ public final class LoomSecretField {
     }
 }
 
-protocol LoomSecretTextHost: LoomHost, LoomFocusTarget {
-    var stringValue: String { get set }
-}
-
 final class LoomFieldSecretInput: LoomSecretHolder {
     let field: LoomSecretTextHost
     private let submit: (String) -> Void

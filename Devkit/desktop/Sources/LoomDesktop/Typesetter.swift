@@ -232,6 +232,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let end = block.end(0)
         return bytes.map { $0 == end ? block.widths[0] : block.x(0, $0) }
     }
+    var grown: [(field: Element, untouched: Bool, end: CGFloat)] = []
     private(set) var blocks: [Key: TextBlock] = [:]
     private var secrets: [String: String] = [:]
     private var frame = 0
@@ -445,10 +446,15 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 return maxWidth.isFinite ? CGSize(width: min(layout.controlSize.width, maxWidth), height: layout.controlSize.height) : layout.controlSize
             }
             return SegmentsLayout.measure(element, self, maxWidth: maxWidth)
-        case .textField where s.lineLimit != 1 && s.lineLimit != 0:
-            let field = Field.block(element, self, width: (maxWidth.isFinite ? maxWidth : 200) - Field.inset(element) - 8)
-            let height = Double(min(field.lines, max(1, s.lineLimit))) * field.height
-            return CGSize(width: maxWidth.isFinite ? maxWidth : 200, height: max(28, height + Field.margin * 2))
+        case .tokenField:
+            let width = maxWidth.isFinite ? maxWidth : 200
+            return CGSize(width: width, height: min(tokens(element, width: width).height, TokenList.tallest))
+        case .textField where s.lineLimit > 1 || Field.wrapsPlaceholder(element):
+            let width = maxWidth.isFinite ? maxWidth : 200, inner = width - Field.inset(element) - 8
+            let field = Field.block(element, self, width: inner)
+            var lines = min(field.lines, max(1, s.lineLimit))
+            if Field.wrapsPlaceholder(element) { lines = max(lines, Field.block(element, self, width: inner, text: "").lines) }
+            return CGSize(width: width, height: max(28, Double(lines) * field.height + Field.margin * 2))
         case .chart, .chartLegend: return measureChart(element, width: maxWidth)
         default:
             return nil

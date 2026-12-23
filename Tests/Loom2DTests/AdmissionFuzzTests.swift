@@ -1,5 +1,4 @@
 import XCTest
-import AppKit
 @testable import Loom2D
 import LoomCompiler
 import LoomCore
