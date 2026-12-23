@@ -73,7 +73,11 @@ struct Source {
     used: bool,
 }
 
-type Sources = HashMap<(usize, u32), Source>;
+#[derive(Default)]
+struct Sources {
+    pictures: HashMap<(usize, u32), Source>,
+    shadows: HashMap<[u32; 8], (Pixmap, bool)>,
+}
 
 #[derive(Default)]
 pub(super) struct Layers {
@@ -103,7 +107,8 @@ impl Layers {
             retire(held.image);
         }
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
-        self.sources.retain(|_, source| std::mem::take(&mut source.used));
+        self.sources.pictures.retain(|_, source| std::mem::take(&mut source.used));
+        self.sources.shadows.retain(|_, (_, used)| std::mem::take(used));
     }
 }
 
@@ -461,7 +466,7 @@ impl Group {
                 }
                 Part::Shadow(bounds, radii, sigma, color) => {
                     let area = edges(bounds);
-                    let Some((map_of_shadow, place)) = shadow(area, sides(radii), *sigma, *color, resolution) else {
+                    let Some((soft, place)) = shadow(&mut sources.shadows, area, sides(radii), *sigma, resolution) else {
                         let mut path = PathBuilder::new();
                         rounded(&mut path, area, sides(radii));
                         if let (Some(path), Some(paint)) = (path.finish(), Ink::Solid(*color).paint(bounds)) {
@@ -469,7 +474,8 @@ impl Group {
                         }
                         continue;
                     };
-                    stamp(&mut map, &map_of_shadow, place, place, [0.; 4], view, mask);
+                    let place = [place[0] - left, place[1] - top, place[2] - left, place[3] - top].map(|v| v * resolution);
+                    spread(&mut map, soft, place, channels(*color), mask);
                 }
                 Part::Picture(bounds, image, radii, data) => {
                     let [bounds, image] = if detailed { [bounds, image].map(|b| on_pixels(b, resolution)) } else { [*bounds, *image] };
@@ -517,6 +523,7 @@ impl Group {
 
 fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> Option<&'a Pixmap> {
     let key = (Arc::as_ptr(data) as usize, most);
+    let sources = &mut sources.pictures;
     if !sources.contains_key(&key) {
         let size = data.size(0);
         let size = (u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?);
@@ -547,20 +554,70 @@ fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32;
     map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, view, mask);
 }
 
-fn shadow([l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla, resolution: f32) -> Option<(Pixmap, [f32; 4])> {
+fn shadow(shadows: &mut HashMap<[u32; 8], (Pixmap, bool)>, [l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, resolution: f32) -> Option<(&Pixmap, [f32; 4])> {
     let size = [r - l, b - t];
     let shape = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)?;
     let resolution = resolution.min(CELLS_PER_SIGMA / sigma).min(MAX_SIDE / size[0].max(size[1]));
-    let mut map = Pixmap::new((size[0] * resolution).ceil().max(1.) as u32, (size[1] * resolution).ceil().max(1.) as u32)?;
-    let mut path = PathBuilder::new();
-    rounded(&mut path, [0., 0., size[0], size[1]], radii);
-    let paint = Paint { shader: Shader::SolidColor(skia(color)), anti_alias: true, ..Paint::default() };
-    let view = Transform::from_scale(map.width() as f32 / size[0], map.height() as f32 / size[1]);
-    map.fill_path(&path.finish()?, &paint, FillRule::Winding, view, None);
-    let soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
+    let [tl, tr, br, bl] = radii.map(f32::to_bits);
+    let key = [grid(size[0]), grid(size[1]), sigma.to_bits(), resolution.to_bits(), tl, tr, br, bl];
+    if !shadows.contains_key(&key) {
+        let mut map = Pixmap::new((size[0] * resolution).ceil().max(1.) as u32, (size[1] * resolution).ceil().max(1.) as u32)?;
+        let mut path = PathBuilder::new();
+        rounded(&mut path, [0., 0., size[0], size[1]], radii);
+        let paint = Paint { shader: Shader::SolidColor(Color::BLACK), anti_alias: true, ..Paint::default() };
+        let view = Transform::from_scale(map.width() as f32 / size[0], map.height() as f32 / size[1]);
+        map.fill_path(&path.finish()?, &paint, FillRule::Winding, view, None);
+        let soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
+        shadows.insert(key, (Pixmap::from_vec(soft.pixels, IntSize::from_wh(soft.width, soft.height)?)?, true));
+    }
+    let (soft, used) = shadows.get_mut(&key)?;
+    *used = true;
     let reach = blur::REACH * sigma;
-    let map = Pixmap::from_vec(soft.pixels, IntSize::from_wh(soft.width, soft.height)?)?;
-    Some((map, [l - reach, t - reach, r + reach, b + reach]))
+    Some((soft, [l - reach, t - reach, r + reach, b + reach]))
+}
+
+fn share(value: u8, part: u8) -> u8 {
+    ((u32::from(value) * u32::from(part) + 127) / 255) as u8
+}
+
+fn spread(map: &mut Pixmap, soft: &Pixmap, [l, t, r, b]: [f32; 4], [red, green, blue, opacity]: [f32; 4], mask: Option<&Mask>) {
+    let (width, height) = (map.width() as usize, map.height() as usize);
+    let (columns, rows) = (soft.width() as usize, soft.height() as usize);
+    let within = |low: f32, high: f32, side: usize| (low.round().max(0.) as usize).min(side)..(high.round().max(0.) as usize).min(side);
+    let near = |at: usize, low: f32, high: f32, count: usize| {
+        let v = ((at as f32 + 0.5 - low) / (high - low) * count as f32 - 0.5).clamp(0., count as f32 - 1.);
+        (v as usize, (v as usize + 1).min(count - 1), v.fract())
+    };
+    let across: Vec<_> = within(l, r, width).map(|x| near(x, l, r, columns)).collect();
+    let start = within(l, r, width).start;
+    let source = soft.data().as_chunks::<4>().0;
+    let pixels = map.data_mut().as_chunks_mut::<4>().0;
+    let mut line = vec![0.; columns];
+    let mut last = vec![-1.; columns];
+    let mut alphas = vec![0; across.len()];
+    let inks: Vec<[u8; 4]> = (0..=255).map(|alpha| [red, green, blue, 1.].map(|v| (v * alpha as f32).round() as u8)).collect();
+    for y in within(t, b, height) {
+        let (above, below, down) = near(y, t, b, rows);
+        for (x, alpha) in line.iter_mut().enumerate() {
+            *alpha = mix(f32::from(source[above * columns + x][3]), f32::from(source[below * columns + x][3]), down) * opacity;
+        }
+        let row = y * width + start;
+        if mask.is_some() || line != last {
+            for (alpha, (a, b, t)) in alphas.iter_mut().zip(&across) {
+                *alpha = (mix(line[*a], line[*b], *t) + 0.5) as u8;
+            }
+            last.copy_from_slice(&line);
+        }
+        if let Some(mask) = mask {
+            for (alpha, part) in alphas.iter_mut().zip(&mask.data()[row..]) {
+                *alpha = share(*alpha, *part);
+            }
+        }
+        for (under, alpha) in pixels[row..].iter_mut().zip(&alphas) {
+            let over = inks[usize::from(*alpha)];
+            *under = if *under == [0; 4] { over } else { [0, 1, 2, 3].map(|i| over[i] + share(under[i], 255 - over[3])) };
+        }
+    }
 }
 
 fn cover(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, coverage: &[u8], [r, g, b, a]: [f32; 4], mask: Option<&Mask>) {
@@ -1166,7 +1223,7 @@ mod tests {
     fn a_picture_is_cropped_blurred_and_replaced_with_its_next_frame() {
         let _guard = exclusive();
         reset();
-        let sources = || STAGE.with_borrow(|s| s.layers.sources.len());
+        let sources = || STAGE.with_borrow(|s| s.layers.sources.pictures.len());
         let frame = |data: &Arc<RenderImage>| {
             start();
             loom_blur_begin();
@@ -1246,7 +1303,7 @@ mod tests {
         sweep();
         start();
         sweep();
-        STAGE.with_borrow(|s| assert!(s.layers.turned.is_empty() && s.layers.sources.is_empty()));
+        STAGE.with_borrow(|s| assert!(s.layers.turned.is_empty() && s.layers.sources.pictures.is_empty() && s.layers.sources.shadows.is_empty()));
         reset();
     }
 
@@ -1345,7 +1402,7 @@ mod tests {
         assert!(loom_turn_begin());
         super::super::image(media::Draw::whole(rect(0., 0., 1600., 1000.), Arc::clone(&fine)));
         assert!(quarter(1200., 0.));
-        assert_eq!(STAGE.with_borrow(|s| s.layers.sources.values().map(|source| source.map.width()).collect::<Vec<_>>()), [1600]);
+        assert_eq!(STAGE.with_borrow(|s| s.layers.sources.pictures.values().map(|source| source.map.width()).collect::<Vec<_>>()), [1600]);
         begin(rect(0., 0., 400., 400.), 1.);
         assert!(loom_turn_begin());
         assert!(loom_turn_begin());
@@ -1358,6 +1415,35 @@ mod tests {
         let [left, top] = [outer.place.tx, outer.place.ty];
         let pixel = |x: f32, y: f32| texel(&outer, (left - x) as u32, (y - top) as u32);
         assert_eq!((pixel(20., 20.), pixel(120., 120.), pixel(60., 60.)), ([255, 0, 0, 255], [200, 0, 0, 255], [0; 4]));
+        reset();
+    }
+
+    #[test]
+    fn a_soft_shadow_is_kept_while_the_content_changes() {
+        let _guard = exclusive();
+        reset();
+        let frame = |x: f32| {
+            start();
+            assert!(loom_turn_begin());
+            loom_shadow(100., 100., 80., 60., 8., 8., 8., 8., 0., 0., 6., 0., false, 0x0000ff80);
+            square(x, 110.);
+            assert!(loom_turn_end(1., 0., 0., 1., 0., 0., 0.5));
+            sweep();
+            let address = STAGE.with_borrow(|s| s.layers.sources.shadows.values().map(|(soft, _)| soft.data().as_ptr() as usize).collect::<Vec<_>>());
+            (address, turned().pop().unwrap())
+        };
+        let (first, _) = frame(110.);
+        let (second, picture) = frame(112.);
+        assert_eq!((first.len(), &first), (1, &second));
+        let [left, top] = [picture.place.tx, picture.place.ty];
+        let pixel = |x: f32, y: f32| texel(&picture, (x - left) as u32, (y - top) as u32);
+        assert_eq!((pixel(156., 130.), pixel(130., 130.)), ([0, 0, 128, 128], [255, 0, 0, 255]));
+        let edge = pixel(100., 130.)[3];
+        assert!((56..=74).contains(&edge), "{edge}");
+        assert!(pixel(90., 130.)[3] < 10);
+        start();
+        sweep();
+        STAGE.with_borrow(|s| assert!(s.layers.sources.shadows.is_empty()));
         reset();
     }
 }
