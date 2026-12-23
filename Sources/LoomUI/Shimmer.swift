@@ -83,7 +83,6 @@ struct LoomShimmerImageKey: Hashable {
 
 enum LoomShimmer {
     static let animationKey = "shimmer"
-    static let staticPeriod: Double = 2
     private static let lock = NSLock()
     private static var bands: [LoomShimmerImageKey: CGImage] = [:]
     private static var order: [LoomShimmerImageKey] = []
@@ -149,7 +148,7 @@ enum LoomShimmer {
         if m.isStatic {
             let g = CAAnimationGroup()
             g.animations = [a]
-            g.duration = max(staticPeriod, m.duration)
+            g.duration = max(LoomShimmerMotion.staticPeriod, m.duration)
             g.repeatCount = .infinity
             made = g
         } else {

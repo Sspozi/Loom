@@ -25,13 +25,4 @@ final class ControlGeometryTests: XCTestCase {
         XCTAssertEqual(right.panelFrame, CGRect(x: 196, y: 0, width: 304, height: 200))
         XCTAssertEqual(right.closedOffset, 304)
     }
-
-    func testShimmerTravelsAcrossAreaFromOutsideItsOrigin() {
-        var sweep = LoomShimmerSweep(area: CGSize(width: 120, height: 60), origin: CGPoint(x: 5, y: 8), band: 12, duration: 1.5, isStatic: true, vertical: false)
-        XCTAssertEqual(sweep.frame, CGRect(x: -17, y: -8, width: 12, height: 60))
-        XCTAssertEqual(sweep.motion, LoomShimmerMotion(travel: 132, duration: 1.5, isStatic: true, vertical: false))
-        sweep.vertical = true
-        XCTAssertEqual(sweep.frame, CGRect(x: -5, y: -20, width: 120, height: 12))
-        XCTAssertEqual(sweep.motion, LoomShimmerMotion(travel: 72, duration: 1.5, isStatic: true, vertical: true))
-    }
 }

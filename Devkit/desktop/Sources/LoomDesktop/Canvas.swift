@@ -84,10 +84,22 @@ struct Canvas {
         return (Area(shape.rect), shape.radii)
     }
 
+    func surround(_ rect: CGRect, _ radii: Radii, _ ink: Ink) {
+        guard rect.width > 0, rect.height > 0, alpha > 0, ink.a > 0 else { return }
+        loom_path_begin()
+        contour(rect, Radii())
+        contour(rect, radii)
+        loom_path_fill(ink.faded(alpha).packed, true)
+    }
+
     func outline(_ r: CGRect, _ radii: Radii) {
+        loom_path_begin()
+        contour(r, radii)
+    }
+
+    private func contour(_ r: CGRect, _ radii: Radii) {
         let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY)
         let k = 0.5522847498
-        loom_path_begin()
         move(x0 + radii.tl, y0)
         line(x1 - radii.tr, y0)
         if radii.tr > 0 { cubic(x1 - radii.tr * (1 - k), y0, x1, y0 + radii.tr * (1 - k), x1, y0 + radii.tr) }

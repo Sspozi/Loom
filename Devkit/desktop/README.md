@@ -26,6 +26,10 @@ Not drawn: `contentLensing` (the children are drawn as they are), and the rounde
 
 `gradient(type: "wallpaper", …)` is drawn from the pixels LoomUI uses, with its phases, `rotation` and `canvas`. Not drawn: the `pattern` image and a wallpaper from the host theme. Without `colors` it is the `card` color.
 
+## Shimmer
+
+`gradient(type: "shimmer", …)` sweeps on the same clock in every view, with all the options of LoomUI. The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` are not drawn.
+
 ## Telegram screens
 
 `fixtures` has the screens and mock data. The prelude, contracts, icons, theme and strings are private, so they are not in this repository and public packages don't have them. Make them from a Telegram for macOS checkout:

@@ -632,25 +632,14 @@ extension Renderer {
         } else if cutout, radius == 0, corner > 0 {
             band.drawnRadius = -1
         }
-        let vertical = g["vertical"]?.isTruthy ?? false
-        let isStatic = g["static"]?.isTruthy ?? false
-        let size = max(1, LoomEffects.number(g["band"]) ?? (vertical ? 250 : 320))
-        let key = LoomShimmerImageKey(fill: fill, shine: shine, band: size, vertical: vertical, space: space)
+        let sweep = LoomShimmerSweep(g, size: bounds.size)
+        let key = LoomShimmerImageKey(fill: fill, shine: shine, band: sweep.band, vertical: sweep.vertical, space: space)
         if band.contentsScale != l.contentsScale { band.contentsScale = l.contentsScale }
         if band.image != key {
             band.image = key
             band.contents = LoomShimmer.image(key)
         }
-        var area = bounds.size
-        if case let .list(wh)? = g["within"], wh.count == 2, let w = wh[0].asDouble, let h = wh[1].asDouble, w > 0, h > 0 {
-            area = CGSize(width: min(w, 16384), height: min(h, 16384))
-        }
-        var origin = CGPoint.zero
-        if case let .list(xy)? = g["at"], xy.count == 2 {
-            origin = CGPoint(x: xy[0].asDouble ?? 0, y: xy[1].asDouble ?? 0)
-        }
-        let duration = max(0.05, LoomEffects.number(g["duration"]) ?? (isStatic ? 0.7 : 1.5))
-        LoomShimmer.layout(band, LoomShimmerSweep(area: area, origin: origin, band: size, duration: duration, isStatic: isStatic, vertical: vertical))
+        LoomShimmer.layout(band, sweep)
         LoomShimmer.applyOutside(host, band, color: outside, radius: corner, scale: l.contentsScale, space: space)
         return true
     }

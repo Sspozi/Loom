@@ -454,6 +454,7 @@ final class Painter {
         }
         #endif
         let wallpaper = shader == nil && look == nil ? Wallpaper(s.gradient, palette) : nil
+        let shimmer = shader == nil && look == nil ? Shimmer(s.gradient, palette, bounds.size) : nil
         let ink = gradient == nil && shader == nil && wallpaper == nil ? (shown?.fill ?? fill(e)).ink : nil
         let backdrop = s.desktopBackdrop
         if backdrop != .null, look == nil, !(e.kind == .segments && glassSegments(e) != nil) { surface(backdrop, c, bounds, radii) }
@@ -470,6 +471,9 @@ final class Painter {
             glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
         } else if let wallpaper {
             paint(wallpaper, e, c, bounds, radii)
+        } else if let shimmer {
+            shimmer.paint(c, bounds, radii, at: time)
+            if let next = shimmer.nextFrame(at: time), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
         } else {
             c.fill(bounds, radii, ink, gradient: gradient)
         }
