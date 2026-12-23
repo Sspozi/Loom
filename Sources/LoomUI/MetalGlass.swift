@@ -815,33 +815,29 @@ struct LoomMetalGlassTargets {
         }
     }
 
-    private var surfaces: [IOSurface] = []
-    private var spaceName: String?
-    var next = 0
+    private var ring = LoomSurfaceRing<IOSurface>()
+    var next: Int {
+        get { ring.next }
+        set { ring.next = newValue }
+    }
 
     mutating func clear() {
-        surfaces = []
+        ring.clear()
     }
 
     @available(macOS 10.14, *)
     mutating func texture(for plan: LoomMetalGlassGroup.Plan, on device: MTLDevice, space: LoomMetalGlassSpace? = nil, resetOnResize: Bool = true) -> MTLTexture? {
         let width = plan.width, height = plan.height
-        if surfaces.count < 3 || surfaces[0].width != width || surfaces[0].height != height || spaceName != space?.name {
-            surfaces = (0..<3).compactMap { _ in
-                let colorSpace = space.map { $0.cgSpace.copyPropertyList() } ?? LoomShaders.stillColorSpace
-                return LoomShaders.shared.makeStillTarget(width: width, height: height, space: colorSpace)?.0
-            }
-            spaceName = space?.name
-            if resetOnResize { next = 0 }
-        }
-        guard surfaces.count == 3 else { return nil }
-        return device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(width, height), iosurface: surfaces[next], plane: 0)
+        let surface = ring.current(space: space?.name, restarts: resetOnResize, fits: { $0.width == width && $0.height == height }, make: {
+            let colorSpace = space.map { $0.cgSpace.copyPropertyList() } ?? LoomShaders.stillColorSpace
+            return LoomShaders.shared.makeStillTarget(width: width, height: height, space: colorSpace)?.0
+        })
+        guard let surface else { return nil }
+        return device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(width, height), iosurface: surface, plane: 0)
     }
 
     mutating func advance() -> Frame {
-        let frame = Frame(surface: surfaces[next])
-        next = (next + 1) % surfaces.count
-        return frame
+        Frame(surface: ring.advance())
     }
 }
 

@@ -44,11 +44,6 @@ public final class LoomChildDocument {
     }
 }
 
-struct LoomPendingChildView {
-    weak var element: Element?
-    let control: LoomChildDocumentControl
-}
-
 final class LoomChildDocumentControl: LoomHostProvider {
     let child: LoomView
     let nativeHost: LoomHost
@@ -106,7 +101,7 @@ extension LoomView {
         var affected = false
         runtime.root.forEachDescendant { e in
             guard e.kind == .media, let change = changes[e.style.image] else { return }
-            pendingChildViews[ObjectIdentifier(e)] = nil
+            pendingChildViews.take(for: e)
             if change == .replaced, let control = releaseNativeControl(for: e) {
                 control.removeHostedView()
                 releasedNatives.remove(e)
@@ -121,22 +116,18 @@ extension LoomView {
 
     func makeChildDocumentControl(_ e: Element) -> LoomNativeControl? {
         guard let spec = childDocuments[e.style.image] else { return nil }
-        if let pending = pendingChildViews.removeValue(forKey: ObjectIdentifier(e)), pending.element === e { return pending.control }
+        if let pending = pendingChildViews.take(for: e) { return pending }
         return LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState), state: e.style.embedState, spec: spec)
     }
 
     func measureChildDocument(_ e: Element, maxWidth: CGFloat) -> CGSize? {
         guard let spec = childDocuments[e.style.image] else { return nil }
-        let id = ObjectIdentifier(e)
         let control: LoomChildDocumentControl
-        if let hosted = natives[id] as? LoomChildDocumentControl {
-            control = hosted
-        } else if let pending = pendingChildViews[id], pending.element === e {
-            control = pending.control
+        if let made = natives[ObjectIdentifier(e)] as? LoomChildDocumentControl ?? pendingChildViews.control(for: e) {
+            control = made
         } else {
-            pendingChildViews = pendingChildViews.filter { $0.value.element != nil }
             control = LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState), state: e.style.embedState, spec: spec)
-            pendingChildViews[id] = LoomPendingChildView(element: e, control: control)
+            pendingChildViews.hold(control, for: e)
         }
         control.write(e.style.embedState)
         let child = control.child

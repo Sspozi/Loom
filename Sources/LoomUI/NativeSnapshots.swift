@@ -45,32 +45,6 @@ final class LoomNativeSnapshotState {
     }
 }
 
-struct LoomSnapshotRequest {
-    let ids: [String]
-    let padding: CGFloat
-
-    init?(_ value: Value) {
-        switch value {
-        case let .record(r):
-            switch r["ids"] {
-            case let .list(items)?: ids = items.compactMap(\.asString)
-            case let .string(id)?: ids = [id]
-            default: return nil
-            }
-            padding = CGFloat(max(0, r["padding"]?.asDouble ?? 0))
-        case let .list(items):
-            ids = items.compactMap(\.asString)
-            padding = 0
-        case let .string(id):
-            ids = [id]
-            padding = 0
-        default:
-            return nil
-        }
-        if ids.isEmpty { return nil }
-    }
-}
-
 extension LoomView {
     func syncNativeSnapshot(_ control: LoomNativeControl, _ e: Element, id: ObjectIdentifier) {
         guard let consumer = control as? LoomNativeSnapshotControl else { return }
@@ -113,20 +87,6 @@ extension LoomView {
         nativeSnapshots[id] = nil
     }
 
-    private static func capturable(_ element: Element, media: Element) -> Bool {
-        if element === media || element.style.preventsCapture { return false }
-        return element.children.allSatisfy { capturable($0, media: media) }
-    }
-
-    private static func shown(_ element: Element) -> Bool {
-        var ancestor: Element? = element
-        while let item = ancestor {
-            if item.style.hidden || item.style.preventsCapture { return false }
-            ancestor = item.parent
-        }
-        return true
-    }
-
     private func captureNativeSnapshot(_ state: LoomNativeSnapshotState, consumer: LoomNativeSnapshotControl, media: Element, request: LoomSnapshotRequest) {
         let mediaRect = rect(of: media)
         var sources: [LoomSnapshotLayer] = []
@@ -135,7 +95,7 @@ extension LoomView {
         var playing = false
         for id in request.ids {
             guard let element = element(id: id), let layer = element.appKitLayer,
-                  LoomView.capturable(element, media: media), LoomView.shown(element) else { continue }
+                  LoomSnapshotRequest.allows(element, for: media) else { continue }
             let frame = rect(of: element)
             guard frame.width > 0, frame.height > 0 else { continue }
             LoomShaderTextures.hash(layer, into: &signature, active: &active, playing: &playing)
@@ -170,7 +130,7 @@ extension LoomView {
             consumer.snapshotChanged(nil)
             return
         }
-        let union = sources.reduce(CGRect.null) { $0.union($1.frame) }.insetBy(dx: -request.padding, dy: -request.padding)
+        let union = request.area(covering: sources.map(\.frame))
         let snapshot = LoomView.renderSnapshot(sources, union: union, scale: scale)
         state.delivered = true
         consumer.snapshotChanged(LoomElementSnapshot(image: snapshot, rect: union.offsetBy(dx: -mediaRect.minX, dy: -mediaRect.minY), scale: scale))

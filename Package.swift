@@ -130,7 +130,7 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.products = package.products.filter { portableTargets.contains($0.name) || $0.name == "LoomAudio" }
     package.targets.append(.target(name: "Loom3D", dependencies: ["LoomWireBytes", "LoomSIMD", "LoomGeometry", "LoomCore", "LoomModelPayload", "Loom3DPhysics", "LoomDeformables", "LoomGame"], path: "Sources/Loom3D/Portable"))
     package.targets.append(.target(name: "LoomNavigation", dependencies: ["LoomCoreAnimation", "LoomCore", "LoomGeometry", "LoomLayoutPlans"], path: "Sources/LoomNavigation/Portable",
-                                   sources: ["HorizontalScrollConsumer.swift", "SwipeTracker.swift", "NavigationLayout.swift", "PageTransition.swift", "ModalFrames.swift", "ModalMorphFrames.swift", "ModalMorphRun.swift", "ScreenStack.swift", "GlassLensFilterConfiguration.swift"]))
+                                   sources: ["HorizontalScrollConsumer.swift", "SwipeTracker.swift", "NavigationLayout.swift", "PageTransition.swift", "StageMotion.swift", "ModalFrames.swift", "ModalMorphFrames.swift", "ModalMorphRun.swift", "ScreenStack.swift", "GlassLensFilterConfiguration.swift"]))
     package.products.append(.library(name: "LoomNavigation", targets: ["LoomNavigation"]))
     #if os(Linux)
     package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")

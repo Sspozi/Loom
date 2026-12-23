@@ -3,6 +3,17 @@ import XCTest
 @testable import LoomCompiler
 
 final class LazyGridLayoutTests: XCTestCase {
+    func testSectionCursorHandlesPinnedHeadersAndOutOfOrderCells() {
+        for headers in [[], [0], [3, 4, 10, 23], [0, 1, 2, 20, 21, 22]] {
+            var cursor = GridSectionCursor(headers)
+            for index in Array(0...28) + [2, 21, 4, 4, 0, 23, 3, 27] + Array((0...28).reversed()) {
+                let start = headers.last(where: { $0 < index }).map { $0 + 1 } ?? 0
+                let expected = headers.contains(index) ? nil : (index - start) % 4
+                XCTAssertEqual(cursor.column(index, columns: 4), expected)
+            }
+        }
+    }
+
     private func runtime(_ source: String, items: [Value]) throws -> (LoomRuntime, LayoutEngine) {
         let rt = LoomRuntime(document: try LoomCompiler.compile(source))
         rt.set("items", .list(items))
@@ -520,6 +531,23 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(fe.gridCellRect(5), CGRect(x: 82, y: 82, width: 74, height: 50))
     }
 
+    func testUnmeasuredStickyHeadersUseTheGridHeaderHeight() throws {
+        let sticky = source.replacingOccurrences(of: ".section()", with: ".section().sticky()")
+        let rt = LoomRuntime(document: try LoomCompiler.compile(sticky))
+        rt.set("items", .list((0..<6).map { cell($0, head: $0.isMultiple(of: 2)) }))
+        _ = rt.flush()
+        let rows = try forEach(rt)
+        rt.realize(rows, row: 0)
+        rt.realize(rows, row: 1)
+        _ = rt.flush()
+        LayoutEngine(measurer: FixedMeasurer()).layout(rt.root, in: CGSize(width: 320, height: 480))
+        XCTAssertFalse(LayoutEngine.measured(rows.rowHeights[2]))
+        XCTAssertEqual(rows.gridCellRect(2)?.height, 24)
+        XCTAssertEqual(rows.stickyHeader(top: 160)?.y, 160)
+        XCTAssertEqual(rows.stickyHeader(top: 190)?.y, 172)
+        XCTAssertEqual(rows.stickyHeader(top: 270)?.y, 258)
+    }
+
     func testSectionsRestartColumns() throws {
         let items = [cell(0, head: true), cell(1), cell(2), cell(3, head: true), cell(4), cell(5), cell(6), cell(7), cell(8)]
         let (rt, _) = try runtime(source, items: items)
@@ -607,6 +635,31 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(rows.gridCellRect(2)?.height, 44)
         XCTAssertEqual(rows.rowOffsets, [0, 0, 64, 112, 112, 176, 176])
         XCTAssertEqual(rows.totalHeight, 236)
+    }
+
+    func testGridIndexRejectsStaleOffsetsAfterReplacingItems() throws {
+        let (rt, engine) = try runtime(source, items: (0..<10).map { cell($0) })
+        let rows = try forEach(rt)
+        let point = CGPoint(x: 300, y: 1_000)
+        XCTAssertEqual(rows.gridIndex(at: point), 9)
+        rt.set("items", .list([cell(0), cell(1)]))
+        _ = rt.flush()
+        XCTAssertEqual(rows.rowCount, 2)
+        XCTAssertNil(rows.gridIndex(at: point))
+        realiseAll(rt, engine)
+        XCTAssertEqual(rows.gridIndex(at: point), 1)
+    }
+
+    func testUniformSectionsWithPartialRowsOnColumnChange() throws {
+        let grid = "state cols = 3\n" + source.replacingOccurrences(of: "columns: 4", with: "columns: cols, cellHeight: 50")
+        let (rt, engine) = try runtime(grid, items: (0..<10).map { cell($0, head: [4, 5, 9].contains($0)) })
+        let rows = try forEach(rt)
+        XCTAssertEqual(rows.rowOffsets, [0, 0, 0, 62, 124, 160, 196, 196, 196, 258])
+        rt.set("cols", .int(2))
+        _ = rt.flush()
+        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+        XCTAssertEqual(rows.rowOffsets, [0, 0, 62, 62, 124, 160, 196, 196, 258, 320])
+        XCTAssertEqual(rows.totalHeight, 344)
     }
 
     func testUniformGridResizesEvictedCellsWithoutMovingTheSectionWhenTheyReturn() throws {

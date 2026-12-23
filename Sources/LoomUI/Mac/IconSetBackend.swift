@@ -1,3 +1,4 @@
+@_exported import class LoomCore.LoomIconCatalog
 import LoomCore
 
 extension LoomIconRaster: LoomIconImageFactory {

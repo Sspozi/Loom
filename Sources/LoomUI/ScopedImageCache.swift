@@ -125,18 +125,7 @@ final class LoomPurgeableImages {
 }
 
 public final class LoomScopedImageCache {
-    private struct Entry {
-        var image: CGImage?
-        var store: LoomPurgeableImages?
-        var storeSlice: Int = 0
-        let sampleBuffer: LoomSampleBuffer?
-        let cost: Int
-        let generation: Int
-        var lastUsed: CFAbsoluteTime
-        var scopes: Set<Int>
-        var orphanedAt: CFAbsoluteTime?
-        var volatileRejected: Bool = false
-    }
+    private typealias Book = LoomScopedImageBook<CGImage, LoomPurgeableImages, LoomSampleBuffer?>
 
     private struct VolatileCandidate {
         let key: Int
@@ -168,24 +157,17 @@ public final class LoomScopedImageCache {
     public let idleTimeout: TimeInterval
     public let closedScopeGrace: TimeInterval
     public let volatileAfter: TimeInterval
-    private let policy: LoomScopedImagePolicy
     private let clock: () -> CFAbsoluteTime
 
     private let lock = NSLock()
-    private var entries: [Int: Entry] = [:]
-    private var keysByImage: [ObjectIdentifier: [Int]] = [:]
-    private var keysByScope: [Int: Set<Int>] = [:]
-    private var totalCost: Int = 0
-    private var volatileCost: Int = 0
-    private var volatileEntryCount: Int = 0
-    private var generation: Int = 0
+    private var book: Book
     private var sweepTimer: DispatchSourceTimer?
     private var sweepScheduledAt: CFAbsoluteTime?
     private let sweepQueue = DispatchQueue(label: "loom.scopedImageCache.sweep", qos: .utility)
 
     public init(countLimit: Int, byteLimit: Int, volatileByteLimit: Int? = nil, idleTimeout: TimeInterval, closedScopeGrace: TimeInterval, volatileAfter: TimeInterval = .infinity, sweepInterval: TimeInterval = 60, clock: @escaping () -> CFAbsoluteTime = CFAbsoluteTimeGetCurrent) {
         let policy = LoomScopedImagePolicy(countLimit: countLimit, byteLimit: byteLimit, volatileByteLimit: volatileByteLimit, idleTimeout: idleTimeout, closedScopeGrace: closedScopeGrace, volatileAfter: volatileAfter, sweepInterval: sweepInterval)
-        self.policy = policy
+        book = Book(policy: policy)
         self.countLimit = countLimit
         self.byteLimit = byteLimit
         self.volatileByteLimit = policy.volatileByteLimit
@@ -202,17 +184,8 @@ public final class LoomScopedImageCache {
 
     public func setImage(_ image: CGImage, sampleBuffer: LoomSampleBuffer?, forKey key: Int) {
         let cost = image.bytesPerRow * image.height
-        var released: [Entry] = []
-
         lock.lock()
-        if let previous = removeEntry(key) {
-            released.append(previous)
-        }
-        generation += 1
-        entries[key] = Entry(image: image, store: nil, sampleBuffer: sampleBuffer, cost: cost, generation: generation, lastUsed: clock(), scopes: [], orphanedAt: nil)
-        keysByImage[ObjectIdentifier(image), default: []].append(key)
-        totalCost += cost
-        released.append(contentsOf: evictIfNeeded())
+        var released = book.insert(image, extra: sampleBuffer, cost: cost, for: key, now: clock())
         ensureSweepTimer(forDelay: min(idleTimeout, volatileAfter))
         lock.unlock()
 
@@ -220,47 +193,36 @@ public final class LoomScopedImageCache {
     }
 
     public func image(forKey key: Int) -> (CGImage, LoomSampleBuffer?)? {
-        var released: [Entry] = []
         lock.lock()
-        guard let entry = entries[key] else {
+        guard let entry = book.entries[key] else {
             lock.unlock()
             return nil
         }
         if let image = entry.image {
-            entries[key]?.lastUsed = clock()
+            book.use(key, now: clock())
             lock.unlock()
-            return (image, entry.sampleBuffer)
+            return (image, entry.extra)
         }
-        if let store = entry.store, let image = store.makeImage(slice: entry.storeSlice) {
-            entries[key]?.image = image
-            entries[key]?.store = nil
-            entries[key]?.storeSlice = 0
-            entries[key]?.lastUsed = clock()
-            volatileCost -= entry.cost
-            volatileEntryCount -= 1
-            totalCost += entry.cost
-            keysByImage[ObjectIdentifier(image), default: []].append(key)
-            released = evictIfNeeded()
+        if let image = entry.store?.makeImage(slice: entry.storeSlice) {
+            var released = book.restore(key, as: image, now: clock())
             ensureSweepTimer(forDelay: min(idleTimeout, volatileAfter))
             lock.unlock()
             released.removeAll()
-            return (image, entry.sampleBuffer)
+            return (image, entry.extra)
         }
-        if let removed = removeEntry(key) {
-            released.append(removed)
-        }
-        if entries.isEmpty {
+        let removed = book.remove(key)
+        if book.isEmpty {
             stopSweepTimer()
         }
         lock.unlock()
-        released.removeAll()
+        withExtendedLifetime(removed) {}
         return nil
     }
 
     public func removeImage(forKey key: Int) {
         lock.lock()
-        let removed = removeEntry(key)
-        if entries.isEmpty {
+        let removed = book.remove(key)
+        if book.isEmpty {
             stopSweepTimer()
         }
         lock.unlock()
@@ -269,13 +231,7 @@ public final class LoomScopedImageCache {
 
     public func removeAll() {
         lock.lock()
-        let removed = entries
-        entries.removeAll()
-        keysByImage.removeAll()
-        keysByScope.removeAll()
-        totalCost = 0
-        volatileCost = 0
-        volatileEntryCount = 0
+        let removed = book.removeAll()
         stopSweepTimer()
         lock.unlock()
         _ = removed
@@ -283,28 +239,28 @@ public final class LoomScopedImageCache {
 
     @discardableResult
     public func removeUnused() -> Int {
-        var released: [Entry] = []
+        var released: [Book.Entry] = []
         var candidates: [VolatileCandidate] = []
         var bytes = 0
         lock.lock()
         var unused: [Int] = []
-        for key in entries.keys where isSolelyOwned(key) {
-            guard let entry = entries[key], let image = entry.image else {
+        for key in book.entries.keys where isSolelyOwned(key) {
+            guard let entry = book.entries[key], let image = entry.image else {
                 continue
             }
-            if entry.cost >= LoomScopedImageCache.volatileMinimumCost, parksWhenIdle(entry, image) {
+            if entry.cost >= LoomScopedImageCache.volatileMinimumCost, parksWhenIdle(entry) {
                 candidates.append(VolatileCandidate(key: key, generation: entry.generation, lastUsed: entry.lastUsed, image: image))
             } else {
                 unused.append(key)
             }
         }
         for key in unused {
-            if let entry = removeEntry(key) {
+            if let entry = book.remove(key) {
                 bytes += entry.cost
                 released.append(entry)
             }
         }
-        if entries.isEmpty {
+        if book.isEmpty {
             stopSweepTimer()
         } else if candidates.isEmpty {
             rescheduleSweepTimer(now: clock())
@@ -320,82 +276,71 @@ public final class LoomScopedImageCache {
     var count: Int {
         lock.lock()
         defer { lock.unlock() }
-        return entries.count
+        return book.entries.count
     }
 
     var cost: Int {
         lock.lock()
         defer { lock.unlock() }
-        return totalCost + volatileCost
+        return book.residentCost + book.parkedCost
     }
 
     var residentCost: Int {
         lock.lock()
         defer { lock.unlock() }
-        return totalCost
+        return book.residentCost
     }
 
     var volatileCount: Int {
         lock.lock()
         defer { lock.unlock() }
-        return entries.values.filter { $0.image == nil }.count
+        return book.entries.values.filter { $0.image == nil }.count
     }
 
     var volatileRegionCount: Int {
         lock.lock()
         defer { lock.unlock() }
-        return Set(entries.values.compactMap { $0.image == nil ? $0.store.map(ObjectIdentifier.init) : nil }).count
+        return Set(book.entries.values.compactMap { $0.image == nil ? $0.store.map(ObjectIdentifier.init) : nil }).count
     }
 
     func isVolatile(forKey key: Int) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return entries[key]?.image == nil && entries[key]?.store != nil
+        return book.entries[key]?.image == nil && book.entries[key]?.store != nil
     }
 
     func simulatePurge(forKey key: Int) {
         lock.lock()
-        let store = entries[key]?.store
+        let store = book.entries[key]?.store
         lock.unlock()
         store?.simulatePurge()
     }
 
-    private func parksWhenIdle(_ entry: Entry, _ image: CGImage) -> Bool {
-        return policy.mayPark(hasSampleBuffer: entry.sampleBuffer != nil, rejected: entry.volatileRejected) && LoomPurgeableImages.canStore(image)
+    private func parksWhenIdle(_ entry: Book.Entry) -> Bool {
+        guard let image = entry.image else {
+            return false
+        }
+        return book.policy.mayPark(hasSampleBuffer: entry.extra != nil, rejected: entry.isParkRejected) && LoomPurgeableImages.canStore(image)
     }
 
     func sweep() {
         let now = clock()
-        var released: [Entry] = []
         var candidates: [VolatileCandidate] = []
 
         lock.lock()
         if let scheduled = sweepScheduledAt, scheduled <= CFAbsoluteTimeGetCurrent() {
             sweepScheduledAt = nil
         }
-        let expired = entries.compactMap { key, entry -> Int? in
-            if policy.hasExpired(lastUsed: entry.lastUsed, orphanedAt: entry.orphanedAt, now: now) {
-                return key
-            }
-            if entry.image == nil, entry.store?.isPurged != false {
-                return key
-            }
-            return nil
-        }
-        for key in expired {
-            if let entry = removeEntry(key) {
-                released.append(entry)
-            }
-        }
+        var released = book.removeExpired(now: now, isPurged: \.isPurged)
         if volatileAfter.isFinite {
-            for key in entries.keys where isSolelyOwned(key) {
-                guard let entry = entries[key], let image = entry.image, policy.isIdleEnoughToPark(lastUsed: entry.lastUsed, now: now), parksWhenIdle(entry, image) else {
+            for key in book.entries.keys where isSolelyOwned(key) {
+                guard let entry = book.entries[key], let image = entry.image, book.policy.isIdleEnoughToPark(lastUsed: entry.lastUsed, now: now), parksWhenIdle(entry) else {
                     continue
                 }
                 candidates.append(VolatileCandidate(key: key, generation: entry.generation, lastUsed: entry.lastUsed, image: image))
             }
         }
-        if entries.isEmpty {
+        if book.isEmpty {
             stopSweepTimer()
         } else if candidates.isEmpty {
             rescheduleSweepTimer(now: now)
@@ -440,23 +385,15 @@ public final class LoomScopedImageCache {
 
         var dropped: [CGImage] = []
         lock.lock()
-        for item in rejected where entries[item.key]?.generation == item.generation {
-            entries[item.key]?.volatileRejected = true
+        for item in rejected {
+            book.rejectParking(item.key, generation: item.generation)
         }
-        for item in prepared {
-            guard entries[item.key]?.generation == item.generation, entries[item.key]?.lastUsed == item.lastUsed, isSolelyOwned(item.key), let entry = entries[item.key], let image = entry.image else {
-                continue
+        for item in prepared where book.mayPark(item.key, generation: item.generation, lastUsed: item.lastUsed) && isSolelyOwned(item.key) {
+            if let image = book.park(item.key, in: item.store, slice: item.slice) {
+                dropped.append(image)
             }
-            entries[item.key]?.image = nil
-            entries[item.key]?.store = item.store
-            entries[item.key]?.storeSlice = item.slice
-            totalCost -= entry.cost
-            volatileCost += entry.cost
-            volatileEntryCount += 1
-            forget(image, key: item.key)
-            dropped.append(image)
         }
-        let evicted = evictIfNeeded()
+        let evicted = book.evict()
         rescheduleSweepTimer(now: clock())
         lock.unlock()
 
@@ -466,12 +403,11 @@ public final class LoomScopedImageCache {
     }
 
     private func isSolelyOwned(_ key: Int) -> Bool {
-        let shares = entries[key]?.image.flatMap { keysByImage[ObjectIdentifier($0)]?.count } ?? 1
-        return LoomScopedImageCache.imageRetainCount(entries, key) <= LoomScopedImageCache.soleOwnerRetainCount + shares - 1
+        return LoomScopedImageCache.imageRetainCount(book.entries, key) <= LoomScopedImageCache.soleOwnerRetainCount + book.shares(key) - 1
     }
 
     @inline(never)
-    private static func imageRetainCount(_ entries: [Int: Entry], _ key: Int) -> Int {
+    private static func imageRetainCount(_ entries: [Int: Book.Entry], _ key: Int) -> Int {
         guard let image = entries[key]?.image else {
             return Int.max
         }
@@ -479,64 +415,36 @@ public final class LoomScopedImageCache {
     }
 
     private static let soleOwnerRetainCount: Int = {
-        let entries = probeEntries()
+        let entries = probeBook().entries
         return entries.isEmpty ? 0 : imageRetainCount(entries, 0)
     }()
 
     @inline(never)
-    private static func probeEntries() -> [Int: Entry] {
+    private static func probeBook() -> Book {
+        var book = Book(policy: LoomScopedImagePolicy(countLimit: 1, byteLimit: 1, volatileByteLimit: nil, idleTimeout: .infinity, closedScopeGrace: 0, volatileAfter: .infinity, sweepInterval: 0))
         guard let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue), let image = context.makeImage() else {
-            return [:]
+            return book
         }
-        return [0: Entry(image: image, store: nil, sampleBuffer: nil, cost: 0, generation: 0, lastUsed: 0, scopes: [], orphanedAt: nil)]
+        _ = book.insert(image, extra: nil, cost: 0, for: 0, now: 0)
+        return book
     }
 
     private func contains(_ image: CGImage) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return keysByImage[ObjectIdentifier(image)] != nil
+        return book.contains(image)
     }
 
     private func attach(_ image: CGImage, to scope: Int) {
         lock.lock()
-        if let keys = keysByImage[ObjectIdentifier(image)] {
-            let now = clock()
-            for key in keys where entries[key] != nil {
-                entries[key]?.lastUsed = now
-                entries[key]?.orphanedAt = nil
-                if entries[key]?.scopes.insert(scope).inserted == true {
-                    keysByScope[scope, default: []].insert(key)
-                }
-            }
-        }
+        book.attach(image, to: scope, now: clock())
         lock.unlock()
     }
 
     private func closeScope(_ scope: Int) {
-        var released: [Entry] = []
-        var orphaned = false
-
         lock.lock()
-        if let keys = keysByScope.removeValue(forKey: scope) {
-            let now = clock()
-            for key in keys {
-                guard entries[key]?.scopes.remove(scope) != nil, let remaining = entries[key]?.scopes.count else {
-                    continue
-                }
-                switch policy.exit(remainingScopes: remaining) {
-                case .stays:
-                    break
-                case .releases:
-                    if let entry = removeEntry(key) {
-                        released.append(entry)
-                    }
-                case .lingers:
-                    entries[key]?.orphanedAt = now
-                    orphaned = true
-                }
-            }
-        }
-        if entries.isEmpty {
+        var (released, orphaned) = book.close(scope: scope, now: clock())
+        if book.isEmpty {
             stopSweepTimer()
         }
         lock.unlock()
@@ -549,108 +457,24 @@ public final class LoomScopedImageCache {
         released.removeAll()
     }
 
-    private func removeEntry(_ key: Int) -> Entry? {
-        guard let entry = entries.removeValue(forKey: key) else {
-            return nil
-        }
-        if let image = entry.image {
-            totalCost -= entry.cost
-            forget(image, key: key)
-        } else {
-            volatileCost -= entry.cost
-            volatileEntryCount -= 1
-        }
-        for scope in entry.scopes {
-            keysByScope[scope]?.remove(key)
-            if keysByScope[scope]?.isEmpty == true {
-                keysByScope.removeValue(forKey: scope)
-            }
-        }
-        return entry
-    }
-
-    private func forget(_ image: CGImage, key: Int) {
-        let imageId = ObjectIdentifier(image)
-        if var keys = keysByImage[imageId] {
-            keys.removeAll(where: { $0 == key })
-            keysByImage[imageId] = keys.isEmpty ? nil : keys
-        }
-    }
-
-    private var isOverLimit: Bool {
-        return policy.isOverLimit(residentCount: entries.count - volatileEntryCount, residentCost: totalCost, volatileCost: volatileCost)
-    }
-
-    private func isEvictable(_ entry: Entry) -> Bool {
-        return policy.isEvictable(resident: entry.image != nil, residentCount: entries.count - volatileEntryCount, residentCost: totalCost, volatileCost: volatileCost)
-    }
-
-    private func evictIfNeeded() -> [Entry] {
-        guard isOverLimit else {
-            return []
-        }
-        let evictsFirst: ((key: Int, value: Entry), (key: Int, value: Entry)) -> Bool = { lhs, rhs in
-            LoomScopedImagePolicy.evicts(orphaned: lhs.value.orphanedAt != nil, lastUsed: lhs.value.lastUsed, before: rhs.value.orphanedAt != nil, rhs.value.lastUsed)
-        }
-        var released: [Entry] = []
-        var first: (key: Int, value: Entry)?
-        for candidate in entries where isEvictable(candidate.value) {
-            if let current = first, !evictsFirst(candidate, current) {
-                continue
-            }
-            first = candidate
-        }
-        if let first, let entry = removeEntry(first.key) {
-            released.append(entry)
-        }
-        guard isOverLimit else {
-            return released
-        }
-        for (key, entry) in entries.sorted(by: evictsFirst) {
-            if !isOverLimit {
-                break
-            }
-            if isEvictable(entry), let removed = removeEntry(key) {
-                released.append(removed)
-            }
-        }
-        return released
-    }
-
-    private func nextSweepDelay(now: CFAbsoluteTime) -> TimeInterval? {
-        guard !entries.isEmpty else {
-            return nil
-        }
-        var earliest = TimeInterval.infinity
-        for entry in entries.values {
-            let isPurged = entry.image == nil && entry.store?.isPurged != false
-            let parks = entry.image.map { parksWhenIdle(entry, $0) } ?? false
-            earliest = policy.earliestDue(earliest, lastUsed: entry.lastUsed, orphanedAt: entry.orphanedAt, isPurged: isPurged, parks: parks, now: now)
-        }
-        guard earliest.isFinite else {
-            return nil
-        }
-        return policy.sweepDelay(earliest)
-    }
-
     private func ensureSweepTimer(forDelay candidateDelay: TimeInterval) {
-        guard !entries.isEmpty else {
+        guard !book.isEmpty else {
             stopSweepTimer()
             return
         }
         guard candidateDelay.isFinite else {
             return
         }
-        let delay = policy.sweepDelay(candidateDelay)
+        let delay = book.policy.sweepDelay(candidateDelay)
         let targetWall = CFAbsoluteTimeGetCurrent() + delay
-        if policy.keepsTimer(scheduledAt: sweepTimer == nil ? nil : sweepScheduledAt, target: targetWall) {
+        if book.policy.keepsTimer(scheduledAt: sweepTimer == nil ? nil : sweepScheduledAt, target: targetWall) {
             return
         }
         armSweepTimer(delay: delay, targetWall: targetWall)
     }
 
     private func rescheduleSweepTimer(now: CFAbsoluteTime) {
-        guard let delay = nextSweepDelay(now: now) else {
+        guard let delay = book.nextSweepDelay(now: now, isPurged: \.isPurged, canPark: parksWhenIdle) else {
             stopSweepTimer()
             return
         }

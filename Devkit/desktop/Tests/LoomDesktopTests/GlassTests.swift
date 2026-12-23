@@ -315,6 +315,45 @@ final class GlassTests: XCTestCase {
         XCTAssertGreaterThan(programs[1].count, programs[0].count)
     }
 
+    private func grouped(_ content: String) throws -> [CGRect] {
+        programs = []
+        _ = try screen(page("""
+        ZStack(alignment: .topLeading) {
+            \(box(150, 100))
+            \(content)
+        }.frame(width: 400, height: 300).glassGroup(spacing: 12)
+        """))
+        return programs.map(bounds)
+    }
+
+    func testGlassInsideAChangedViewStaysOutOfTheGroup() throws {
+        let holder = "ZStack(alignment: .topLeading) { \(box(215, 100)) }.frame(width: 400, height: 300)"
+        XCTAssertEqual(try grouped(holder).count, 1)
+        XCTAssertEqual(try grouped(holder + ".offset(x: 2)").count, 1)
+        for change in ["clip()", "opacity(0.5)", "border(\"#FF0000\", width: 1)", "background(\"#FF0000\")", "hoverColor(\"#FF0000\")", "shadow(4)"] {
+            XCTAssertEqual(try grouped("\(holder).\(change)").count, 2, change)
+        }
+        XCTAssertEqual(try grouped("ScrollView { \(box(215, 100)) }.frame(width: 400, height: 300)").count, 2)
+    }
+
+    func testChangedGlassStaysOutOfTheGroup() throws {
+        XCTAssertEqual(try grouped(box(215, 100)).count, 1)
+        for glass in [".glass(radius: 10, clip: true)", ".glass(radius: 10).border(\"#FF0000\", width: 1)", ".glass(radius: 10).shadow(4)", ".glass(radius: 10).pressColor(\"#FF0000\")"] {
+            XCTAssertEqual(try grouped(box(215, 100, 60, 40, glass)).count, 2, glass)
+        }
+    }
+
+    func testGlassOnAnInteractiveGlassIsDrawnAboveIt() throws {
+        func card(_ glass: String) -> String {
+            "ZStack(alignment: .topLeading) { \(box(10, 10, 30, 20)) }.frame(width: 100, height: 80)\(glass).offset(x: 215, y: 100)"
+        }
+        XCTAssertEqual(try grouped(card(".glass(radius: 10)")).count, 1)
+        let areas = try grouped(card(".glass(radius: 10, interactive: true)"))
+        XCTAssertEqual(areas.count, 2)
+        XCTAssertTrue(areas[0].contains(CGPoint(x: 180, y: 120)))
+        XCTAssertLessThan(try XCTUnwrap(areas.last).width, areas[0].width)
+    }
+
     func testCoverageFillsTheInsideOfAnOutline() throws {
         let square: [[(x: Double, y: Double)]] = [[(1, 1), (3, 1), (3, 3), (1, 3)]]
         let coverage = try XCTUnwrap(GlassPath.coverage(square, rect: CGRect(x: 0, y: 0, width: 4, height: 4), scale: 1, width: 4, height: 4))

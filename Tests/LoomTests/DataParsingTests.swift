@@ -187,6 +187,26 @@ final class DataParsingTests: XCTestCase {
         }
     }
 
+    func testJSONEncodingWritesTheShortestDoubleThatReadsBack() throws {
+        let cases: [(Double, String)] = [
+            (19.99, "19.99"), (0.1, "0.1"), (-0.3, "-0.3"), (1234.5678, "1234.5678"), (0.0001, "0.0001"), (2, "2"), (-0.0, "-0"),
+            (1e-5, "1e-05"), (-2.5e-8, "-2.5e-08"), (1e300, "1e+300"), (5e-324, "5e-324"),
+        ]
+        for (number, text) in cases {
+            XCTAssertEqual(LoomJSON.encode(.double(number)), text)
+        }
+        let record = Value.record([
+            "price": .double(19.99), "rates": .list([.double(0.1), .int(-12), .int(3)]),
+            "0.10000000000000001": .string(#"say "0.10000000000000001" -1.5000000000000000"#),
+        ])
+        XCTAssertEqual(LoomJSON.encode(record), #"{"0.10000000000000001":"say \"0.10000000000000001\" -1.5000000000000000","price":19.99,"rates":[0.1,-12,3]}"#)
+        XCTAssertEqual(LoomJSON.boundedObject(.double(19.99)) as? Double, 19.99)
+        for number in [0.1 + 0.2, 1e-7, 5e-324, 9_999_999_999_999.998, 1.7976931348623157e308, -1.23456789e105] {
+            let encoded = try XCTUnwrap(LoomJSON.encode(.double(number)))
+            XCTAssertEqual(LoomJSON.parse(encoded), .double(number), encoded)
+        }
+    }
+
     func testJSONSchemaMatching() {
         XCTAssertTrue(LoomJSON.matches(.int(5), schema: .string("int")))
         XCTAssertTrue(LoomJSON.matches(.int(5), schema: .string("double")))

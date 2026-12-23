@@ -92,6 +92,28 @@ final class TimePickerStateTests: XCTestCase {
         XCTAssertEqual(state.type(3), .init(time: LoomTimeValue(hours: 3, minutes: 0), advances: false))
     }
 
+    func testAnEnteredValueStaysInItsFieldAndOnlyAChangeStartsItAgain() {
+        var state = editing(LoomTimeValue(hours: 9, minutes: 5, seconds: 7))
+        XCTAssertEqual([99, -4, 7.6].map { state.enter($0, in: 0)?.hours }, [23, 0, 8])
+        XCTAssertEqual(state.enter(1e300, in: 2)?.seconds, 59)
+        XCTAssertNil(state.enter(.nan, in: 0))
+        XCTAssertNil(state.enter(.infinity, in: 0))
+        XCTAssertNil(state.enter(3, in: 3))
+        type([1], in: &state)
+        XCTAssertNil(state.enter(1, in: 0))
+        XCTAssertEqual(state.type(2)?.time.hours, 12)
+        state.apply(state.enter(4, in: 0) ?? state.time)
+        XCTAssertEqual(state.type(2)?.time.hours, 2)
+    }
+
+    func testAShorterTimeMovesTheEditedFieldBackAndStartsItAgain() {
+        var state = editing(LoomTimeValue(hours: 9, minutes: 5, seconds: 7), field: 2)
+        type([1], in: &state)
+        XCTAssertTrue(state.show(LoomTimeValue(hours: 9, minutes: 5)))
+        XCTAssertEqual(state.focusedField, 1)
+        XCTAssertEqual(state.type(3)?.time, LoomTimeValue(hours: 9, minutes: 3))
+    }
+
     func testKeysTypeMoveAndLeave() {
         func key(_ code: UInt16, shift: Bool = false, busy: Bool = false) -> LoomTimePickerState.Key { LoomTimePickerState.key(code, shift: shift, busy: busy) }
         XCTAssertEqual([29, 18, 19, 20, 21, 23, 22, 26, 28, 25].map { key($0) }, (0...9).map { .digit($0) })

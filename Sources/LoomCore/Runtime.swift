@@ -512,6 +512,12 @@ public final class Element {
         return 0
     }
 
+    func headerHeight(at index: Int) -> CGFloat {
+        let height = rowHeights[index]
+        if LayoutEngine.measured(height) { return height }
+        return gridGeometry != nil && estimatedHeaderHeight > 0 ? estimatedHeaderHeight : rowHeightEstimate
+    }
+
     public func stickyHeader(top: CGFloat) -> (row: Int, y: CGFloat)? {
         guard let sticky = stickyRows, !sticky.isEmpty, offsetsValid, rowOffsets.count == rowCount, rowHeights.count == rowCount else { return nil }
         let offsets = rowOffsets
@@ -523,12 +529,9 @@ public final class Element {
         guard a > 0, sticky[a - 1] < offsets.count else { return nil }
         let row = sticky[a - 1]
         var y = max(top, offsets[row])
-        if !stickyFixed, a < sticky.count, sticky[a] < offsets.count {
-            let h = LayoutEngine.measured(rowHeights[row]) ? rowHeights[row] : rowHeightEstimate
-            y = max(offsets[row], min(y, offsets[sticky[a]] - h))
-        } else if !stickyFixed {
-            let h = LayoutEngine.measured(rowHeights[row]) ? rowHeights[row] : rowHeightEstimate
-            y = max(offsets[row], min(y, totalHeight - h))
+        if !stickyFixed {
+            let end = a < sticky.count && sticky[a] < offsets.count ? offsets[sticky[a]] : totalHeight
+            y = max(offsets[row], min(y, end - headerHeight(at: row)))
         }
         return (row, y)
     }

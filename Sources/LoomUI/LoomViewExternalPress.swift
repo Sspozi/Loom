@@ -40,9 +40,10 @@ extension LoomView {
 
     @discardableResult
     public func pressScale(_ e: Element, on: Bool) -> Bool {
-        LoomExternalGlassPress.scale(e.style.pressScale, on: on, layer: e.appKitLayer, allowed: Self.allowsPressScaling) { layer in
-            if LoomView.pressScale(layer, e.style.pressScale, on) { followPress(of: e, layer: layer) }
-        }
+        let scaling = LoomPressFeedback.scaling(of: e, pressed: on, allowed: Self.allowsPressScaling)
+        guard scaling != .none, let l = e.appKitLayer else { return false }
+        if scaling == .animated, LoomView.pressScale(l, e.style.pressScale, on) { followPress(of: e, layer: l) }
+        return true
     }
 
     public func hostedGlassFrame(id: String) -> CGRect? {

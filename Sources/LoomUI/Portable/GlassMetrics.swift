@@ -7,14 +7,6 @@ struct LoomGlassKey: Hashable {
     var shaped = false
 }
 
-struct LoomBlendingGlassRole: Equatable {
-    let isBoundary: Bool
-    let isBlocked: Bool
-    let hasGlass: Bool
-    let isInteractive: Bool
-    let paintsBetweenMembers: Bool
-}
-
 enum LoomGlassMetrics {
     static func metrics(_ size: CGSize) -> (bleed: CGFloat, refraction: CGFloat, refractionHeight: CGFloat) {
         let s = min(size.width, size.height)

@@ -4,7 +4,6 @@ import LoomCore
 
 public final class LoomThemeImages {
     private static let queue = DispatchQueue(label: "loom.themeImages", qos: .userInitiated)
-    private static let imageKeys: Set<PropKey> = [.image, .checkmark, .cancelIcon]
 
     private let provider: (String) -> LoomPixelImage?
     private let providerLock = NSLock()
@@ -127,19 +126,5 @@ public final class LoomThemeImages {
         return image
     }
 
-    public static func names(in document: Document) -> [String] {
-        document.memoized("themeImageNames") { scan(document) }
-    }
-
-    private static func scan(_ document: Document) -> [String] {
-        var seen: Set<String> = []
-        var names: [String] = []
-        for node in document.nodes {
-            for prop in node.props where imageKeys.contains(prop.key) {
-                guard case let .constant(.string(name)) = prop.value, !name.isEmpty, seen.insert(name).inserted else { continue }
-                names.append(name)
-            }
-        }
-        return names
-    }
+    public static func names(in document: Document) -> [String] { document.constantImageNames }
 }

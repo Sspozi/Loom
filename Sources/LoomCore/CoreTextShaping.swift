@@ -233,17 +233,8 @@ extension CTLine {
             CTRunGetStringIndices(run, glyphs, &indices)
             CTRunGetPositions(run, glyphs, &positions)
             CTRunGetAdvances(run, glyphs, &advances)
-            var glyph = 0
-            while glyph < count {
-                let index = indices[glyph]
-                let cluster = index >= 0 && index < text.length ? text.rangeOfComposedCharacterSequence(at: index) : NSRange(location: index, length: 1)
-                var extent = LoomLineExtent(minX: positions[glyph].x, maxX: positions[glyph].x + advances[glyph].width)
-                glyph += 1
-                while glyph < count, NSLocationInRange(indices[glyph], cluster) {
-                    extent = extent.union(LoomLineExtent(minX: positions[glyph].x, maxX: positions[glyph].x + advances[glyph].width))
-                    glyph += 1
-                }
-                result.append(LoomLineCluster(location: cluster.location, extent: extent))
+            for cluster in LoomGlyphGroups(indices, in: text) {
+                result.append(LoomLineCluster(location: cluster.location, extent: LoomLineExtent(of: cluster.glyphs, positions: positions, advances: advances)))
             }
         }
         return result

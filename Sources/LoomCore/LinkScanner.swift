@@ -67,7 +67,7 @@ enum LoomLinkScanner {
                 var mail: Range<Int>?
                 if atom.upperBound >= mailNameEnd, atom.upperBound < word.upperBound, units[atom.upperBound] != 35 {
                     mailNameEnd = atom.upperBound
-                    while mailNameEnd < word.upperBound, isMailUnit(units[mailNameEnd]) { mailNameEnd += 1 }
+                    while mailNameEnd < word.upperBound, isMailUnit(units, at: mailNameEnd, from: free) { mailNameEnd += 1 }
                     if mailNameEnd < word.upperBound, units[mailNameEnd] == 64 {
                         mail = mailLink(units, at: mailNameEnd, from: free, before: word.upperBound)
                     }
@@ -93,8 +93,8 @@ enum LoomLinkScanner {
 
     private static func mailLink(_ units: [UInt16], at sign: Int, from limit: Int, before end: Int) -> Range<Int>? {
         var start = sign
-        while start > limit, isMailUnit(units[start - 1]) { start -= 1 }
-        while start < sign, !isHostUnit(units[start]), units[start] != 95 { start += 1 }
+        while start > limit, isMailUnit(units, at: start - 1, from: limit) { start -= 1 }
+        while start < sign, !isMailLetter(units, at: start), units[start] != 95 { start += 1 }
         guard start < sign, let domain = mailDomain(units, at: sign, before: end) else { return nil }
         return start ..< domain.upperBound
     }
@@ -102,12 +102,12 @@ enum LoomLinkScanner {
     private static func mailtoLink(_ units: [UInt16], at colon: Int, before end: Int) -> Range<Int>? {
         let start = colon + 1
         var sign = start
-        while sign < end, isMailUnit(units[sign]) {
+        while sign < end, isMailUnit(units, at: sign, from: start) {
             guard units[sign] != 35 else { return nil }
             sign += 1
         }
         guard start < sign, sign < end, units[sign] == 64,
-              isHostUnit(units[start]) || units[start] == 95 || units[start] == 37,
+              isMailLetter(units, at: start) || units[start] == 95 || units[start] == 37,
               let domain = mailDomain(units, at: sign, before: end) else { return nil }
         let asks = domain.upperBound < end && units[domain.upperBound] == 63
         return (colon - 6) ..< (asks ? tailEnd(units, from: domain.upperBound, before: end) : domain.upperBound)
@@ -258,15 +258,17 @@ enum LoomLinkScanner {
         return hostScalar(in: units, at: lead, before: index + 1, afterBase: lead > start) != nil
     }
 
-    private static func isHostUnit(_ unit: UInt16) -> Bool {
-        if unit < 0x80 { return isASCIIAlphanumeric(unit) }
-        return UnicodeScalar(unit)?.properties.isAlphabetic == true
+    private static func isMailLetter(_ units: [UInt16], at index: Int, afterBase: Bool = false) -> Bool {
+        units[index] < 0x2E80 && hostScalar(in: units, at: index, before: index + 1, afterBase: afterBase) != nil
     }
 
-    private static func isMailUnit(_ unit: UInt16) -> Bool {
-        switch unit {
+    private static func isMailUnit(_ units: [UInt16], at index: Int, from start: Int) -> Bool {
+        switch units[index] {
         case 35, 37, 38, 39, 43, 45, 46, 95: return true
-        default: return unit < 0x2E80 && isHostUnit(unit)
+        case 0 ..< 0x80: return isASCIIAlphanumeric(units[index])
+        default:
+            let followsBase = index > start && isMailLetter(units, at: index - 1, afterBase: true)
+            return isMailLetter(units, at: index, afterBase: followsBase)
         }
     }
 

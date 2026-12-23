@@ -36,14 +36,6 @@ final class KeyframeSamplesTests: XCTestCase {
         XCTAssertEqual(long.count, 335)
     }
 
-    func testACircleFollowsItsSmallerSide() {
-        let size = CGSize(width: 40, height: 30)
-        XCTAssertEqual(LoomKeyframeSamples.circleRadii([10, 50], nil, size: size), [5, 15])
-        XCTAssertEqual(LoomKeyframeSamples.circleRadii([10, 50], [-4, 60], size: size), [0, 25])
-        XCTAssertNil(LoomKeyframeSamples.circleRadii([1, 2], [1], size: size))
-        XCTAssertNil(LoomKeyframeSamples.circleRadii(nil, nil, size: size))
-    }
-
     func testARoundedRectNeverHasALargerRadiusThanItsSidesAllow() throws {
         let bounds = CGRect(x: 1, y: 2, width: 40, height: 30)
         let rects = try XCTUnwrap(LoomKeyframeSamples.roundedRects([10, -5], nil, [3, 3], bounds: bounds, radius: 8))

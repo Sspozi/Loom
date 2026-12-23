@@ -342,7 +342,7 @@ enum SVGPaint {
     case none
     case color(UInt32)
     case current
-    case url(String, fallback: UInt32?)
+    case url(String, fallback: VectorPaint)
 }
 
 struct SVGStyle {
@@ -468,11 +468,11 @@ struct SVGBuilder {
     mutating func inherit(_ parent: SVGStyle, _ p: [String: String]) -> SVGStyle {
         var s = parent
         if let v = p["color"], !SVGBuilder.isInherit(v), let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
-        if let v = p["fill"], !SVGBuilder.isInherit(v) { s.fill = paint(v, current: s.color) }
+        if let v = p["fill"], !SVGBuilder.isInherit(v), let fill = paint(v, current: s.color) { s.fill = fill }
         if let v = p["fill-opacity"], let f = SVGBuilder.fraction(v) { s.fillOpacity = f }
         if let v = p["fill-rule"], !SVGBuilder.isInherit(v) { s.evenOdd = v.trimmingCharacters(in: .whitespaces).lowercased() == "evenodd" }
         if let v = p["clip-rule"], !SVGBuilder.isInherit(v) { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces).lowercased() == "evenodd" }
-        if let v = p["stroke"], !SVGBuilder.isInherit(v) { s.stroke = paint(v, current: s.color) }
+        if let v = p["stroke"], !SVGBuilder.isInherit(v), let stroke = paint(v, current: s.color) { s.stroke = stroke }
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
         if let v = p["paint-order"], !SVGBuilder.isInherit(v) {
@@ -542,29 +542,34 @@ struct SVGBuilder {
         return inherit(parentStyle, props(e))
     }
 
-    mutating func paint(_ raw: String, current: UInt32?) -> SVGPaint {
+    mutating func paint(_ raw: String, current: UInt32?) -> SVGPaint? {
         let v = raw.trimmingCharacters(in: .whitespaces)
         let lower = v.lowercased()
-        if lower == "none" || lower.hasPrefix("context-") { return .none }
+        if lower == "none" || lower.hasPrefix("context-") { return SVGPaint.none }
         if lower == "currentcolor" { return .current }
         if lower.hasPrefix("url(") {
-            guard let close = v.firstIndex(of: ")") else { return .none }
+            guard let close = v.firstIndex(of: ")") else { return SVGPaint.none }
             var ref = v[v.index(v.startIndex, offsetBy: 4)..<close].trimmingCharacters(in: .whitespaces)
             if ref.hasPrefix("\"") || ref.hasPrefix("'") { ref = String(ref.dropFirst().dropLast()) }
-            let fallback = SVGBuilder.color(String(v[v.index(after: close)...]).trimmingCharacters(in: .whitespaces), current: current)
+            let spare = v[v.index(after: close)...].trimmingCharacters(in: .whitespaces)
+            let fallback = spare.lowercased() == "currentcolor" ? VectorPaint.current : SVGBuilder.color(spare, current: current).map { .color($0) } ?? .none
             guard ref.hasPrefix("#") else {
                 warn("external references are ignored")
-                return fallback.map { .color($0) } ?? .none
+                switch fallback {
+                case let .color(color): return .color(color)
+                case .current: return .current
+                default: return SVGPaint.none
+                }
             }
             return .url(String(ref.dropFirst()), fallback: fallback)
         }
         if lower.hasPrefix("var(") {
             warn("CSS variables are not supported")
-            return .none
+            return SVGPaint.none
         }
         if let col = SVGBuilder.color(v, current: current) { return .color(col) }
         warn("unknown paint \(v.prefix(32))")
-        return .none
+        return nil
     }
 
     func length(_ raw: String, axis: Int) -> Double? {
@@ -1211,7 +1216,7 @@ struct SVGBuilder {
                 if target.name == "linearGradient" || target.name == "radialGradient" { return try gradient(target) }
                 if target.name == "pattern" { warn("patterns are not supported and are ignored") }
             }
-            return fallback.map { .color($0) } ?? .none
+            return fallback == .current ? try resolve(.current, current: current) : fallback
         }
     }
 

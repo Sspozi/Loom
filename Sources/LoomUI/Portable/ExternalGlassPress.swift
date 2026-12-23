@@ -17,13 +17,6 @@ enum LoomExternalGlassPress {
         return visit(root) ?? first
     }
 
-    static func scale<Layer>(_ value: CGFloat, on: Bool, layer: @autoclosure () -> Layer?,
-                             allowed: @autoclosure () -> Bool, apply: (Layer) -> Void) -> Bool {
-        guard value != 1, let layer = layer() else { return false }
-        if !on || allowed() { apply(layer) }
-        return true
-    }
-
     static func target<Layer>(grouped: Bool, placed: @autoclosure () -> Layer?, own: Layer) -> Layer {
         if grouped, let placed = placed() { return placed }
         return own

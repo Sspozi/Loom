@@ -12,59 +12,14 @@ extension LoomView {
         AutomationInspectionPolicy.findTappable(in: runtime.root, query: query, isInteractive: isInteractive)
     }
 
-    @_spi(LoomTools) public func inspectionRows() -> [[String: Any]] {
-        var rows = agentTree(limit: 5001, details: true, tokens: 64000, analysis: true)
-        AutomationInspectionPolicy.markTruncated(&rows, limit: 5001)
-        return rows
-    }
+    @_spi(LoomTools) public func inspectionRows() -> [[String: Any]] { inspectionOfEverything() }
 
     @_spi(LoomTools) public func layoutFindings(safeArea: CGRect? = nil) -> [[String: Any]] {
         LoomElementIndex(inspectionRows()).validate(safeArea: safeArea ?? bounds, dark: theme.isDark)
     }
 
     @_spi(LoomTools) public func agentTree(limit: Int, details: Bool = false, element: String? = nil, question: String? = nil, tokens: Int = 8000, analysis: Bool = false) -> [[String: Any]] {
-        var out: [[String: Any]] = []
-        let redactor = runtime.redactor()
-        var remaining = AutomationInspectionPolicy.tokenBudget(tokens: tokens, analysis: analysis)
-        var found = false
-        func visit(_ e: Element, _ depth: Int, _ path: String, _ inside: Bool) {
-            guard out.count < limit, remaining > 0, details || !e.style.hidden else { return }
-            let selected = inside || (!found && (element == e.style.id || element == path))
-            if selected { found = true }
-            let shown = selected && !e.kind.isTransparent
-            if shown {
-                let f = drawnFrameInRoot(e)
-                let clamp = AutomationInspectionPolicy.clampCoordinate
-                var item: [String: Any] = ["kind": "\(e.kind)", "depth": depth, "frame": [clamp(f.minX), clamp(f.minY), clamp(f.width), clamp(f.height)]]
-                if AutomationInspectionPolicy.isSecure(e) {
-                    item["secure"] = true
-                    if !e.style.text.isEmpty { item["text"] = LoomRuntime.redacted }
-                } else {
-                    if !e.style.text.isEmpty { item["text"] = redactor.text(e.style.text) }
-                    if e.style.binding != nil || e.kind == .toggle { item["value"] = e.style.value }
-                }
-                if !e.style.id.isEmpty { item["id"] = e.style.id }
-                if isInteractive(e) { item["tappable"] = true }
-                if details {
-                    inspect(e, frame: f, path: path, question: question, item: &item)
-                    if let label = item["text"] as? String { item["text"] = String(label.prefix(256)) }
-                    guard let data = try? JSONSerialization.data(withJSONObject: item) else { return }
-                    remaining -= data.count + 1
-                    if remaining < 0 {
-                        if !out.isEmpty { out[out.count - 1]["more"] = true }
-                        return
-                    }
-                }
-                out.append(item)
-                if question != nil { return }
-            }
-            for (index, c) in e.children.enumerated() where e.hostsChosenAlternative(c) {
-                if found && !selected || remaining <= 0 || out.count >= limit { break }
-                visit(c, shown ? depth + 1 : depth, details ? path + ".\(index)" : "", selected)
-            }
-        }
-        visit(runtime.root, 0, "@0", element == nil)
-        return out
+        inspectionTree(ElementInspectionQuery(limit: limit, details: details, element: element, question: question, tokens: tokens, analysis: analysis))
     }
 
     @_spi(LoomTools) public static func withSoftwareSnapshot<T>(_ body: () throws -> T) rethrows -> T {

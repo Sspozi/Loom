@@ -492,6 +492,8 @@ enum LoomWindowActivity {
             view.refreshInlinePlayback()
         }
     }
+
+    static let occlusionChange = NSWindow.didChangeOcclusionStateNotification
 }
 
 extension LoomFont {

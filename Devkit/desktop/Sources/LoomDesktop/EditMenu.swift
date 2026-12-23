@@ -27,12 +27,16 @@ struct EditMenu {
     static let row = 26.0
     static let inset = 5.0
     static let gap = 9.0
+    static let corner = 8.0
 
     let enabled: Set<Command>
     let frame: CGRect
+    let anchor: CGPoint
     let rows: [(command: Command, frame: CGRect)]
     var selected: Command?
     var pressedInside = false
+    fileprivate var opened: Double?
+    fileprivate var closed: Double?
     private var keyboard = LoomMenuKeyboard(submenus: true)
     private(set) var copied: String?
 
@@ -56,6 +60,7 @@ struct EditMenu {
         }
         let origin = CGPoint(x: fit(Double(p.x), Self.width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
         frame = CGRect(origin: origin, size: CGSize(width: Self.width, height: height))
+        anchor = CGPoint(x: min(max(p.x, frame.minX), frame.maxX), y: min(max(p.y, frame.minY), frame.maxY))
         rows = places.map { ($0, CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: Self.width - Self.inset * 2, height: Self.row)) }
     }
 
@@ -78,10 +83,44 @@ struct EditMenu {
     }
 }
 
+extension EditMenu {
+    mutating func open(at time: Double) { opened = opened ?? time }
+
+    mutating func close(at time: Double) { closed = closed ?? time }
+
+    func pose(at time: Double, still: Bool) -> (scale: Double, opacity: Double, radius: Double, isMoving: Bool)? {
+        guard let opened, closed == nil || !still else { return nil }
+        let bubble = still ? nil : LoomMenuBubble.frame(at: time - opened, restingRadius: CGFloat(Self.corner), size: frame.size)
+        let fade = closed.map { LoomMenuBubble.fadeOpacity(at: time - $0) } ?? 1
+        guard let fade else { return nil }
+        return (Double(bubble?.scale ?? 1), Double(bubble?.opacity ?? 1) * fade, Double(bubble?.radius ?? CGFloat(Self.corner)), bubble != nil || closed != nil)
+    }
+}
+
 extension Painter {
-    func paint(_ menu: EditMenu, on canvas: Canvas) {
-        let radii = Radii(8), face = palette.face(.init())
-        canvas.shadow(menu.frame, radius: 8, dx: 0, dy: 4, blur: 14, Ink(0, 0, 0, 0.24))
+    func editMenus(on canvas: Canvas) {
+        closingMenu?.close(at: time)
+        menu?.open(at: time)
+        let still = reducesMotion || PressFades.areInstant
+        if let closingMenu, !paint(closingMenu, still: still, on: canvas) { self.closingMenu = nil }
+        if let menu { paint(menu, still: still, on: canvas) }
+    }
+
+    @discardableResult
+    private func paint(_ menu: EditMenu, still: Bool, on canvas: Canvas) -> Bool {
+        guard let pose = menu.pose(at: time, still: still) else { return false }
+        var canvas = canvas
+        let x = Double(menu.anchor.x), y = Double(menu.anchor.y)
+        canvas.t = Affine.translation(-x, -y).then(.scale(pose.scale, pose.scale)).then(.translation(x, y)).then(canvas.t)
+        canvas.alpha *= pose.opacity
+        paint(menu, radius: pose.radius, on: canvas)
+        if pose.isMoving { again(1.0 / 60) }
+        return true
+    }
+
+    private func paint(_ menu: EditMenu, radius: Double, on canvas: Canvas) {
+        let radii = Radii(radius), face = palette.face(.init())
+        canvas.shadow(menu.frame, radius: radius, dx: 0, dy: 4, blur: 14, Ink(0, 0, 0, 0.24))
         canvas.fill(menu.frame, radii, palette.ink(.token("card"), "card").opaque(1), border: 0.5, borderInk: palette.ink(.token("separator"), "separator"))
         for (command, frame) in menu.rows {
             if command.opensGroup {

@@ -2,12 +2,7 @@ import Foundation
 import LoomCore
 
 final class SegmentsBox {
-    struct Key: Equatable {
-        let titles: [String]
-        let icons: [[String]]
-        let compact: Bool
-        let compactStyle: LoomCompactSegmentStyle?
-    }
+    typealias Key = LoomSegmentsLabels
 
     let key: Key
     let boxes: [TextBox]
@@ -31,19 +26,9 @@ final class SegmentsBox {
 
 extension TextSystem {
     func segmentsBox(_ e: Element) -> SegmentsBox {
-        let options = LoomSegmentOption.read(e.style.steps)
-        let style = e.style
-        let compactStyle = style.compact && !style.overlapping && style.backdrop == .null && options.allSatisfy(\.icons.isEmpty)
-            ? theme.compactSegmentStyle : nil
-        let key = SegmentsBox.Key(titles: options.map(\.title), icons: options.map(\.icons), compact: style.compact, compactStyle: compactStyle)
+        let key = SegmentsBox.Key(e, themed: theme.compactSegmentStyle)
         if let b = e.textLayout as? SegmentsBox, b.key == key { return b }
-        var font = e.effectiveFont
-        font.style = nil
-        font.monospaced = nil
-        font.digits = nil
-        font.lineHeightBits = 0
-        font.size = compactStyle?.fontSize ?? (key.compact ? 13 : 14)
-        font.weight = "medium"
+        let font = key.font(e.effectiveFont)
         let boxes = key.titles.map { box(for: TextKey(text: $0, font: font, lineLimit: 1, align: .start, strike: false, underline: false)) }
         let b = SegmentsBox(key: key, boxes: boxes)
         e.textLayout = b

@@ -69,3 +69,36 @@ public struct LoomTransitionPlan: Equatable {
         outgoingTo = plan.dimension("target")
     }
 }
+
+struct LoomSwipeBackPlan {
+    struct Frame: Equatable {
+        let activeX: CGFloat
+        let previousX: CGFloat
+        let activeOpacity: Float
+        let travelled: CGFloat
+    }
+
+    let activeRestX: CGFloat
+    let coversPrevious: Bool
+    var previousRestX: CGFloat { previousStart + previousInset }
+    private let width: CGFloat
+    private let previousStart: CGFloat
+    private let previousInset: CGFloat
+    private let fullSlide: Bool
+
+    init(geometry: LoomStageGeometry, active: LoomPageMetrics, previous: LoomPageMetrics, shift: CGFloat?) {
+        let keptLeft = active.keptLeft(in: geometry.width)
+        width = geometry.width
+        fullSlide = active.fullSlide
+        previousInset = previous.insetLeft
+        activeRestX = keptLeft + active.insetLeft
+        coversPrevious = keptLeft == 0
+        previousStart = keptLeft > 0 ? 0 : NavigationLayout.retreat(width: geometry.slotWidth, fullSlide: active.fullSlide, shift: shift)
+    }
+
+    func frame(at delta: CGFloat) -> Frame {
+        let swipe = NavigationLayout.swipePosition(delta: delta, width: width, activeX: activeRestX, previousX: previousStart, fullSlide: fullSlide)
+        return Frame(activeX: swipe.position, previousX: swipe.previous + previousInset, activeOpacity: swipe.opacity,
+                     travelled: swipe.position - activeRestX)
+    }
+}

@@ -36,7 +36,7 @@ final class GPUIColors {
     private var known: [ObjectIdentifier: (CGColor, UInt32)] = [:]
 
     func trim() {
-        if known.count > 4096 { known.removeAll(keepingCapacity: true) }
+        if GPUIMirrorStatePolicy.shouldTrimColors(count: known.count) { known.removeAll(keepingCapacity: true) }
     }
 
     func color(_ color: CGColor?) -> UInt32 {
@@ -140,8 +140,7 @@ final class GPUILayerState {
     }
 
     var blend: GPUIBlend? {
-        guard let filter else { return nil }
-        return filter == "softLightBlendMode" ? .softLight : filter == "CISoftLightBlendMode" ? .imageSoftLight : nil
+        GPUIMirrorStatePolicy.blend(for: filter, softLight: .softLight, imageSoftLight: .imageSoftLight)
     }
 
     var reach: LoomMotionReach {
@@ -178,15 +177,14 @@ final class GPUILayerState {
         stale = []
         readStyle = nil
         readFilter = false
-        isHidden = layer.isHidden && !isRoot
+        isHidden = GPUIMirrorStatePolicy.isHidden(layerHidden: layer.isHidden, isRoot: isRoot)
         spill = nil
         guard !isHidden else {
             isAnimated = false
             return
         }
         let classified = mirror.classify(layer)
-        kind = classified.kind
-        if kind == .plain, parent?.kind == .material, mirror.isSystemMaterial(layer) { kind = .backdrop }
+        kind = GPUIMirrorStatePolicy.kind(classified.kind, parent: parent?.kind, isSystemMaterial: mirror.isSystemMaterial(layer))
         isGlassContainer = classified.isGlassContainer
         isHostedGlass = layer is LoomGlassHostLayer
         isAnimated = !(layer.animationKeys()?.isEmpty ?? true)
@@ -278,7 +276,7 @@ final class GPUILayerState {
     }
 
     private func retrack(in mirror: GPUIMirror) -> Bool {
-        guard kind == .plain || kind == .shape || kind == .gradient else { return false }
+        guard GPUIMirrorStatePolicy.canRetrack(kind: kind) else { return false }
         let animates = !(layer.animationKeys()?.isEmpty ?? true)
         let own = GPUILayerGeometry(layer, isTransformLayer: false)
         if own.zPosition != geometry.zPosition { parent?.checksOrder = true }
@@ -300,18 +298,21 @@ final class GPUILayerState {
     }
 
     private func time(in mirror: GPUIMirror) -> Double {
-        if let clock, clock.epoch == mirror.timing { return clock.local + (mirror.now - clock.host) * clock.rate }
-        let local = layer.convertTime(mirror.now, from: nil)
-        clock = Clock(epoch: mirror.timing, host: mirror.now, local: local, rate: layer.convertTime(mirror.now + 1, from: nil) - local)
-        return local
+        if let clock, clock.epoch == mirror.timing { return GPUIMirrorStatePolicy.clockValue(local: clock.local, host: clock.host, rate: clock.rate, now: mirror.now) }
+        let sample = GPUIMirrorStatePolicy.sampleClock(now: mirror.now) { layer.convertTime($0, from: nil) }
+        clock = Clock(epoch: mirror.timing, host: mirror.now, local: sample.value, rate: sample.rate)
+        return sample.value
     }
 
     private func animate(in mirror: GPUIMirror) -> Bool {
         guard let tracks, var sample = model else { return false }
         guard tracks.apply(at: time(in: mirror), to: &sample) else { return false }
         mirror.keepAnimating()
-        if geometry.bounds != sample.bounds || sample.cornerRadius != Double(cornerRadius) { isRedrawn = true }
-        if geometry.bounds != sample.bounds || sample.movesTransform || animatesTransform || sample.cornerRadius != Double(cornerRadius) { spill = nil }
+        let changes = GPUIMirrorStatePolicy.animationChanges(
+            boundsChanged: geometry.bounds != sample.bounds, cornerRadiusChanged: sample.cornerRadius != Double(cornerRadius),
+            movesTransform: sample.movesTransform, animatesTransform: animatesTransform)
+        if changes.redrawn { isRedrawn = true }
+        if changes.clearSpill { spill = nil }
         geometry.position = sample.position
         geometry.bounds = sample.bounds
         if sample.movesTransform || animatesTransform {

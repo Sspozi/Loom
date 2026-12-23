@@ -26,20 +26,26 @@ struct ChartPlane {
     let data: ChartData
     let type: ChartType
     let size: CGSize
+    let scale: CGFloat
     let range: ClosedRange<Double>
     let left: ClosedRange<Double>
     let right: ClosedRange<Double>?
     let weights: [Double]
     let isPreview: Bool
 
-    init(_ data: ChartData, _ type: ChartType, size: CGSize, range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, weights: [Double], isPreview: Bool = false) {
-        (self.data, self.type, self.size, self.range, self.left, self.right, self.weights, self.isPreview) = (data, type, size, range, left, right, weights, isPreview)
+    init(_ data: ChartData, _ type: ChartType, size: CGSize, scale: CGFloat, range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, weights: [Double]) {
+        self.init(ChartPlotInput(data: data, type: type, size: size, scale: scale, range: range, left: left, right: right, weights: weights))
+    }
+
+    init(_ input: ChartPlotInput) {
+        (data, type, size, scale, range) = (input.data, input.type, input.size, input.scale, input.range)
+        (left, right, weights, isPreview) = (input.left, input.right, input.weights, input.preview)
     }
 
     static func leading(_ data: ChartData, _ type: ChartType) -> Double { type.usesTrailingBuckets ? data.stepInterval : 0 }
 
     func shapes(_ layout: ChartShapes, hovered: Int? = nil) -> [ChartShape] {
-        layout.makePaths(ChartPlotInput(data: data, type: type, size: size, scale: 2, range: range, left: left, right: right, weights: weights,
+        layout.makePaths(ChartPlotInput(data: data, type: type, size: size, scale: scale, range: range, left: left, right: right, weights: weights,
                                         hoveredIndex: hovered, preview: isPreview))
     }
 }
@@ -47,6 +53,7 @@ struct ChartPlane {
 struct ChartPlot {
     struct Key: Equatable {
         let size: CGSize
+        let scale: CGFloat
         let type: ChartType
         let range: ClosedRange<Double>
         let weights: [Double]
@@ -72,7 +79,7 @@ struct ChartPlot {
         title = ChartHeaderLayout(options: options).title(data: data, range: range, type: type, pieDay: state.zoom.map { $0.data.x[$0.selectedIndex] })
         leftTicks = scales.leftTicks
         rightTicks = scales.rightTicks
-        plane = ChartPlane(data, type, size: area.size, range: range, left: motion.left, right: motion.right, weights: motion.weights)
+        plane = ChartPlane(data, type, size: area.size, scale: state.scale, range: range, left: motion.left, right: motion.right, weights: motion.weights)
         guard type != .pie else {
             slices = ChartMath.pieSlices(data: state.zoom?.data ?? data, visible: state.mask, weights: motion.weights, range: range, selectedIndex: state.zoom?.selectedIndex)
             shapes = []
@@ -111,6 +118,7 @@ final class ChartState {
     private(set) var isMoving = false
     var tooltip: CGRect?
     var reducesMotion = false
+    var scale: CGFloat = 2
     var zoomOut = CGRect.zero
     private let cache = ChartDataCache(includeValues: true)
     private var selection = ChartRangeSelection()
@@ -120,12 +128,14 @@ final class ChartState {
     private var drag: ChartPreviewInteraction.Drag?
     private var aim: (target: Aim, scales: ChartScales)?
     private var height: CGFloat?
+    private var smallKey: ChartPreviewPlotKey<Bool>?
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
     private var small: (plane: ChartPlane, shapes: [ChartShape])?
     private var pointer = ChartPointerState()
     private var rendered = false
     private var jumps = false
     private var stepped = 0.0
+    private var leaving: (state: ChartState, fade: ChartFade)?
 
     static func of(_ e: Element) -> ChartState {
         let state = e.renderObject as? ChartState ?? ChartState()
@@ -155,6 +165,7 @@ final class ChartState {
         let previous = shownRange
         let change = ChartInteractiveModel(data: self.data, type: self.type, options: self.options, nextData: data, nextType: type, nextOptions: options,
                                            rendered: rendered, reduceMotion: reducesMotion, overrideIDs: &pickedSeries)
+        let previousPicture = change.reveal ? picture() : nil
         if change.changedData {
             pointer.clear()
             zoom = nil
@@ -162,10 +173,11 @@ final class ChartState {
             aim = nil
             drawn = nil
         }
-        if change.changedData || options.dualAxis != self.options.dualAxis { small = nil }
+        if change.changedData { smallKey = nil }
         selection.configure(ChartRange.parse(s.chartRange, minRange: options.minRange), zoomed: options.zoomed, changedData: change.changedData)
         (self.data, self.type, self.options, givenRange, givenSeries) = (data, type, options, s.chartRange, s.chartVisible)
         mask = ChartInteractiveModel.visibility(givenSeries, overrideIDs: pickedSeries, series: data.series)
+        if let previousPicture { leaving = (previousPicture, ChartFade()) }
         change.configureMotion(&motion, previous: previous, target: range, pie: zoom != nil)
     }
 
@@ -185,12 +197,29 @@ final class ChartState {
         motion.clearRange()
         self.zoom = zoom
         drawn = nil
-        small = nil
+        smallKey = nil
+    }
+
+    private func picture() -> ChartState {
+        let picture = ChartState()
+        (picture.data, picture.type, picture.options, picture.mask, picture.zoom, picture.motion) = (data, type, options, mask, zoom, motion)
+        (picture.selection, picture.aim, picture.height, picture.drawn, picture.rendered) = (selection, aim, height, drawn, rendered)
+        return picture
+    }
+
+    func leave() { leaving = (picture(), ChartFade()) }
+
+    func fading(at time: Double, still: Bool) -> (picture: ChartState, progress: Double)? {
+        guard leaving != nil, ChartFade.runs(options, reduceMotion: still), let progress = leaving?.fade.progress(at: time), let picture = leaving?.state else {
+            leaving = nil
+            return nil
+        }
+        return (picture, progress)
     }
 
     func plot(_ size: CGSize) -> ChartPlot {
         let scales = aim(ChartHoverState.plotRect(in: CGRect(origin: .zero, size: size), header: options.header).height)
-        let key = ChartPlot.Key(size: size, type: shownType, range: shownRange, weights: motion.weights, left: motion.left, right: motion.right, mask: mask, options: options)
+        let key = ChartPlot.Key(size: size, scale: scale, type: shownType, range: shownRange, weights: motion.weights, left: motion.left, right: motion.right, mask: mask, options: options)
         if let drawn, drawn.key == key { return drawn.plot }
         let plot = ChartPlot(self, scales, size)
         drawn = (key, plot)
@@ -234,14 +263,14 @@ final class ChartState {
         }
     }
 
-    func previewPlane(_ data: ChartData, _ type: ChartType, _ size: CGSize) -> (plane: ChartPlane, shapes: [ChartShape]) {
-        let weights = mask.map { $0 ? 1.0 : 0.0 }
-        if let small, small.plane.size == size, small.plane.weights == weights { return small }
-        let limits = ChartMath.visibleYRange(data: data, type: type, visible: mask, window: 0..<data.count, dualAxis: options.dualAxis)
-        let plane = ChartPlane(data, type, size: size, range: 0...1, left: limits.left, right: limits.right, weights: weights, isPreview: true)
-        let made = (plane, plane.shapes(ChartShapes()))
-        small = made
-        return made
+    func miniature(_ size: CGSize) -> (plane: ChartPlane, shapes: [ChartShape])? {
+        switch ChartPreviewPlotStep(replacing: &smallKey, data: zoom?.data ?? data, type: type, options: options, visibleMask: mask, isPieZoomed: zoom != nil,
+                                    size: size, scale: scale, space: false, themeIdentity: 0) {
+        case .keep: break
+        case .clear: small = nil
+        case let .draw(input): small = (ChartPlane(input), ChartShapes().makePaths(input))
+        }
+        return small
     }
 
     static func preview(_ size: CGSize) -> CGRect { ChartPreviewLayout.previewRect(in: CGRect(origin: .zero, size: size)) }
