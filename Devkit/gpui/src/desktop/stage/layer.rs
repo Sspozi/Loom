@@ -325,7 +325,7 @@ mod tests {
                 reset();
                 start();
                 record();
-                STAGE.with_borrow(|s| overlapping(&s.frame.items))
+                STAGE.with_borrow(|s| covered(&s.frame.items).filter(|covered| covered.1).map(|covered| covered.0))
             };
             let single = whole(&|| for s in &specks {
                 loom_quad(s.x, s.y, s.w, s.h, 0., 0., 0., 0., s.color, 0., 0);
