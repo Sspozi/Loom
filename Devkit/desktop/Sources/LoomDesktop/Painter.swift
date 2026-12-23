@@ -246,8 +246,9 @@ final class Painter {
         if isGuarded, !showsGuarded { showsGuarded = area.touches(visible) }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
         if let color = tilt?.color { c.fill(bounds, radii, color) }
-        if look.blur > 0 { loom_blur_begin() }
-        defer { if look.blur > 0 { _ = loom_blur_end(Float(look.blur * c.t.magnitude)) } }
+        let blurs = look.blur > 0 && !blursItself(e)
+        if blurs { loom_blur_begin() }
+        defer { if blurs { _ = loom_blur_end(Float(look.blur * c.t.magnitude)) } }
         if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
             if area.touches(visible) { again(1.0 / 60) }
             for strip in strips {
@@ -783,6 +784,11 @@ final class Painter {
         }
         Dust(rects, on: c, in: window).paint(c, palette.ink(e.effectiveForeground, "text").faded(1 - shown), time: dustTime)
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
+    }
+
+    private func blursItself(_ e: Element) -> Bool {
+        guard e.kind == .image, case .bitmap = images.art(e.style.image) else { return false }
+        return !e.style.contentMode.hasPrefix("slice") && !e.style.contentMode.hasPrefix("nine")
     }
 
     private func picture(_ e: Element, _ look: Look, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {

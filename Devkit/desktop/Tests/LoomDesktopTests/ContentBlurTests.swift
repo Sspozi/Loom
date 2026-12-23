@@ -30,7 +30,9 @@ final class ContentBlurTests: XCTestCase {
     func testABlurKeepsTheOpacityAndDrawsWhatItCannotBlur() throws {
         let square = "Rect().fill(\"red\").frame(width: 60, height: 40)"
         XCTAssertNotEqual(try shot(square + ".blur(4)"), try shot(square + ".blur(4).opacity(0.5)"))
+        let mixed = "ZStack { \(square).blend(\"multiply\") }"
+        XCTAssertEqual(try shot(mixed), try shot(mixed + ".blur(4)"))
         let shadowed = "ZStack { \(square).shadow(radius: 6) }"
-        XCTAssertEqual(try shot(shadowed), try shot(shadowed + ".blur(4)"))
+        XCTAssertNotEqual(try shot(shadowed), try shot(shadowed + ".blur(4)"))
     }
 }

@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, PathBuilder, Pixmap, Point, Rect, Shader, SpreadMode,
+    Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin, LinearGradient, Mask, Paint, PathBuilder, Pattern, Pixmap, Point, Rect, Shader, SpreadMode,
     Stroke, StrokeDash, Transform,
 };
 
@@ -39,18 +39,30 @@ enum Part {
     Quad(Bounds<Pixels>, Corners<Pixels>, Ink, f32, Hsla),
     Path(usize, Bounds<Pixels>, Ink),
     Glyph { origin: [f32; 2], params: RenderGlyphParams, color: Hsla },
+    Shadow(Bounds<Pixels>, Corners<Pixels>, f32, Hsla),
+    Picture(Bounds<Pixels>, Bounds<Pixels>, Corners<Pixels>, Arc<RenderImage>),
 }
 
 struct Held {
     image: Arc<RenderImage>,
+    pictures: Vec<Arc<RenderImage>>,
     painted: bool,
 }
+
+struct Source {
+    image: Arc<RenderImage>,
+    map: Pixmap,
+    used: bool,
+}
+
+type Sources = HashMap<usize, Source>;
 
 #[derive(Default)]
 pub(super) struct Layers {
     open: Vec<usize>,
     drawn: Vec<Drawn>,
     held: HashMap<Vec<u32>, Held>,
+    sources: Sources,
 }
 
 impl Layers {
@@ -69,6 +81,7 @@ impl Layers {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
         }
+        self.sources.retain(|_, source| std::mem::take(&mut source.used));
     }
 }
 
@@ -191,7 +204,14 @@ impl Group {
                         }
                     }
                 }
-                Shape::Shadow(..) | Shape::Image(_) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) => return None,
+                Shape::Shadow(bounds, radii, shadow) if !shadow.inset => {
+                    let (shape, sigma) = ((*bounds + shadow.offset).dilate(shadow.spread_radius), f32::from(shadow.blur_radius));
+                    group.add(item.clip, shape.dilate(px(blur::REACH * sigma)), Part::Shadow(shape, *radii, sigma, shadow.color));
+                }
+                Shape::Image(draw) => {
+                    group.add(item.clip, draw.bounds.intersect(&draw.image), Part::Picture(draw.bounds, draw.image, draw.radii, draw.data.clone()));
+                }
+                Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) => return None,
             }
             if group.parts.len() > MAX_PARTS {
                 return None;
@@ -207,6 +227,10 @@ impl Group {
         }
         self.bounds = if self.parts.is_empty() { seen } else { self.bounds.union(&seen) };
         self.parts.push((clip, part));
+    }
+
+    fn pictures(&self) -> Vec<Arc<RenderImage>> {
+        self.parts.iter().filter_map(|(_, part)| if let Part::Picture(.., data) = part { Some(data.clone()) } else { None }).collect()
     }
 
     fn key(&self, resolution: f32, sigma: f32, drawn: &[Drawn]) -> Vec<u32> {
@@ -248,6 +272,19 @@ impl Group {
                     }
                     ink.sign(&mut key);
                 }
+                Part::Shadow(bounds, radii, sigma, color) => {
+                    key.push(5);
+                    place(bounds, &mut key);
+                    key.extend(sides(radii).map(f32::to_bits));
+                    key.extend([sigma.to_bits(), u32::from(Rgba::from(*color))]);
+                }
+                Part::Picture(bounds, image, radii, data) => {
+                    let address = Arc::as_ptr(data) as usize as u64;
+                    key.extend([6, address as u32, (address >> 32) as u32]);
+                    place(bounds, &mut key);
+                    place(image, &mut key);
+                    key.extend(sides(radii).map(f32::to_bits));
+                }
                 Part::Glyph { origin, params, color } => {
                     let mut hash = DefaultHasher::new();
                     (params.font_id, params.glyph_id).hash(&mut hash);
@@ -260,7 +297,7 @@ impl Group {
         key
     }
 
-    fn draw(&self, resolution: f32, drawn: &[Drawn]) -> Option<Pixmap> {
+    fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources) -> Option<Pixmap> {
         let [left, top, right, bottom] = edges(&self.bounds);
         let size = [right - left, bottom - top].map(|side| (side * resolution).ceil().max(1.) as u32);
         let mut map = Pixmap::new(size[0], size[1])?;
@@ -324,6 +361,23 @@ impl Group {
                         }
                     }
                 }
+                Part::Shadow(bounds, radii, sigma, color) => {
+                    let area = edges(bounds);
+                    let Some((map_of_shadow, place)) = shadow(area, sides(radii), *sigma, *color, resolution) else {
+                        let mut path = PathBuilder::new();
+                        rounded(&mut path, area, sides(radii));
+                        if let (Some(path), Some(paint)) = (path.finish(), Ink::Solid(*color).paint(bounds)) {
+                            map.fill_path(&path, &paint, FillRule::Winding, view, mask);
+                        }
+                        continue;
+                    };
+                    stamp(&mut map, &map_of_shadow, place, place, [0.; 4], view, mask);
+                }
+                Part::Picture(bounds, image, radii, data) => {
+                    let source = source(sources, data)?;
+                    let area = edges(&bounds.intersect(image));
+                    stamp(&mut map, source, edges(image), area, sides(radii), view, mask);
+                }
                 Part::Glyph { origin, params, color } => {
                     let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
                     let (bounds, coverage) = text::system()?.glyph_coverage(&params, *color).ok()?;
@@ -335,6 +389,54 @@ impl Group {
         }
         Some(map)
     }
+}
+
+fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>) -> Option<&'a Pixmap> {
+    let key = Arc::as_ptr(data) as usize;
+    if !sources.contains_key(&key) {
+        let size = data.size(0);
+        let size = (u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?);
+        let (width, height, mut small) = blur::reduce(data.as_bytes(0)?.as_chunks::<4>().0, size, false);
+        for pixel in small.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+            let alpha = pixel[3];
+            for channel in &mut pixel[..3] {
+                *channel = (*channel).min(alpha);
+            }
+        }
+        let map = Pixmap::from_vec(small, IntSize::from_wh(width, height)?)?;
+        sources.insert(key, Source { image: Arc::clone(data), map, used: true });
+    }
+    let source = sources.get_mut(&key)?;
+    debug_assert!(Arc::ptr_eq(&source.image, data));
+    source.used = true;
+    Some(&source.map)
+}
+
+fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], view: Transform, mask: Option<&Mask>) {
+    let (across, down) = ((r - l) / picture.width() as f32, (b - t) / picture.height() as f32);
+    let mut path = PathBuilder::new();
+    rounded(&mut path, area, radii);
+    let Some(path) = path.finish() else { return };
+    let place = Transform::from_row(across, 0., 0., down, l, t);
+    let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., place);
+    map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, view, mask);
+}
+
+fn shadow([l, t, r, b]: [f32; 4], radii: [f32; 4], sigma: f32, color: Hsla, resolution: f32) -> Option<(Pixmap, [f32; 4])> {
+    let size = [r - l, b - t];
+    let shape = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)?;
+    let resolution = resolution.min(CELLS_PER_SIGMA / sigma).min(MAX_SIDE / size[0].max(size[1]));
+    let mut map = Pixmap::new((size[0] * resolution).ceil().max(1.) as u32, (size[1] * resolution).ceil().max(1.) as u32)?;
+    let mut path = PathBuilder::new();
+    rounded(&mut path, [0., 0., size[0], size[1]], radii);
+    let paint = Paint { shader: Shader::SolidColor(skia(color)), anti_alias: true, ..Paint::default() };
+    let view = Transform::from_scale(map.width() as f32 / size[0], map.height() as f32 / size[1]);
+    map.fill_path(&path.finish()?, &paint, FillRule::Winding, view, None);
+    let soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
+    let reach = blur::REACH * sigma;
+    let map = Pixmap::from_vec(soft.pixels, IntSize::from_wh(soft.width, soft.height)?)?;
+    Some((map, [l - reach, t - reach, r + reach, b + reach]))
 }
 
 fn cover(map: &mut Pixmap, [x, y]: [i32; 2], width: i32, coverage: &[u8], [r, g, b, a]: [f32; 4], mask: Option<&Mask>) {
@@ -398,8 +500,8 @@ pub fn loom_blur_end(sigma: f32) -> bool {
                 held.image.clone()
             }
             None => {
-                let Some(image) = group.draw(resolution, &s.layers.drawn).and_then(|map| soften(&map, size, sigma)) else { return false };
-                s.layers.held.insert(key, Held { image: image.clone(), painted: true });
+                let Some(image) = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources).and_then(|map| soften(&map, size, sigma)) else { return false };
+                s.layers.held.insert(key, Held { image: image.clone(), pictures: group.pictures(), painted: true });
                 image
             }
         };
@@ -506,7 +608,7 @@ mod tests {
         start();
         loom_blur_begin();
         square(10., 10.);
-        loom_shadow(10., 10., 40., 40., 0., 0., 0., 0., 0., 2., 4., 0., false, 0x000000ff);
+        loom_shadow(10., 10., 40., 40., 0., 0., 0., 0., 0., 2., 4., 0., true, 0x000000ff);
         assert!(!loom_blur_end(4.));
         assert_eq!((count(), images().len()), (2, 0));
         loom_blur_begin();
@@ -544,6 +646,64 @@ mod tests {
         let (bounds, image) = images().pop().unwrap();
         assert_eq!(bounds, rect(94., 94., 52., 92.));
         assert_eq!(at(&image, 0.5, 0.5), [0, 255, 0, 255]);
+        reset();
+    }
+
+    fn painted(width: u32, height: u32, bgra: [u8; 4]) -> Arc<RenderImage> {
+        let image = BgraImage::from_bgra(width, height, bgra.repeat((width * height) as usize)).unwrap();
+        Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }]))
+    }
+
+    fn picture(data: &Arc<RenderImage>) {
+        let (bounds, image) = (rect(100., 100., 40., 40.), rect(80., 100., 80., 40.));
+        super::super::image(media::Draw { bounds, image, radii: Corners::default(), data: data.clone() });
+    }
+
+    #[test]
+    fn a_picture_is_cropped_blurred_and_replaced_with_its_next_frame() {
+        let _guard = exclusive();
+        reset();
+        let sources = || STAGE.with_borrow(|s| s.layers.sources.len());
+        let frame = |data: &Arc<RenderImage>| {
+            start();
+            loom_blur_begin();
+            square(140., 100.);
+            picture(data);
+            assert!(loom_blur_end(2.));
+            images().pop().unwrap()
+        };
+        let green = painted(1000, 500, [0, 128, 0, 255]);
+        let (bounds, first) = frame(&green);
+        assert_eq!(bounds, rect(94., 94., 92., 52.));
+        assert_eq!((at(&first, 0.25, 0.5), at(&first, 0.8, 0.5)), ([0, 128, 0, 255], [0, 0, 255, 255]));
+        assert_eq!((sweep(), sources()), (0, 1));
+        assert!(Arc::ptr_eq(&first, &frame(&green).1));
+        let half = painted(10, 5, [200, 100, 0, 128]);
+        let [b, g, r, a] = at(&frame(&half).1, 0.25, 0.5);
+        assert!(b.abs_diff(200) < 3 && g.abs_diff(100) < 3 && r == 0 && a.abs_diff(128) < 2, "{b} {g} {r} {a}");
+        let kept = STAGE.with_borrow(|s| s.layers.held.values().map(|held| held.pictures.len()).sum::<usize>());
+        assert_eq!((kept, Arc::strong_count(&half) > 1), (2, true));
+        assert_eq!(sweep(), 0);
+        start();
+        assert_eq!((sweep(), sweep(), sources(), held()), (2, 0, 0, 0));
+        assert_eq!((Arc::strong_count(&green), Arc::strong_count(&half)), (1, 1));
+        reset();
+    }
+
+    #[test]
+    fn a_shadow_lies_under_the_shape_and_reaches_further() {
+        let _guard = exclusive();
+        reset();
+        start();
+        loom_blur_begin();
+        loom_shadow(100., 100., 40., 40., 0., 0., 0., 0., 0., 10., 4., 0., false, 0x0000ffff);
+        square(100., 100.);
+        assert!(loom_blur_end(1.));
+        let (bounds, image) = images().pop().unwrap();
+        assert_eq!(bounds, rect(85., 95., 70., 70.));
+        assert_eq!(at(&image, 0.5, 0.4), [0, 0, 255, 255]);
+        let [b, _, r, a] = at(&image, 0.5, 48. / 70.);
+        assert!(b > 150 && r < 10 && a > 150, "{b} {r} {a}");
         reset();
     }
 

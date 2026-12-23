@@ -35,6 +35,13 @@ final class BlurTests: XCTestCase {
         XCTAssertNotEqual(square, try shot(".blur(8)"))
     }
 
+    func testAPictureInsideABlurredStackIsSoftAndNotBlurredTwice() throws {
+        let sharp = try shot(""), stack = try shot("", around: ".blur(8)")
+        XCTAssertNotEqual(sharp, stack)
+        XCTAssertNotEqual(stack, try shot("", around: ".blur(3)"))
+        XCTAssertNotEqual(try shot(".blur(8)"), try shot(".blur(8)", around: ".blur(8)"))
+    }
+
     func testTheRadiusIsReadAndLimited() throws {
         for (view, blur) in [("Image(\"cover\").blur(300)", 200.0), ("Image(\"cover\")", 0), ("Text(\"a\").blur(4)", 4)] {
             let document = try LoomCompiler.compile(view), images = try Images(icons: nil, media: nil)
